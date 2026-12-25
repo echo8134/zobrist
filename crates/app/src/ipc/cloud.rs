@@ -45,6 +45,12 @@ const REFUSAL_LIMIT: u64 = 1024;
 const GAME_MISSING: &[u8] = b"Game not found.";
 const NULL_MOVE: &str = "--";
 
+mod copies;
+pub use copies::{
+    CloudCopy, CloudCopyDownload, CloudCopyRequest, CloudCopyStage, CloudFile, CloudOffer,
+    CloudOffers,
+};
+
 /// Where Zobrist Cloud is and the code or session token that opens it. Neither is shown.
 #[derive(Clone)]
 pub struct CloudAccess {
@@ -68,6 +74,8 @@ pub(super) fn secure_origin(origin: &str) -> Option<Url> {
     let loopback = match origin.host()? {
         Host::Ipv4(address) => address.is_loopback(),
         Host::Ipv6(address) => address.is_loopback(),
+        // Dots alone name no server.
+        Host::Domain(name) if name.bytes().all(|byte| byte == b'.') => return None,
         Host::Domain(_) => false,
     };
     let secure = match origin.scheme() {
@@ -559,13 +567,19 @@ impl Ticket {
     }
 }
 
+/// A connection on its way, shared by those who ask with the same secret.
+struct Connecting {
+    code: String,
+    answer: OnceLock<CloudConnection>,
+}
+
 /// Everything that changes, behind one short lock.
 #[derive(Default)]
 struct Desk {
     /// Raised when the session ends or changes account, so late answers can be told apart.
     epoch: u64,
     session: Option<Session>,
-    connecting: Weak<OnceLock<CloudConnection>>,
+    connecting: Weak<Connecting>,
     searches: BTreeMap<Scan, Weak<SharedScan>>,
     /// The newest ticket of each board, by the board's number.
     tickets: BTreeMap<usize, Ticket>,
@@ -610,6 +624,7 @@ pub struct CloudState {
     desk: Mutex<Desk>,
     /// One slow scan at a time keeps a burst of position changes from piling up on the server.
     lane: Mutex<()>,
+    copies: copies::Copies,
 }
 
 impl CloudState {
@@ -621,6 +636,7 @@ impl CloudState {
             account,
             desk: Mutex::default(),
             lane: Mutex::default(),
+            copies: copies::Copies::default(),
         }
     }
 
@@ -685,6 +701,15 @@ impl CloudState {
         access
     }
 
+    /// Whether requests still go out with this access.
+    fn is_current(&self, access: &CloudAccess) -> bool {
+        self.preview.is_some()
+            || self
+                .account
+                .cloud_access()
+                .is_ok_and(|current| current.code == access.code)
+    }
+
     /// Stops listing a collection that answered 404, until the next connection, and drops the
     /// tickets for its games.
     fn unlist(&self, epoch: u64, collection: &str) -> CloudRefusal {
@@ -705,13 +730,20 @@ impl CloudState {
         };
         let shared = {
             let mut desk = self.desk();
-            desk.connecting.upgrade().unwrap_or_else(|| {
-                let shared = Arc::default();
-                desk.connecting = Arc::downgrade(&shared);
-                shared
-            })
+            desk.connecting
+                .upgrade()
+                .filter(|connecting| connecting.code == access.code)
+                .unwrap_or_else(|| {
+                    let connecting = Arc::new(Connecting {
+                        code: access.code.clone(),
+                        answer: OnceLock::new(),
+                    });
+                    desk.connecting = Arc::downgrade(&connecting);
+                    connecting
+                })
         };
         shared
+            .answer
             .get_or_init(|| {
                 self.enter(&access)
                     .unwrap_or_else(|refusal| CloudConnection::Refused { refusal })
@@ -741,6 +773,10 @@ impl CloudState {
         // Only connects that were already waiting share this answer. Later ones ask again, and
         // the desk stays locked until the session is settled, so they cannot overtake this one.
         let mut desk = self.desk();
+        // The account can change on the way. A newer sign-in has a connection of its own then.
+        if !self.is_current(access) {
+            return Err(CloudRefusal::Expired);
+        }
         desk.connecting = Weak::new();
         let Some(account) = answer? else {
             desk.expire(epoch);

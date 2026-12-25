@@ -11,6 +11,8 @@ import type { CiteGameAnswer } from "./CiteGameAnswer";
 import type { CitedGame } from "./CitedGame";
 import type { CloudAnswer } from "./CloudAnswer";
 import type { CloudConnection } from "./CloudConnection";
+import type { CloudCopy } from "./CloudCopy";
+import type { CloudOffers } from "./CloudOffers";
 import type { CloudOpenAnswer } from "./CloudOpenAnswer";
 import type { CloudPrepareAnswer } from "./CloudPrepareAnswer";
 import type { CloudSearchAnswer } from "./CloudSearchAnswer";
@@ -375,7 +377,27 @@ answer: CloudOpenAnswer, } | { "type": "OpenCloudCredit",
 /**
  * Whether the system took the address.
  */
-opened: boolean, } | { "type": "DownloadLichessGames", 
+opened: boolean, } | { "type": "ListCloudCopies", 
+/**
+ * In the order of their collections.
+ */
+copies: Array<CloudCopy>, } | { "type": "OfferCloudCopies", 
+/**
+ * Files with their sizes or a refusal.
+ */
+answer: CloudOffers, } | { "type": "DownloadCloudCopy", 
+/**
+ * All copies afterwards.
+ */
+copies: Array<CloudCopy>, } | { "type": "PauseCloudCopy", 
+/**
+ * All copies afterwards.
+ */
+copies: Array<CloudCopy>, } | { "type": "CancelCloudCopy", 
+/**
+ * All copies afterwards.
+ */
+copies: Array<CloudCopy>, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.
  */
