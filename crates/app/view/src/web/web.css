@@ -797,6 +797,31 @@ pre {
   flex: 0 1 20rem;
   min-width: 0;
 }
+.overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--inset);
+  padding: var(--inset);
+}
+.overview .card {
+  display: grid;
+  align-content: start;
+  gap: var(--gap);
+  padding: var(--inset);
+  border: 1px solid var(--list-line-color);
+  border-radius: var(--button-corner-radius);
+  text-align: start;
+}
+.overview .card:hover,
+.overview .card[data-waiting="true"] {
+  border-color: var(--accent);
+}
+.overview .card > :not(strong) {
+  color: var(--muted);
+}
+.overview .card[data-waiting="true"] > strong + span {
+  color: inherit;
+}
 .parts {
   border-bottom: 1px solid var(--list-line-color);
 }
@@ -846,6 +871,54 @@ pre {
   max-width: 70ch;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+.inbox .case {
+  gap: var(--inset);
+  padding-block: var(--inset);
+}
+.case > .sender {
+  align-items: center;
+}
+.case article {
+  display: grid;
+  justify-items: start;
+  gap: var(--gap);
+  width: 100%;
+  padding-inline-start: var(--inset);
+  border-inline-start: 2px solid var(--list-line-color);
+}
+.case .sender > button {
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.case details {
+  padding: 0;
+  border: 0;
+}
+.case .filters {
+  padding-inline: 0;
+}
+.case .filters input {
+  flex: none;
+  width: 6rem;
+}
+.notes {
+  display: grid;
+  justify-items: start;
+  gap: var(--gap);
+  width: 100%;
+  max-width: 70ch;
+}
+.notes label {
+  display: grid;
+  gap: var(--gap);
+  width: 100%;
+  color: var(--muted);
+}
+.notes textarea {
+  padding: var(--gap);
 }
 .feedback {
   display: grid;

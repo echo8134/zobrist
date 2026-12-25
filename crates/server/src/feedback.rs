@@ -4,29 +4,28 @@
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::ops::Not;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
-use axum::middleware;
-use axum::routing::{get, post, put};
+use axum::routing::post;
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
 
-use crate::administration::authorize;
+use crate::cases::{Cases, Status};
 use crate::mail::{Email, Mail};
 use crate::storage::{FEEDBACK, Person, Storage};
 use crate::{ApiError, User};
 
-const TEXT_CHARS: usize = 10_000;
+pub(super) const TEXT_CHARS: usize = 10_000;
 const VERSION_CHARS: usize = 40;
 // JSON may write one character as two escapes of six bytes.
-const BODY_BYTES: usize = TEXT_CHARS * 12 + 1024;
+pub(super) const BODY_BYTES: usize = TEXT_CHARS * 12 + 1024;
 const DAY: u64 = 24 * 60 * 60;
 /// Feedback does not count towards the storage limit, so its number is limited instead.
 const MESSAGES_A_DAY: usize = 20;
@@ -39,40 +38,38 @@ const NOT_SAVED: ApiError = ApiError(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Your feedback was not saved. Try again.",
 );
-const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Feedback not found.");
-const FAILED: ApiError = ApiError(
-    StatusCode::INTERNAL_SERVER_ERROR,
-    "Cannot access the feedback.",
-);
 
 #[derive(Clone)]
-struct Feedback {
-    storage: Storage,
+pub(super) struct Feedback {
+    pub(super) storage: Storage,
+    pub(super) cases: Cases,
     mail: Mail,
     /// Held while messages are counted or changed, so that no request undoes another.
     writing: Arc<Mutex<()>>,
 }
 
 impl Feedback {
-    fn writing(&self) -> MutexGuard<'_, ()> {
+    pub(super) fn open(storage: Storage, mail: Mail) -> Self {
+        Self {
+            cases: Cases::open(storage.shared_file("cases")),
+            storage,
+            mail,
+            writing: Arc::default(),
+        }
+    }
+
+    pub(super) fn writing(&self) -> MutexGuard<'_, ()> {
         self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-pub(super) fn routes(storage: Storage, mail: Mail) -> Router {
+pub(super) fn routes(feedback: Feedback) -> Router {
     Router::new()
-        .route("/admin/feedback", get(list))
-        .route("/admin/feedback/{account}/{id}", put(mark))
-        .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
         .route(
             "/feedback",
             post(send).layer(DefaultBodyLimit::max(BODY_BYTES)),
         )
-        .with_state(Feedback {
-            storage,
-            mail,
-            writing: Arc::default(),
-        })
+        .with_state(feedback)
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -84,45 +81,25 @@ pub(super) enum App {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Message {
+struct Sent {
     text: String,
     app: App,
     version: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
-struct Record {
-    text: String,
-    app: App,
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct Record {
+    pub(super) text: String,
+    pub(super) app: App,
     #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
+    pub(super) version: Option<String>,
+    /// A message from before the cases has none, and only such a message says whether it is done.
+    case: Option<u32>,
+    #[serde(default, skip_serializing)]
     done: bool,
     /// Stays true when the server stops before the email has left.
     #[serde(default, rename = "notEmailed", skip_serializing_if = "Not::not")]
-    not_emailed: bool,
-}
-
-#[derive(Serialize)]
-struct Entry {
-    id: String,
-    account: Person,
-    /// Seconds since 1970.
-    time: u64,
-    #[serde(flatten)]
-    record: Record,
-}
-
-#[derive(Serialize)]
-struct Entries {
-    items: Vec<Entry>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    warning: Option<&'static str>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Mark {
-    done: bool,
+    pub(super) not_emailed: bool,
 }
 
 pub(super) fn valid_version(version: Option<&str>) -> bool {
@@ -134,7 +111,7 @@ pub(super) fn valid_version(version: Option<&str>) -> bool {
 async fn send(
     State(feedback): State<Feedback>,
     Extension(user): Extension<User>,
-    message: Result<Json<Message>, JsonRejection>,
+    message: Result<Json<Sent>, JsonRejection>,
 ) -> Result<Json<()>, ApiError> {
     let Json(message) = message.map_err(|error| match error.status() {
         StatusCode::PAYLOAD_TOO_LARGE => TOO_LONG,
@@ -150,10 +127,11 @@ async fn send(
     if !valid_version(message.version.as_deref()) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid version."));
     }
-    let record = Record {
+    let mut record = Record {
         text: text.to_owned(),
         app: message.app,
         version: message.version,
+        case: None,
         done: false,
         not_emailed: feedback.mail.is_on(),
     };
@@ -178,11 +156,13 @@ async fn send(
         let mut random = [0; 4];
         getrandom::fill(&mut random).map_err(|_| NOT_SAVED)?;
         let id = format!("{now}-{}", hex::encode(random));
+        let case = feedback.cases.create(Status::New).map_err(|_| NOT_SAVED)?;
+        record.case = Some(case);
         write(&folder, &id, &record).map_err(|_| NOT_SAVED)?;
         drop(writing);
-        if record.not_emailed && email(&feedback, &user.id, &record) {
+        if record.not_emailed && email(&feedback, &user.id, case, &record) {
             let _writing = feedback.writing();
-            // An administrator can have marked the message meanwhile. The mark stays, and if this
+            // An administrator can have moved the message meanwhile. It stays there, and if this
             // fails, the message only claims that its email is missing.
             if let Ok(Some(mut record)) = read(&folder, &id) {
                 record.not_emailed = false;
@@ -196,7 +176,7 @@ async fn send(
     Ok(Json(()))
 }
 
-fn email(feedback: &Feedback, sender: &str, record: &Record) -> bool {
+fn email(feedback: &Feedback, sender: &str, case: u32, record: &Record) -> bool {
     let Some(Person { id, name, email }) = feedback.storage.person(sender) else {
         return false;
     };
@@ -213,68 +193,74 @@ fn email(feedback: &Feedback, sender: &str, record: &Record) -> bool {
         .take(100)
         .collect();
     feedback.mail.send(&Email {
-        subject: &format!("Feedback from {shown}"),
+        subject: &format!("Case {case}: feedback from {shown}"),
         text: format!("{}\n\n{name}, {contact}\n{app} {version}", record.text).trim_end(),
         reply_to: email.as_deref(),
     })
 }
 
-async fn list(State(feedback): State<Feedback>) -> Result<Json<Entries>, ApiError> {
-    spawn_blocking(move || {
-        let mut items = Vec::new();
-        let mut warning = None;
-        for account in feedback.storage.people() {
-            let folder = feedback.storage.folder(&account.id).join(FEEDBACK);
+impl Feedback {
+    /// All messages, the oldest first, and whether one is damaged. Call it while `writing` is
+    /// held, because a message from before the cases gets its case here.
+    pub(super) fn messages(&self) -> io::Result<(Vec<Message>, bool)> {
+        let mut damaged = false;
+        let mut found = Vec::new();
+        for account in self.storage.people() {
+            let folder = self.storage.folder(&account.id).join(FEEDBACK);
             for (time, id) in ids(&folder)? {
-                let Some(record) = read(&folder, &id)? else {
-                    warning = Some("Some feedback is hidden because its file is damaged.");
-                    continue;
-                };
-                items.push(Entry {
-                    id,
-                    account: account.clone(),
-                    time,
-                    record,
-                });
+                match read(&folder, &id)? {
+                    Some(record) => found.push((time, id, folder.clone(), account.clone(), record)),
+                    None => damaged = true,
+                }
             }
         }
-        items.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.id.cmp(&b.id)));
-        Ok(Json(Entries { items, warning }))
-    })
-    .await
-    .map_err(|_| FAILED)?
-    .map_err(|_: io::Error| FAILED)
+        found.sort_by(|(a, first, ..), (b, second, ..)| a.cmp(b).then_with(|| first.cmp(second)));
+        let mut messages = Vec::new();
+        for (time, id, folder, account, record) in found {
+            let case = if let Some(case) = record.case {
+                case
+            } else {
+                self.cases.create(if record.done {
+                    Status::Done
+                } else {
+                    Status::New
+                })?
+            };
+            let message = Message {
+                id,
+                time,
+                account,
+                case,
+                record,
+                folder,
+            };
+            if message.record.case.is_none() {
+                message.store_in(case)?;
+            }
+            messages.push(message);
+        }
+        Ok((messages, damaged))
+    }
 }
 
-async fn mark(
-    State(feedback): State<Feedback>,
-    path: Result<RoutePath<(String, String)>, PathRejection>,
-    mark: Result<Json<Mark>, JsonRejection>,
-) -> Result<Json<Entry>, ApiError> {
-    let RoutePath((account, id)) = path.map_err(|_| NOT_FOUND)?;
-    let Json(Mark { done }) =
-        mark.map_err(|error| ApiError(error.status(), "Invalid feedback state."))?;
-    let time = time_of(&id).ok_or(NOT_FOUND)?;
-    let account = feedback.storage.person(&account).ok_or(NOT_FOUND)?;
-    spawn_blocking(move || {
-        let folder = feedback.storage.folder(&account.id).join(FEEDBACK);
-        let _writing = feedback.writing();
-        let record = match read(&folder, &id) {
-            Ok(record) => record.ok_or(FAILED)?,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Err(NOT_FOUND),
-            Err(_) => return Err(FAILED),
+pub(super) struct Message {
+    pub(super) id: String,
+    /// Seconds since 1970.
+    pub(super) time: u64,
+    pub(super) account: Person,
+    pub(super) case: u32,
+    pub(super) record: Record,
+    folder: PathBuf,
+}
+
+impl Message {
+    pub(super) fn store_in(&self, case: u32) -> io::Result<()> {
+        let record = Record {
+            case: Some(case),
+            ..self.record.clone()
         };
-        let record = Record { done, ..record };
-        write(&folder, &id, &record).map_err(|_| FAILED)?;
-        Ok(Json(Entry {
-            id,
-            account,
-            time,
-            record,
-        }))
-    })
-    .await
-    .map_err(|_| FAILED)?
+        write(&self.folder, &self.id, &record)
+    }
 }
 
 /// An ID is the time in seconds and eight random hexadecimal digits, so it is a safe file name.
@@ -312,10 +298,10 @@ fn read(folder: &Path, id: &str) -> io::Result<Option<Record>> {
     Ok(serde_json::from_slice(&bytes).ok())
 }
 
-fn write(folder: &Path, id: &str, record: &Record) -> io::Result<()> {
+pub(super) fn write(folder: &Path, id: &str, content: &impl Serialize) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     let mut staged = NamedTempFile::new_in(folder)?;
-    serde_json::to_writer(&mut staged, record)?;
+    serde_json::to_writer(&mut staged, content)?;
     staged.as_file().sync_all()?;
     staged.persist(folder.join(format!("{id}.json")))?;
     Ok(())
