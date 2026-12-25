@@ -159,7 +159,10 @@ backups of that folder like the key.
 The server can offer whole collections as files. They lie in a storage service that
 speaks the S3 protocol, and the server only signs links to them. To turn this on,
 write the settings into `preview.json.downloads` beside the configuration, with the
-same owner and mode, and restart. Without this file no download is offered.
+same owner and mode, and restart. Without this file no download is offered. The
+server reads the lists from the storage itself, so it needs outgoing HTTPS to the
+endpoint, which the unit below does not allow. Snapshots leave the settings out, so
+that no copy holds the key. Write them again after a restore.
 
 ```json
 {
