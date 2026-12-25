@@ -73,7 +73,7 @@ const {
   button: filesButton,
 } = files;
 const oneColor = ["White repertoire", "Black repertoire"];
-const bothColors = "Repertoire for both colors";
+const bothColors = "Repertoire for both colours";
 /** The entries of Use as, each with the uses that it stands for. General stands for none. */
 const choices: readonly [string, LucideIcon, readonly CollectionUse[]][] = [
   ["My games", UserRound, ["MyGames"]],

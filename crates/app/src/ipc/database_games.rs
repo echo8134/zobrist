@@ -1227,7 +1227,7 @@ mod tests {
             import_pgn(&source, file, |_| Ok(())).unwrap();
         }
         let mut games = Games::default();
-        let game = games.open_pgn("[Result \"*\"]\n\n1. e4 *").unwrap().game;
+        let game = games.open_pgn("[Result \"*\"]\n\n1. e4 *").0.unwrap().game;
         let search = |revision| -> Request {
             serde_json::from_value(json!({
                 "type": "SearchDatabasePosition", "game": game, "revision": revision, "path": path, "page": 1
@@ -1282,7 +1282,7 @@ mod tests {
         fs::write(&source, "1. e4 e5 2. Nf3 *\n")?;
         import_pgn(&source, &path, |_| Ok(())).unwrap();
         let mut games = Games::default();
-        let game = games.open_pgn("1. e4 *").unwrap().game;
+        let game = games.open_pgn("1. e4 *").0.unwrap().game;
         let insert = |revision| -> Request {
             serde_json::from_value(json!({
                 "type": "AddDatabaseVariation", "game": game, "revision": revision, "path": path,

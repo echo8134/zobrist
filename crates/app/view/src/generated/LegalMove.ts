@@ -3,7 +3,11 @@
 /**
  * A move that the player can make on the board.
  */
-export type LegalMove = { promotion: boolean, 
+export type LegalMove = { 
+/**
+ * Whether the player has to choose a piece.
+ */
+promotion: boolean, 
 /**
  * The square that the piece leaves.
  */

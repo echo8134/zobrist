@@ -1,6 +1,7 @@
 //! What players use, only for accounts that agreed to it. Every name in an entry is a variant of an
 //! enum, so no text of a player can reach the disk.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write as _};
@@ -11,9 +12,10 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
-use axum::extract::rejection::{BytesRejection, JsonRejection};
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{DefaultBodyLimit, Path as RoutePath, Query, State};
 use axum::http::{StatusCode, header};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -24,7 +26,9 @@ use tempfile::NamedTempFile;
 use tokio::sync::{MutexGuard, OwnedMutexGuard};
 use tokio::task::spawn_blocking;
 
+use crate::administration::{NOT_FOUND, authorize};
 use crate::feedback::{App, valid_version};
+use crate::log::{Event as Logged, LookReason};
 use crate::storage::{ACTIVITY, Storage};
 use crate::{ApiError, User};
 
@@ -42,6 +46,9 @@ const BATCH_ENTRIES: usize = 500;
 const BYTES_A_DAY: u64 = 1024 * 1024;
 /// For all accounts together. Beyond it, the oldest days go first.
 const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// How many entries of an account an administrator sees.
+const SHOWN: usize = 1_000;
 
 const TOO_LARGE: ApiError = ApiError(
     StatusCode::PAYLOAD_TOO_LARGE,
@@ -183,6 +190,7 @@ enum Page {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum Button {
+    AnalyseGame,
     EngineAnalysis,
     FewerLines,
     FlipBoard,
@@ -269,6 +277,30 @@ struct Received {
     skipped: usize,
 }
 
+#[derive(Deserialize)]
+struct Look {
+    reason: LookReason,
+}
+
+#[derive(Serialize)]
+struct Shown {
+    app: App,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(flatten)]
+    entry: Entry,
+}
+
+/// What an administrator sees of an account.
+#[derive(Serialize)]
+struct Used {
+    answer: Option<Answer>,
+    /// The newest first.
+    entries: Vec<Shown>,
+    /// Whether older entries exist that are left out.
+    more: bool,
+}
+
 /// A lock that a request waits for without a thread, and that moves into the thread that works.
 /// So the work keeps it when the connection closes.
 type Turn = Arc<tokio::sync::Mutex<()>>;
@@ -287,7 +319,10 @@ struct Shared {
 }
 
 pub(super) fn routes(activity: Activity) -> Router {
+    let storage = activity.0.storage.clone();
     Router::new()
+        .route("/admin/accounts/{id}/activity", get(used))
+        .route_layer(middleware::from_fn_with_state(storage, authorize))
         .route(
             "/activity",
             post(add)
@@ -532,6 +567,34 @@ impl Activity {
             .ok_or_else(|| later("3600", "This account sent too much today."))
     }
 
+    /// Call it while `writing` is held.
+    fn used(&self, account: &str) -> io::Result<Used> {
+        let mut entries: Vec<Shown> = Vec::new();
+        for (day, file) in self.files(account)?.iter().rev() {
+            // A batch can arrive days after its entries, so a file read earlier can hold older ones.
+            let end = (day + 1) * DAY;
+            let newer = entries.iter().filter(|shown| shown.entry.time >= end);
+            if newer.count() > SHOWN {
+                break;
+            }
+            for batch in batches(file)? {
+                entries.extend(batch.entries.into_iter().map(|entry| Shown {
+                    app: batch.app,
+                    version: batch.version.clone(),
+                    entry,
+                }));
+            }
+        }
+        entries.sort_by_key(|shown| Reverse(shown.entry.time));
+        let more = entries.len() > SHOWN;
+        entries.truncate(SHOWN);
+        Ok(Used {
+            answer: self.answer(account)?,
+            entries,
+            more,
+        })
+    }
+
     /// Whether the batch is stored now. It is not when the account has no space left today.
     fn store(&self, account: &str, today: u64, batch: &Batch) -> io::Result<bool> {
         for (_, file) in self
@@ -657,4 +720,35 @@ async fn forget(
         .await?
         .map_err(|_| FAILED)?;
     Ok(Json(()))
+}
+
+async fn used(
+    State(activity): State<Activity>,
+    Extension(user): Extension<User>,
+    account: Result<RoutePath<String>, PathRejection>,
+    look: Result<Query<Look>, QueryRejection>,
+) -> Result<Json<Used>, ApiError> {
+    let Query(Look { reason }) = look.map_err(|_| {
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            "Give a reason: support, error or abuse.",
+        )
+    })?;
+    let RoutePath(account) = account.map_err(|_| NOT_FOUND)?;
+    if activity.0.storage.person(&account).is_none() {
+        return Err(NOT_FOUND);
+    }
+    let turn = activity.turn(&account).lock_owned().await;
+    activity
+        .write(turn, move |activity| {
+            let look = Logged::Looked {
+                account: account.clone(),
+                reason,
+            };
+            activity.0.storage.log().add(&user.id, look)?;
+            activity.used(&account)
+        })
+        .await?
+        .map(Json)
+        .map_err(|_: io::Error| FAILED)
 }

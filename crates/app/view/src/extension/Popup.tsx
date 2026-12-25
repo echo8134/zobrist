@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   analysisAddress,
+  appAddress,
   chessComGame,
   type FoundGame,
   lichessGame,
@@ -18,9 +19,11 @@ type Search =
 export function Popup({
   page,
   open,
+  openApp,
 }: {
   page: OpenPage;
   open: (address: string) => void;
+  openApp: (address: string) => void;
 }) {
   const [player, setPlayer] = useState(savedPlayer);
   const chessCom = page.site === "Chess.com";
@@ -40,6 +43,7 @@ export function Popup({
           caption="Game on this page"
           find={lichessGame.bind(null, page.game)}
           open={open}
+          openApp={openApp.bind(null, appAddress(page.game))}
         />
       )}
       {chessCom && !player && (
@@ -107,10 +111,13 @@ function Game({
   caption,
   find,
   open,
+  openApp,
 }: {
   caption: string;
   find: () => Promise<FoundGame>;
   open: (address: string) => void;
+  /** Absent when the desktop app cannot load the game. */
+  openApp?: () => void;
 }) {
   const [search, setSearch] = useState<Search>({ state: "searching" });
   // The popup closes with the next click elsewhere, so it looks for one game only.
@@ -147,6 +154,15 @@ function Game({
       >
         Analyze on Zobrist
       </button>
+      {openApp && (
+        <button
+          type="button"
+          title="Needs the Zobrist app on this computer"
+          onClick={openApp}
+        >
+          Open in the app
+        </button>
+      )}
     </section>
   );
 }

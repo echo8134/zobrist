@@ -120,7 +120,7 @@ describe("the training of an opening repertoire", () => {
     });
     // The progress outlasts the app, and the other color has its own.
     await visitPage(work, "Files", async (app) => {
-      await train(app, "Repertoire for both colors");
+      await train(app, "Repertoire for both colours");
       await asks(app, "Black", "1. e4", "2 of 4");
       const play = (value: string) => pick(app, "Play", value);
       await play("white");
@@ -262,7 +262,7 @@ describe("the training of an opening repertoire", () => {
       await expectFilePickerReady(app);
       await importPgn(app, source, database);
       const bytes = readFileSync(database);
-      await train(app, "Repertoire for both colors");
+      await train(app, "Repertoire for both colours");
       await asks(app, "White", start, "4 of 4");
 
       await documentTab(app, database).click();
@@ -275,7 +275,7 @@ describe("the training of an opening repertoire", () => {
       };
       await choose(1, "White");
       await trainedAs(app, "White", "Both");
-      await choose(1, "Both colors");
+      await choose(1, "Both colours");
       await trainedAs(app, "Both", "Both");
       await choose(1, "White");
       await choose(2, "Black");
@@ -283,7 +283,7 @@ describe("the training of an opening repertoire", () => {
       expect(readFileSync(database).equals(bytes)).toBe(true);
     });
     await visitPage(work, "Files", async (app) => {
-      await train(app, "Repertoire for both colors");
+      await train(app, "Repertoire for both colours");
       await asks(app, "White", start, "3 of 3");
       await playExercise(app, "white", "d2", "d4");
       await says(app, "1. d4 is not in your repertoire. Try another move.");
@@ -304,7 +304,7 @@ describe("the training of an opening repertoire", () => {
       await expectFilePickerReady(app);
       await importPgn(app, source, join(work, "Other.zobrist"));
       await importPgn(app, source, database);
-      await train(app, "Repertoire for both colors");
+      await train(app, "Repertoire for both colours");
 
       await documentTab(app, database).click();
       await app.$("header").$("aria/Open in split view").click();

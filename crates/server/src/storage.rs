@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Weak};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -228,6 +228,8 @@ struct Account {
     used_bytes: u64,
     /// The configuration grants access to this account at every start.
     configured: bool,
+    /// Goes with the account, so that its sessions do not count for a later one with its ID.
+    alive: Arc<()>,
 }
 
 /// Whose data something is. Only the account holds the name and address, so no copy gets old.
@@ -395,6 +397,7 @@ impl Storage {
                 record,
                 used_bytes,
                 configured: false,
+                alive: Arc::default(),
             };
             accounts.insert(account.record.id.clone(), account);
         }
@@ -477,19 +480,21 @@ impl Storage {
             record,
             used_bytes,
             configured: true,
+            alive: Arc::default(),
         };
         accounts.insert(id.to_owned(), account);
         Ok(())
     }
 
     /// Registers whoever a sign-in service has identified, or updates their name and address.
+    /// Returns a mark that goes with the account.
     pub(super) fn sign_in(
         &self,
         id: &str,
         name: &str,
         email: &str,
         now: SignedUp,
-    ) -> io::Result<()> {
+    ) -> io::Result<Weak<()>> {
         let _writing = self.writing();
         let counted = used(&self.folder(id))?;
         let accounts = self.accounts();
@@ -564,13 +569,17 @@ impl Storage {
         self.write(&record)?;
         let mut accounts = self.accounts();
         // Another session of a known account can save meanwhile, so its own count stays.
-        let used_bytes = accounts
+        let (used_bytes, alive) = accounts
             .get(id)
-            .map_or(counted, |account| account.used_bytes);
+            .map_or((counted, Arc::default()), |account| {
+                (account.used_bytes, account.alive.clone())
+            });
+        let signed_in = Arc::downgrade(&alive);
         let account = Account {
             record,
             used_bytes,
             configured: false,
+            alive,
         };
         accounts.insert(id.to_owned(), account);
         drop(accounts);
@@ -578,7 +587,7 @@ impl Storage {
             // Should this fail, nobody is signed in, and the next attempt does the same again.
             self.keep_invited(|invited| invited.email != email_key)?;
         }
-        Ok(())
+        Ok(signed_in)
     }
 
     /// The recorded standing. An administrator from the configuration is never blocked.
@@ -792,6 +801,8 @@ impl Storage {
         // with an older limit. The server can stop between the two writes, so the list names both.
         let mut by_plan = self.stored_by_plan()?;
         by_plan.extend(all.iter().filter(|invited| invited.by_plan).cloned());
+        let mut listed = HashSet::new();
+        by_plan.retain(|known| listed.insert((known.email.clone(), known.storage_bytes)));
         // An invitation in this list alone means nothing, so it goes first.
         self.write_shared(INVITED_BY_PLAN, &by_plan)?;
         self.write_shared(INVITED, &all)?;

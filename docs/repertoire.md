@@ -10,7 +10,7 @@ To try it, use <a href="/e4-repertoire.pgn" download>e4-repertoire.pgn</a>, a sm
 2. On the page **Files**, click the three dots of the database.
 3. Choose **Use as**, then **White repertoire**.
 
-There is also **Black repertoire**, and **Repertoire for both colors** for a database that holds lines for both sides.
+There is also **Black repertoire**, and **Repertoire for both colours** for a database that holds lines for both sides.
 
 To build your own, choose **New database…** in the menu **New** on the page **Files**. Then play a line on a new board and [save it as a new game](databases.md#_4-add-a-game) in this database. If the other side has several good replies, go back and play the next one. It becomes a variation, and variations belong to your repertoire too.
 
@@ -18,11 +18,11 @@ You can also keep a warning in your lines. If you mark one of your own moves wit
 
 ## 2. See your moves on the board
 
-Click the open book above the board, **Repertoire moves**.
+Point at a piece on any board. A violet frame marks each square to which your repertoire moves this piece. The frames also show while you hold the piece.
 
 ![A board after 1. e4 c5 2. Nf3 Nc6. The bishop on f1 is selected, and a violet frame on b5 shows the move of the repertoire.](/images/repertoire.png)
 
-Then click a piece or drag it. A violet frame marks each square to which your repertoire moves this piece. Zobrist does not save these frames in your game. In the [settings](settings.md#change-the-board-and-the-pieces), **Highlight repertoire moves** turns them on for every new board.
+Zobrist does not save these frames in your game. The open book above the board, **Repertoire moves**, hides them there and shows them again. If you do not want them on any board, turn off **Highlight repertoire moves** in the [settings](settings.md#change-the-board-and-the-pieces). In a game against an engine you see them only after a click on the open book.
 
 ## 3. Train your moves
 
@@ -43,7 +43,7 @@ Zobrist asks for at most 20 new positions a day, in all your repertoires togethe
 
 When positions are waiting, you see **Train your repertoire** on the page **Files**, under **For you today**.
 
-In a repertoire for both colors, choose the side under **Play**. If a line is for one side only, open the database and click the line. Then choose **White** or **Black** in the menu **Actions**.
+In a repertoire for both colours, choose the side under **Play**. If a line is for one side only, open the database and click the line. Then choose **White** or **Black** in the menu **Actions**.
 
 To go through a single line, for example before a game, open the database and right-click the line. Then choose **Train this line**. Zobrist asks for all its positions in their order, also for those that you know. Your right answers there do not change when a known position comes back, but a mistake brings it back soon. With several lines selected, the entry is called **Train selected lines**.
 
