@@ -295,6 +295,15 @@ test("a refused move goes back on the board with the moves after it", () => {
   expect(onMove.mock.calls).toEqual([[e4], [e4]]);
 });
 
+test("a piece that a waiting move brought to its square stays chosen when an answer arrives", () => {
+  const knight = move("g1", "f3");
+  show(start, [e4, e5, knight, move("b8", "c6")]);
+  click("f3");
+  show(afterE4, [e5, knight, move("b8", "c6")]);
+  click("g5");
+  expect(onMove.mock.calls).toEqual([[move("f3", "g5")]]);
+});
+
 test("before the answer a click on another piece of the same side chooses that piece", () => {
   show(start, [e4]);
   click("f8");

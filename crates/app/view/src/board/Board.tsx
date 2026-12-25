@@ -210,12 +210,16 @@ function shapesOfBoard(drawn: readonly DrawShape[]): Shapes {
 /** Plays the moves on the board and lets the player choose the next one like a premove. */
 function showAhead(api: Api, moves: readonly Move[], turn: Side) {
   const other = turn === "white" ? "black" : "white";
+  const { selected } = api.state;
   for (const { from, to, promotion } of moves) {
     const piece = api.state.pieces.get(from as Key);
     api.move(from as Key, to as Key);
     if (piece && promotion)
       api.setPieces(new Map([[to as Key, { ...piece, role: promotion }]]));
   }
+  // Chessground drops the choice of a piece when a move ends on its square. The player may have
+  // chosen a piece that one of these moves brought there.
+  if (selected) api.state.selected = selected;
   const moved = moves.length % 2 ? turn : other;
   api.set({
     turnColor: moved,
