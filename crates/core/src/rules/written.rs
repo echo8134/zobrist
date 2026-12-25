@@ -298,7 +298,8 @@ impl FromStr for WrittenPosition {
             None | Some("-") => None,
             Some(square) => Some(square.parse().map_err(|_| UnreadablePosition)?),
         };
-        let mut rest: Vec<_> = fields.collect();
+        // Two counters and the checks can follow. One field more shows that the text is no FEN.
+        let mut rest: Vec<_> = fields.take(4).collect();
         if rest.first().is_some_and(|field| counts_checks(field)) {
             rest.remove(0);
         } else if rest.last().is_some_and(|field| counts_checks(field)) {

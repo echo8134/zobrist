@@ -10,6 +10,7 @@ These targets feed damaged input to the readers of zobrist. They need [cargo-fuz
 | `database` | A game database with one changed part and valid checksums |
 | `position_index` | A position index with a few changed bytes and valid checksums |
 | `upgrade` | A game database of format version 1 with one changed part and valid checksums |
+| `rules` | Any text as a position in FEN and as moves in it |
 | `uci` | A program that answers with any bytes as a chess engine |
 
 Run a target from this directory:

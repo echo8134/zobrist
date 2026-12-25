@@ -1,6 +1,6 @@
 [package]
 name = "zobrist-fuzz"
-description = "Feeds damaged input to the readers of PGN, game databases and UCI."
+description = "Feeds damaged input to the readers of PGN, positions, game databases and UCI."
 version = "0.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
@@ -67,6 +67,13 @@ bench = false
 [[bin]]
 name = "archive"
 path = "fuzz_targets/archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rules"
+path = "fuzz_targets/rules.rs"
 test = false
 doc = false
 bench = false
