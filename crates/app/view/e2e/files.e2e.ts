@@ -196,48 +196,42 @@ describe("the PGN files page", () => {
     await expect(list()).not.toExist();
   });
 
-  it("explains database downloads beside the library folder and returns focus", async () => {
+  it("puts the Import page in place of the files and brings them back", async () => {
     await visitPage(work, "Files", async (app) => {
-      const shown = () => app.$("main:not([hidden])");
-      const toolbar = shown().$('[role="toolbar"][aria-label="Files"]');
-      const folder = toolbar.$("aria/Open library folder");
-      const download = toolbar.$("aria/Download databases");
-      const dialog = toolbar.$("dialog");
+      const main = app.$("main:not([hidden])");
+      const toolbar = main.$('[role="toolbar"][aria-label="Files"]');
+      const importing = toolbar.$("button=Import");
+      const start = main.$('section[aria-label="For you today"]');
+      const places = main.$('ul[aria-label="Import from"]');
+      expect(await toolbar.$$("button").map((it) => it.getText())).toEqual([
+        "Open",
+        "New",
+        "Import",
+      ]);
       for (const width of [1280, 420]) {
         await app.setWindowSize(width, 720);
-        await expect(download).toBeDisplayed();
-        expect(await download.getSize("height")).toBe(26);
-        expect(
-          (await download.getLocation("x")) -
-            (await folder.getLocation("x")) -
-            (await folder.getSize("width")),
-        ).toBe(2);
-        expect(await download.getLocation("y")).toBe(
-          await folder.getLocation("y"),
+        await expect(start).toBeDisplayed();
+        await importing.click();
+        await expect(importing).toHaveAttribute("aria-pressed", "true");
+        await expect(start).not.toBeDisplayed();
+        await expect(places.$('[aria-current="true"]')).toHaveText(
+          expect.stringContaining("Lichess"),
         );
+        await expect(main.$("button=Open User")).toBeDisplayed();
+        await places.$("button*=PGN file").click();
+        for (const name of ["Choose file…", "Change…", "Open folder"])
+          await expect(main.$(`button=${name}`)).toBeDisplayed({
+            withinViewport: true,
+          });
+        await importing.click();
+        await expect(places).not.toExist();
       }
-
-      await nativeClick(app, download);
-      await expect(dialog.$("h2")).toHaveText("Download databases");
-      await expect(dialog.$("p")).toHaveText(
-        "Database downloads are coming soon. You'll be able to save a database to your local library.",
-      );
-      expect((await dialog.getCSSProperty("background-color")).parsed.hex).toBe(
-        "#1e2225",
-      );
-      await nativeClick(app, dialog.$("button=Close"));
-      await expect(dialog).not.toBeDisplayed();
-      await expect(download).toBeFocused();
-
-      nativeKey("enter");
-      await expect(dialog).toBeDisplayed();
-      nativeKey("escape");
-      await expect(dialog).not.toBeDisplayed();
-      await expect(download).toBeFocused();
-
-      await app.$("nav").$("aria/Engines").click();
-      await expect(shown().$("h1")).toHaveText("Engines");
-      await expect(shown().$("aria/Download databases")).not.toExist();
+      await importing.click();
+      // The link form stands on Files, so its entry leads back there.
+      await toolbar.$("button=Open").click();
+      await toolbar.$('[aria-label="Open Lichess link…"]').click();
+      await expect(places).not.toExist();
+      await expect(main.$("aria/Lichess game link")).toBeFocused();
     });
   });
 

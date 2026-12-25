@@ -8,6 +8,7 @@ import type { BroadcastEvent } from "./BroadcastEvent";
 import type { BroadcastGame } from "./BroadcastGame";
 import type { BroadcastRound } from "./BroadcastRound";
 import type { CiteGameAnswer } from "./CiteGameAnswer";
+import type { CitedGame } from "./CitedGame";
 import type { CloudAnswer } from "./CloudAnswer";
 import type { CloudConnection } from "./CloudConnection";
 import type { CloudOpenAnswer } from "./CloudOpenAnswer";
@@ -120,7 +121,15 @@ skipped: number,
 /**
  * Why the games could not be saved.
  */
-error: string | null, } | { "type": "LibraryCards", 
+error: string | null, } | { "type": "ListCitations", 
+/**
+ * Absent before the first citation.
+ */
+path: string | null, 
+/**
+ * Every game with something to cite, in the order of the collection.
+ */
+games: Array<CitedGame>, } | { "type": "LibraryCards", 
 /**
  * Personal collection settings.
  */

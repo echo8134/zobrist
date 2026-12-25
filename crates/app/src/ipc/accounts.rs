@@ -567,6 +567,20 @@ pub(super) fn explorer_token(directory: &Path) -> io::Result<Option<String>> {
         .map(|account| account.token))
 }
 
+/// What the Assistant learns about the connected chess sites.
+#[derive(Serialize)]
+pub(super) struct SitesSetup {
+    lichess: bool,
+    chess_com: bool,
+}
+
+pub(super) fn sites_setup(directory: &Path) -> io::Result<SitesSetup> {
+    Ok(SitesSetup {
+        lichess: read(&directory.join("accounts.json"))?.lichess.is_some(),
+        chess_com: chess_com::saved(directory)?.is_some(),
+    })
+}
+
 fn save(directory: &Path, lichess: Option<StoredGrant>) -> io::Result<()> {
     let _lock = lock_collection(directory, "accounts.lock")?;
     let path = directory.join("accounts.json");

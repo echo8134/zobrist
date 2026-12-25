@@ -27,6 +27,7 @@ import { IconButton } from "../controls/IconButton";
 import { ask } from "../ipc";
 import { Feedback } from "./Feedback";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
+import { ImportPage } from "./ImportPage";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
@@ -245,6 +246,7 @@ function FilesOverview({
   active: boolean;
 }) {
   const [current, show] = useState<Panel>();
+  const [importing, setImporting] = useState(false);
   const databases = pages.find(
     ({ component }) => component.name === "Databases",
   );
@@ -274,9 +276,14 @@ function FilesOverview({
                   pgn={pgn}
                   show={show}
                   setup={setup}
+                  importing={importing}
+                  setImporting={setImporting}
                 />
               )}
-              <div className={overview}>
+              {importing && !database.picker && (
+                <ImportPage pages={pages} active={active} />
+              )}
+              <div className={overview} hidden={importing && !database.picker}>
                 {database.picker}
                 <div hidden={!!database.picker}>
                   {current && (
@@ -319,15 +326,11 @@ function FilesOverview({
                     change={change}
                     board={lastBoard}
                     pages={pages}
-                    active={active && !database.picker}
+                    active={active && !importing && !database.picker}
                   />
                   {database.content}
-                  <div className={groups}>
-                    {pgn.content}
-                    {database.online}
-                  </div>
+                  <div className={groups}>{pgn.content}</div>
                   {!database.count &&
-                    !database.online &&
                     !pgn.count &&
                     !pgn.busy &&
                     database.ready &&

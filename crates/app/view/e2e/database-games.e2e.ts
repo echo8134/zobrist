@@ -933,8 +933,15 @@ describe("games in a collection", () => {
       await app.$("header [data-board-tab]").click();
       const notation = () => tile("Notation", app);
       const citation = () =>
-        notation().$("span=Ada – Ben, Harbor Open 1990 (3), 1-0");
+        notation().$("button=Ada – Ben, Harbor Open 1990 (3), 1-0");
       await expect(citation()).toBeDisplayed();
+      await citation().click();
+      await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+        2,
+      );
+      await expect(notation().$("h2=Ada – Ben")).toBeDisplayed();
+      await expect(notation().$("button=Nf3")).toBeDisplayed();
+      await app.$("header [data-board-tab]").click();
       await boardAction("Undo", app).click();
       await expect(citation()).not.toExist();
 
