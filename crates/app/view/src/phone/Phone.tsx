@@ -1,4 +1,12 @@
-import { Database, Files, Plus, Redo2, Save, Undo2 } from "lucide-react";
+import {
+  Database,
+  Ellipsis,
+  Files,
+  Plus,
+  Redo2,
+  Save,
+  Undo2,
+} from "lucide-react";
 import {
   use,
   useCallback,
@@ -36,21 +44,29 @@ import {
 } from "../component";
 import { components } from "../components/list";
 import { IconButton } from "../controls/IconButton";
+import iconButtons from "../controls/IconButton.module.css";
+import { Menu, type MenuAction } from "../controls/Menu";
 import { hasDraft } from "../controls/Notation";
+import type { CloudGameTarget } from "../generated/CloudGameTarget";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseGameTarget } from "../generated/DatabaseGameTarget";
 import type { EditableTag } from "../generated/EditableTag";
 import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
-import { ask, errorText } from "../ipc";
+import { answersOnTheirWay, ask, errorText } from "../ipc";
+import { CloudSearch, cloudRefusals, useCloud } from "./CloudSearch";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
+import { EarlierStates } from "./EarlierStates";
 import { FileList } from "./Files";
+import { PastePgn } from "./PastePgn";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
 
 const {
   phone,
+  sideways,
   bar,
+  more,
   board,
   engine,
   choice,
@@ -58,7 +74,9 @@ const {
   message,
   question,
   refusedSave,
+  text,
 } = styles;
+const { iconButton } = iconButtons;
 
 /** The faces that a phone shows under the board, by the names of their components. */
 export const phoneFaces = ["Engines", "Notation"] as const;
@@ -73,7 +91,12 @@ const NotationFace = faceNamed("Notation");
 /** Nothing on a phone hears the notices of the desktop window or opens a second board. */
 const app: App = { openOnBoard: () => {}, tell: () => {} };
 
-type Page = "Databases" | "Files" | DatabaseEntry;
+type Page =
+  | "Databases"
+  | "Files"
+  | "Paste PGN"
+  | { statesOf: string }
+  | DatabaseEntry;
 
 /** The pages over the board. The back key of the system closes the last one. */
 function usePages() {
@@ -106,7 +129,7 @@ export const wouldLose = (
 ) => (unsaved && notation.length > 0) || hasDraft(identity, true);
 
 /** What the player can put under the board. */
-const belowBoard = ["Notation", "Position search"] as const;
+const belowBoard = ["Notation", "Position search", "Cloud"] as const;
 
 type Asked = { question: string; answer: string; run: () => void };
 
@@ -114,11 +137,20 @@ type Asked = { question: string; answer: string; run: () => void };
 const saveTarget = () =>
   listed.find((component) => component.saveTarget)?.saveTarget?.();
 
+async function pgnOf(game: number) {
+  await answersOnTheirWay(game);
+  const answer = await ask({ type: "GamePgn", game });
+  if ("error" in answer) throw new Error(answer.error);
+  if (answer.text === null) throw new Error("There is no PGN to copy.");
+  return answer.text;
+}
+
 /**
  * The one board of the phone, with the engine and the notation under it. The app for phones keeps
- * its game by itself. The web app `saves` games as files of the player.
+ * its game by itself. The web app is `inBrowser`, where the player has an account with files and
+ * the Cloud. It shows what it can answer of them.
  */
-export function Phone({ saves = false }: { saves?: boolean }) {
+export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
   const [shown, setShown] = useState<Shown>({
     tabs: [],
     page: "Home",
@@ -164,7 +196,9 @@ export function Phone({ saves = false }: { saves?: boolean }) {
   const identity = useMemo(() => ({ game: tab?.game }), [tab?.game]);
   const { pages, open: openPage, back, toBoard } = usePages();
   const answered = use(Answered);
+  const saves = inBrowser && answered("SaveGameAs");
   const databases = useDatabases();
+  const cloud = useCloud();
   const [asked, setAsked] = useState<Asked>();
   const replace = async (openNext: () => Promise<unknown>, failed: string) => {
     setProblem(undefined);
@@ -215,6 +249,30 @@ export function Phone({ saves = false }: { saves?: boolean }) {
       }, "Cannot open the game.");
     askToOpen(run);
   };
+  const latestCloudGame = useRef(0);
+  const openCloudGame = (target: CloudGameTarget) =>
+    askToOpen(
+      () =>
+        void replace(async () => {
+          latestCloudGame.current += 1;
+          const request = latestCloudGame.current;
+          const { answer: prepared } = await ask({
+            type: "PrepareCloudGame",
+            ...target,
+          });
+          // The player has tapped another game since.
+          if (request !== latestCloudGame.current) return;
+          if (prepared.type === "Refused")
+            throw new Error(cloudRefusals[prepared.refusal]);
+          const { answer } = await ask({
+            type: "AcceptCloudGame",
+            ticket: prepared.ticket,
+          });
+          if (answer.type === "Refused")
+            throw new Error(cloudRefusals[answer.refusal]);
+          change({ ...answer, type: "openTab" });
+        }, "Cannot open the game."),
+    );
   const showGame = (game: number) => {
     change({ type: "showTab", game });
     toBoard();
@@ -233,10 +291,110 @@ export function Phone({ saves = false }: { saves?: boolean }) {
         }, "Cannot open the game."),
     );
   };
+  const openPgn = (text: string) =>
+    askToOpen(
+      () =>
+        void replace(async () => {
+          const { opened } = await ask({ type: "OpenPgnText", text });
+          if (!opened) throw new Error("This text holds no game.");
+          change({ type: "openTab", ...opened });
+          if (opened.problem) setProblem(opened.problem);
+          toBoard();
+        }, "Cannot open the game."),
+    );
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copyPgn = async (game: number) => {
+    setProblem(undefined);
+    const contents = pgnOf(game).then(
+      (pgn) => new Blob([pgn], { type: "text/plain" }),
+    );
+    // Safari allows the copy only while it handles the tap, so it starts before the PGN is there.
+    const write = async () =>
+      navigator.clipboard.write([
+        new ClipboardItem({ "text/plain": contents }),
+      ]);
+    // A denied write may never read the contents. Observe both failures.
+    const [pgn, clipboard] = await Promise.allSettled([contents, write()]);
+    if (pgn.status === "rejected")
+      setProblem(
+        `This game cannot be written as PGN. ${errorText(pgn.reason)}`,
+      );
+    else if (clipboard.status === "rejected")
+      setProblem("Could not copy PGN to the clipboard.");
+    else setCopied(true);
+  };
+  /** The file gets a new state, so its game leaves the board and comes back with that one. */
+  const restore = ({ game, picture }: Tab, path: string, state: number) =>
+    setAsked({
+      question: `Restore State ${state}? The current contents will be kept as an earlier state.${
+        wouldLose(picture, identity) ? " Your unsaved changes are deleted." : ""
+      }`,
+      answer: "Restore",
+      run: async () => {
+        setProblem(undefined);
+        let failed = `Cannot restore State ${state}.`;
+        try {
+          const { stamp } = await ask({
+            type: "PreparePgnRestore",
+            path,
+            number: state,
+          });
+          await ask({ type: "RestorePgnState", path, number: state, stamp });
+          failed = `State ${state} is restored, but the game cannot be opened.`;
+          change({ type: "closeTab", game });
+          await ask({ type: "CloseGame", game });
+          const { answer } = await ask({ type: "OpenGame", path, number: 1 });
+          if (answer.type === "Refusal")
+            throw new Error(answer.system ?? "It is no longer there.");
+          change({ ...answer, type: "openTab" });
+          toBoard();
+        } catch (error) {
+          setProblem(`${failed} ${errorText(error)}`);
+          if (newest.current.shownTab === undefined) await openTab(change);
+        }
+      },
+    });
+  const file = tab?.picture.file?.path;
+  const moreActions: MenuAction[] = tab
+    ? [
+        {
+          name: "New game",
+          disabled: tab.picture.notation.length === 0,
+          run: startAgain,
+        },
+        {
+          name: "Copy PGN",
+          disabled: false,
+          run: () => void copyPgn(tab.game),
+        },
+        {
+          name: "Paste PGN…",
+          disabled: false,
+          run: () => openPage("Paste PGN"),
+        },
+        ...(answered("RestorePgnState")
+          ? [
+              {
+                name: "Earlier states…",
+                disabled: !file,
+                run: () => file && openPage({ statesOf: file }),
+              },
+            ]
+          : []),
+      ]
+    : [];
   const shownPage = pages.at(-1);
   return (
     <>
-      <main className={phone} inert={shownPage !== undefined}>
+      <main
+        className={inBrowser ? `${phone} ${sideways}` : phone}
+        inert={shownPage !== undefined}
+      >
         {tab && (
           <PhoneBoard
             key={tab.game}
@@ -244,9 +402,14 @@ export function Phone({ saves = false }: { saves?: boolean }) {
             identity={identity}
             databases={databases}
             openGame={openGame}
+            cloud={
+              inBrowser && answered("SearchCloudPosition") ? cloud : undefined
+            }
+            openCloudGame={openCloudGame}
             change={change}
             focused={!asked && !shownPage}
             startAgain={startAgain}
+            moreActions={inBrowser ? moreActions : undefined}
             openDatabases={
               answered("ListDatabaseGames")
                 ? () => openPage("Databases")
@@ -286,7 +449,15 @@ export function Phone({ saves = false }: { saves?: boolean }) {
           open={openFile}
         />
       )}
-      {typeof shownPage === "object" && (
+      {shownPage === "Paste PGN" && <PastePgn back={back} open={openPgn} />}
+      {tab && typeof shownPage === "object" && "statesOf" in shownPage && (
+        <EarlierStates
+          path={shownPage.statesOf}
+          back={back}
+          restore={(state) => restore(tab, shownPage.statesOf, state)}
+        />
+      )}
+      {typeof shownPage === "object" && "path" in shownPage && (
         <GameList
           key={shownPage.path}
           database={shownPage}
@@ -299,6 +470,7 @@ export function Phone({ saves = false }: { saves?: boolean }) {
           {problem}
         </p>
       )}
+      {copied && !problem && <output className={message}>Copied PGN</output>}
       {asked && <Question {...asked} close={() => setAsked(undefined)} />}
     </>
   );
@@ -339,14 +511,50 @@ function Question({
   );
 }
 
+/** What the bar has no room for on a small phone. */
+function MoreMenu({ entries }: { entries: readonly MenuAction[] }) {
+  const [open, setOpen] = useState(false);
+  const group = useRef<HTMLDivElement>(null);
+  return (
+    <div className={more} ref={group}>
+      <button
+        type="button"
+        className={iconButton}
+        aria-label="More"
+        title="More"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Ellipsis />
+      </button>
+      {open && (
+        <Menu
+          name="More"
+          entries={entries}
+          placement={{ titles: group }}
+          onClose={(reason) => {
+            if (reason === "dismiss")
+              group.current?.querySelector("button")?.focus();
+            setOpen(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function PhoneBoard({
   tab,
   identity,
   databases: { databases, load, searched, search },
   openGame,
+  cloud,
+  openCloudGame,
   change,
   focused,
   startAgain,
+  moreActions,
   openDatabases,
   openFiles,
   saveGame,
@@ -355,9 +563,14 @@ function PhoneBoard({
   identity: object;
   databases: ReturnType<typeof useDatabases>;
   openGame: (target: DatabaseGameTarget) => void;
+  /** Without it the phone shows no way to the Cloud. */
+  cloud: ReturnType<typeof useCloud> | undefined;
+  openCloudGame: (target: CloudGameTarget) => void;
   change: (change: Change) => void;
   focused: boolean;
   startAgain: () => void;
+  /** They stand in a menu, with the new game among them. */
+  moreActions: readonly MenuAction[] | undefined;
   /** Without them the phone shows no way to these pages. */
   openDatabases: (() => void) | undefined;
   openFiles: (() => void) | undefined;
@@ -370,6 +583,11 @@ function PhoneBoard({
 }) {
   const { picture } = tab;
   const answered = use(Answered);
+  const choices = belowBoard.filter(
+    (name) =>
+      name === "Notation" ||
+      (name === "Cloud" ? cloud : answered("SearchDatabasePosition")),
+  );
   useLeaveField(focused);
   const game = useMemo(
     () => gameOf({ game: tab.game, picture }, change),
@@ -430,12 +648,16 @@ function PhoneBoard({
           disabled={!picture.canRedo}
           onClick={() => game.edit({ type: "Redo" })}
         />
-        <IconButton
-          name="New game"
-          icon={Plus}
-          disabled={picture.notation.length === 0}
-          onClick={startAgain}
-        />
+        {moreActions ? (
+          <MoreMenu entries={moreActions} />
+        ) : (
+          <IconButton
+            name="New game"
+            icon={Plus}
+            disabled={picture.notation.length === 0}
+            onClick={startAgain}
+          />
+        )}
       </header>
       {tab.gameData === "closed" && refused}
       {saveGame && tab.gameData !== "closed" && (
@@ -478,18 +700,18 @@ function PhoneBoard({
         </GameBoard>
       </section>
       <ShowOnBoard value={setPreview}>
-        {/* Hidden, a running analysis goes on. The search needs the room on a small screen. */}
+        {/* Hidden, a running analysis goes on. A search needs the room on a small screen. */}
         {EngineFace && (
-          <div className={engine} hidden={below === "Position search"}>
+          <div className={engine} hidden={below !== "Notation"}>
             <StartFaceTasks value={false}>
               <EngineFace game={game} app={app} focused={false} />
             </StartFaceTasks>
           </div>
         )}
       </ShowOnBoard>
-      {answered("SearchDatabasePosition") && (
+      {choices.length > 1 && (
         <fieldset className={choice} aria-label="Below the board">
-          {belowBoard.map((name) => (
+          {choices.map((name) => (
             <button
               key={name}
               type="button"
@@ -497,6 +719,8 @@ function PhoneBoard({
               onClick={() => {
                 setBelow(name);
                 if (name === "Position search") void load();
+                if (name === "Cloud" && cloud?.connection?.type !== "Connected")
+                  void cloud?.connect();
               }}
             >
               {name}
@@ -506,7 +730,18 @@ function PhoneBoard({
       )}
       <section className={notation} aria-label={below}>
         {below === "Notation" && NotationFace && (
-          <NotationFace game={game} app={app} focused={focused} />
+          <NotationFace
+            game={game}
+            app={app}
+            focused={focused}
+            newGameActions={
+              moreActions && (
+                <p className={text}>
+                  Play a move or paste a PGN from the menu More.
+                </p>
+              )
+            }
+          />
         )}
         {below === "Position search" && (
           <PositionSearch
@@ -516,6 +751,9 @@ function PhoneBoard({
             choose={search}
             open={openGame}
           />
+        )}
+        {below === "Cloud" && cloud && (
+          <CloudSearch game={game} cloud={cloud} open={openCloudGame} />
         )}
       </section>
     </BoardIdentity>

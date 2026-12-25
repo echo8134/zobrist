@@ -60,7 +60,7 @@ export default function AppFrame() {
         <Answered value={answered}>
           <PreviewBoard value={ReadOnlyBoard}>
             <ExerciseBoard value={MoveBoard}>
-              {phone ? <Phone saves={answered("SaveGameAs")} /> : <Frame />}
+              {phone ? <Phone inBrowser /> : <Frame />}
             </ExerciseBoard>
           </PreviewBoard>
         </Answered>
