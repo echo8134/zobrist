@@ -367,16 +367,9 @@ impl Storage {
             Err(error) => return Err(error),
         }
         let limits = self.limits();
-        let by_plan: Vec<Invited> = match fs::read(self.shared_file(INVITED_BY_PLAN)) {
-            Ok(by_plan) => serde_json::from_slice(&by_plan)?,
-            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
-        };
+        let by_plan = self.stored_by_plan()?;
         for invited in &mut *self.invited() {
-            // An older server can have replaced the invitation with one that has its own limit.
-            invited.by_plan = by_plan.iter().any(|known| {
-                known.email == invited.email && known.storage_bytes == invited.storage_bytes
-            });
+            invited.by_plan = by_plan.iter().any(|known| known.email == invited.email);
             invited.follow(limits);
         }
         let mut accounts = self.accounts();
@@ -786,12 +779,33 @@ impl Storage {
     }
 
     fn write_invited(&self, all: Vec<Invited>) -> io::Result<()> {
-        let by_plan: Vec<_> = all.iter().filter(|invited| invited.by_plan).collect();
+        // New limits do not write the invitations, so the file can hold those that follow the plan
+        // with an older limit. The server can stop between the two writes, so the list names both.
+        let mut by_plan = self.stored_by_plan()?;
+        by_plan.extend(all.iter().filter(|invited| invited.by_plan).cloned());
         // An invitation in this list alone means nothing, so it goes first.
         self.write_shared(INVITED_BY_PLAN, &by_plan)?;
         self.write_shared(INVITED, &all)?;
         *self.invited() = all;
         Ok(())
+    }
+
+    /// The invitations in both files. Only these follow the plan after a restart, because an older
+    /// server can have replaced one with an invitation that has its own limit.
+    fn stored_by_plan(&self) -> io::Result<Vec<Invited>> {
+        let read = |name| match fs::read(self.shared_file(name)) {
+            Ok(invited) => Ok(serde_json::from_slice(&invited)?),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        };
+        let stored: Vec<Invited> = read(INVITED)?;
+        let mut by_plan: Vec<Invited> = read(INVITED_BY_PLAN)?;
+        by_plan.retain(|known| {
+            stored.iter().any(|invited| {
+                known.email == invited.email && known.storage_bytes == invited.storage_bytes
+            })
+        });
+        Ok(by_plan)
     }
 
     fn write_shared(&self, name: &str, content: &impl Serialize) -> io::Result<()> {
