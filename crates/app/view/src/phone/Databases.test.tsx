@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { changeEditor } from "../controls/Notation";
 import { DatabaseList, exportReport, importReport } from "./Databases";
-import { wouldLose } from "./Phone";
+import { wouldLose } from "./games";
 
 vi.mock("../ipc", () => ({
   ask: vi.fn(() => new Promise(() => {})),
