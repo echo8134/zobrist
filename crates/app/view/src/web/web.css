@@ -880,6 +880,8 @@ pre {
 }
 .editor > .alerts {
   grid-row: 3;
+  /* The tabs stay above the page while it scrolls. */
+  scroll-margin-top: var(--bar);
 }
 .editor > .notice {
   grid-row: 4;

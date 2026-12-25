@@ -94,13 +94,13 @@ function isNarrow() {
 }
 
 /**
- * Scrolls to a panel that just opened, because on a phone it stands below the board, or below the
- * notation when the phone is held sideways.
+ * Scrolls to a part of the page that just appeared. On a phone a panel opens below the board, or
+ * below the notation when the phone is held sideways, and the messages stand above them.
  */
-function showOnPhone(panel: string) {
+function showOnPhone(part: string) {
   if (window.innerWidth < 760 || window.innerHeight <= 500)
     requestAnimationFrame(() =>
-      document.querySelector(panel)?.scrollIntoView({ block: "nearest" }),
+      document.querySelector(part)?.scrollIntoView({ block: "nearest" }),
     );
 }
 
@@ -484,8 +484,10 @@ export function Analyses({
         source.picture.place.join() !== from.picture.place.join()
       )
         return null;
-      if (intent.type !== "SetComment" && draft.pendingComment !== undefined)
+      if (intent.type !== "SetComment" && draft.pendingComment !== undefined) {
+        showOnPhone(".alerts");
         return null;
+      }
       if (
         intent.type === "EditMove" &&
         (intent.revision !== from.picture.revision ||
@@ -542,7 +544,10 @@ export function Analyses({
         return picture;
       } catch (error) {
         if (intent.type === "SetComment") retryComment.current = true;
-        if (!signal.aborted) setError(message(error));
+        if (!signal.aborted) {
+          setError(message(error));
+          showOnPhone(".alerts");
+        }
         return null;
       }
     })
