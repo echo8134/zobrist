@@ -69,7 +69,7 @@ mod tests {
     fn open(games: &SharedGames, text: &str) -> usize {
         let request = json!({"type": "OpenPgnText", "text": text});
         let answer = block_on(games.answer(serde_json::from_value(request).unwrap())).unwrap();
-        json!(answer)["opened"]["game"].as_u64().unwrap() as usize
+        usize::try_from(json!(answer)["opened"]["game"].as_u64().unwrap()).unwrap()
     }
 
     #[test]

@@ -961,6 +961,23 @@ mod tests {
         fs::remove_dir_all(work)
     }
 
+    fn expect_lines_for_the_assistant(games: &SharedGames, game: usize) {
+        let analysis = games.games.blocking_lock().open_games[&game]
+            .analysis
+            .clone();
+        assert_eq!(
+            json!(analysis.running_lines(0, &Chess::default())),
+            json!([{
+                "engine": "Engine A", "depth": 30,
+                "lines": ["+0.34 1. e4 e5", "+0.12 1. d4 d5", "+0.10 1. Nf3"]
+            }])
+        );
+        assert_eq!(
+            json!(analysis.running_lines(1, &Chess::default())),
+            json!([])
+        );
+    }
+
     #[test]
     fn the_registered_engine_reports_its_search_and_adds_the_displayed_branch() -> io::Result<()> {
         let _starting = ENGINE_START.lock();
@@ -985,14 +1002,13 @@ mod tests {
         let games = SharedGames::default();
         let edit = |request| block_on(games.answer(request)).map_err(io::Error::other);
         let Response::OpenPgnText {
-            opened: Some(opened),
+            opened: Some(super::super::OpenedGame { game, .. }),
         } = edit(Request::OpenPgnText {
             text: "1. e4 e5 *".into(),
         })?
         else {
             unreachable!()
         };
-        let game = opened.game;
         let ask = |value| -> io::Result<Response> {
             let request: AnalysisRequest = serde_json::from_value(value)?;
             block_on(request.answer(&games, directory.clone())).map_err(io::Error::other)
@@ -1028,17 +1044,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(10));
         };
-        let owner = games.games.blocking_lock().open_games[&game]
-            .analysis
-            .clone();
-        assert_eq!(
-            json!(owner.running_lines(0, &Chess::default())),
-            json!([{
-                "engine": "Engine A", "depth": 30,
-                "lines": ["+0.34 1. e4 e5", "+0.12 1. d4 d5", "+0.10 1. Nf3"]
-            }])
-        );
-        assert_eq!(json!(owner.running_lines(1, &Chess::default())), json!([]));
+        expect_lines_for_the_assistant(&games, game);
         let add = json!({"type":"AddEngineVariation", "game":game, "revision":0,
             "generation":1, "place":[], "moves":moves});
         let commands = fs::read_to_string(log)?;
