@@ -1,4 +1,4 @@
-import { Download, RefreshCw } from "lucide-react";
+import { Download, FolderInput, RefreshCw } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 import { AccountRevision } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
@@ -9,12 +9,29 @@ import { ask, errorText } from "../../ipc";
 import page from "./Library.module.css";
 
 const { button, line, refusal } = styles;
-const { library, groups, open, studySearch, studyTools } = page;
-const shortList = 10;
+const {
+  library,
+  groups,
+  open,
+  studySearch,
+  studyTools,
+  studyList,
+  studyResult,
+} = page;
+
+/** An import that chose its place by itself, so the player has to hear where it went. */
+export type StudyImport = { name: string } & (
+  | { kind: "Importing" }
+  | { kind: "Saved"; path: string; games: number }
+  | { kind: "Failed"; message: string }
+);
 
 type Props = {
   busy: boolean;
-  onImport: (name: string, id: string) => void;
+  latest: StudyImport | null;
+  onImport: (account: string, study: LichessStudy) => void;
+  onChoosePlace: (account: string, study: LichessStudy) => void;
+  onOpen: (path: string) => void;
 };
 
 export function useLichessStudies({
@@ -73,7 +90,64 @@ type Listing =
   | { kind: "Error"; message: string }
   | { kind: "Ready"; studies: LichessStudy[] };
 
-function StudyGroup({ name, busy, onImport }: Props & { name: string }) {
+function LatestImport({
+  latest,
+  onOpen,
+}: {
+  latest: StudyImport;
+  onOpen: (path: string) => void;
+}) {
+  const [failure, setFailure] = useState<string>();
+  if (latest.kind === "Importing")
+    return <p className={line}>Importing “{latest.name}”…</p>;
+  if (latest.kind === "Failed")
+    return (
+      <p className={refusal}>
+        “{latest.name}” was not imported. {latest.message}
+      </p>
+    );
+  const { name, games, path } = latest;
+  return (
+    <div className={studyResult}>
+      <p>
+        Imported {games.toLocaleString("en")} {games === 1 ? "game" : "games"}{" "}
+        from “{name}”. Saved as
+        <bdi>{path}</bdi>
+      </p>
+      <button type="button" className={button} onClick={() => onOpen(path)}>
+        Open database
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={async () => {
+          setFailure(undefined);
+          try {
+            await ask({ type: "RevealDatabase", path });
+          } catch (cause) {
+            setFailure(errorText(cause));
+          }
+        }}
+      >
+        Show in folder
+      </button>
+      {failure && (
+        <p className={refusal} role="alert">
+          {failure}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function StudyGroup({
+  name,
+  busy,
+  latest,
+  onImport,
+  onChoosePlace,
+  onOpen,
+}: Props & { name: string }) {
   const [listing, setListing] = useState<Listing>();
   const [title, setTitle] = useState("");
   async function load() {
@@ -92,7 +166,6 @@ function StudyGroup({ name, busy, onImport }: Props & { name: string }) {
           return searchText(study.name).includes(term);
         })
       : null;
-  const limit = term ? undefined : shortList;
   return (
     <FileGroup
       label="My Lichess Studies"
@@ -134,23 +207,25 @@ function StudyGroup({ name, busy, onImport }: Props & { name: string }) {
           {listing.message}
         </p>
       )}
+      <div role="status">
+        {latest && (
+          <LatestImport key={latest.kind} latest={latest} onOpen={onOpen} />
+        )}
+      </div>
       {visible && (
         <>
           <p className={line} role="status">
             {visible.length
-              ? "Choose a study to import all chapters into a new database."
+              ? "Import saves all chapters of a study as a database with the study's name."
               : term
                 ? "No matching studies."
                 : "You have no studies on Lichess."}
-            {limit !== undefined &&
-              visible.length > limit &&
-              ` Showing ${limit} of ${visible.length} studies. Search titles to find the others.`}
           </p>
           <StudyList
             studies={visible}
-            limit={limit}
             busy={busy}
-            onImport={(id) => onImport(name, id)}
+            onImport={(study) => onImport(name, study)}
+            onChoosePlace={(study) => onChoosePlace(name, study)}
           />
         </>
       )}
@@ -160,37 +235,49 @@ function StudyGroup({ name, busy, onImport }: Props & { name: string }) {
 
 export function StudyList({
   studies,
-  limit,
   busy,
   onImport,
+  onChoosePlace,
 }: {
   studies: LichessStudy[];
-  limit?: number | undefined;
   busy: boolean;
-  onImport: (id: string) => void;
+  onImport: (study: LichessStudy) => void;
+  onChoosePlace: (study: LichessStudy) => void;
 }) {
   const names = new Map<string, number>();
   for (const { name } of studies) names.set(name, (names.get(name) ?? 0) + 1);
   return (
-    <ul>
-      {studies.slice(0, limit).map(({ name, id }) => {
+    <ul className={studyList}>
+      {studies.map((study) => {
+        const { name, id } = study;
         const duplicate = (names.get(name) ?? 0) > 1;
-        const label = duplicate ? `Import ${name} (${id})` : `Import ${name}`;
+        const label = duplicate ? `${name} (${id})` : name;
         return (
           <li key={id}>
             <button
               type="button"
               className={open}
-              aria-label={label}
-              title={`${label}…`}
+              aria-label={`Import ${label}`}
+              title={`Import ${label} into your library`}
               disabled={busy}
-              onClick={() => onImport(id)}
+              onClick={() => onImport(study)}
             >
               <Download aria-hidden="true" />
               <span>
                 {name}
                 {duplicate && <small>{id}</small>}
               </span>
+              <small>Import</small>
+            </button>
+            <button
+              type="button"
+              aria-label={`Choose a place for ${label}`}
+              title={`Import ${label} and choose where to save it…`}
+              disabled={busy}
+              onClick={() => onChoosePlace(study)}
+            >
+              <FolderInput aria-hidden="true" />
+              <span>Choose place…</span>
             </button>
           </li>
         );

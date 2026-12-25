@@ -365,6 +365,19 @@ impl IndexPiece {
         Ok(selection.counted())
     }
 
+    /// Reads all tables and finds damage.
+    pub(super) fn verify_lists(&self, every_game: &mut Selection) -> io::Result<()> {
+        self.retain(every_game, self.lists.ratings, |_: [u8; 4]| true)?;
+        self.retain(every_game, self.lists.codes, |_: [u8; 2]| true)?;
+        for column in 0..COLUMNS {
+            let mut texts = self.ordered(column)?;
+            while texts.advance()? {
+                texts.visit(|_| ())?;
+            }
+        }
+        Ok(())
+    }
+
     /// The selected games whose rows pass the test.
     pub(super) fn select_rows(
         &self,

@@ -123,6 +123,14 @@
   text-overflow: ellipsis;
 }
 
+/* The move that the board shows: the one under the pointer, or the first when it is beside them. */
+.panel li [data-step]:hover,
+.panel li:hover:not(:has([data-step]:hover)) [data-step="0"] {
+  border-radius: var(--symbol-button-corner-radius);
+  color: var(--accent);
+  background: var(--analysis-tint);
+}
+
 /* The web client has no menu that shows a whole line, so there a long line wraps. */
 .panel li:not(:has(> button)) {
   display: flex;
