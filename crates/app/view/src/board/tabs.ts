@@ -1298,6 +1298,8 @@ const refusedSaves: Record<GameFileRefusal, string> = {
   fileChanged:
     "The file changed since this game was opened. Save it as a new game.",
   changeInProgress: "Another change to this file is still running. Try again.",
+  partlyRead:
+    "Only a part of this game could be read, and saving would delete the rest from the file. Save it as a new game.",
   cannotReplace: "The game cannot be replaced in its file.",
   cannotWrite: "The file cannot be written.",
 };

@@ -1425,7 +1425,8 @@ fn saves_a_changed_game_into_its_place_and_leaves_the_other_game_alone() -> io::
 }
 
 #[test]
-fn a_game_with_a_problem_opens_with_its_kept_moves_and_a_save_replaces_it() -> io::Result<()> {
+fn a_game_with_a_problem_opens_with_its_kept_moves_and_a_save_keeps_the_rest_in_the_file()
+-> io::Result<()> {
     let damaged = folder("save-damaged")?.join("damaged.pgn");
     let fixture = fs::read(&damaged)?;
     let games = SharedGames::default();
@@ -1439,15 +1440,57 @@ fn a_game_with_a_problem_opens_with_its_kept_moves_and_a_save_replaces_it() -> i
     );
     assert_eq!(opened["answer"]["picture"]["unsaved"], json!(false));
 
+    ask(
+        &games,
+        json!({"type": "SetComment", "game": 1, "text": "Quiet but good"}),
+    )?;
+    assert_eq!(
+        ask(&games, json!({"type": "SaveGame", "game": 1}))?,
+        refusal(
+            "SaveGame",
+            "partlyRead",
+            Some("Problem: illegal move \"Ke3\" at White's move 2.")
+        )
+    );
+    assert_eq!(fs::read(&damaged)?, fixture);
+
+    let path = damaged.to_string_lossy();
+    let saved = ask(
+        &games,
+        json!({"type": "SaveGameAs", "game": 1, "path": path}),
+    )?;
+    assert_eq!(saved["answer"]["type"], json!("Saved"));
+    assert!(fs::read(&damaged)?.starts_with(&fixture));
     let saved = ask(&games, json!({"type": "SaveGame", "game": 1}))?;
     assert_eq!(saved["answer"]["type"], json!("Saved"));
-    assert_eq!(saved["answer"]["picture"]["unsaved"], json!(false));
-    let kept: &[u8] =
-        b"[Event \"Example\"]\n[White \"Gamma\"]\n[Black \"Delta\"]\n[Result \"*\"]\n\n1. e4 e5 *";
+    Ok(())
+}
+
+#[test]
+fn a_save_keeps_text_that_the_reader_passed_over() -> io::Result<()> {
+    let file = folder("save-passed-over")?.join("notes.pgn");
+    let text = b"[White \"A\"]\n\n1. e4 ; the best move\ne5 *\n\n[White \"B\"]\n\n1. d4 *\n";
+    fs::write(&file, text)?;
+    let games = SharedGames::default();
+    for (game, number) in [(1, 1), (2, 2)] {
+        open(&games, &file, number)?;
+        ask(
+            &games,
+            json!({"type": "SetTag", "game": game, "tag": "Black", "text": "C"}),
+        )?;
+    }
     assert_eq!(
-        fs::read(&damaged)?,
-        [&fixture[..110], kept, &fixture[195..]].concat()
+        ask(&games, json!({"type": "SaveGame", "game": 1}))?,
+        refusal(
+            "SaveGame",
+            "partlyRead",
+            Some("Not read: text such as a comment behind \";\" or a word that is not a move.")
+        )
     );
+    assert_eq!(fs::read(&file)?, text);
+
+    let saved = ask(&games, json!({"type": "SaveGame", "game": 2}))?;
+    assert_eq!(saved["answer"]["type"], json!("Saved"));
     Ok(())
 }
 
