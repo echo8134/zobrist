@@ -1,4 +1,4 @@
-import hashlib, os, pathlib, subprocess, sys, time
+import collections, hashlib, os, pathlib, subprocess, sys, time
 installer = pathlib.Path(sys.argv[1]).resolve()
 folder = pathlib.Path(os.environ["LOCALAPPDATA"], "Zobrist Nightly")
 program = folder / "zobrist-app.exe"
@@ -11,10 +11,6 @@ def state():
     except OSError as error:
         return type(error).__name__
 
-def tasks():
-    out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
-    return [l.split('"')[1] for l in out.splitlines() if "Un" in l.split('"')[1][:3] and "Un_" in l]
-
 subprocess.run([installer, "/S"], check=True)
 good = state()
 print("good", good, flush=True)
@@ -24,30 +20,32 @@ ways = {
     "overwrite": lambda: None,
 }
 for way, uninstall in ways.items():
-    bad = 0
-    for turn in range(30):
-        begin = time.time()
+    seen = collections.Counter()
+    for turn in range(120):
+        # Nothing runs between the two commands but a pause of 0 to 0.29 seconds.
+        pause = turn % 30 / 100
         uninstall()
-        removed, left, running = time.time() - begin, state(), tasks()
+        if pause:
+            time.sleep(pause)
         code = subprocess.run([installer, "/S"]).returncode
-        installed = state()
         try:
-            app = subprocess.Popen([program])
-            started = "started"
+            app, started = subprocess.Popen([program]), "started"
         except OSError as error:
-            app, started = None, repr(error)
-        time.sleep(3)
+            app, started = None, f"WinError {error.winerror}"
+        installed = state()
+        time.sleep(1.5)
         later = state()
         ended = app.poll() if app else None
-        wrong = started != "started" or installed != good or later != good or ended is not None
-        bad += wrong
-        if wrong or turn == 0:
-            print(way, turn, f"uninstall {removed:.2f}s left={left} running={running} code={code} "
-                  f"installed={installed} {started} later={later} ended={ended}", flush=True)
+        outcome = (f"code={code} {started} installed={'good' if installed == good else installed} "
+                   f"later={'good' if later == good else later} ended={ended}")
+        seen[outcome] += 1
+        if seen[outcome] <= 3 and (started != "started" or installed != good or later != good or code):
+            print(way, turn, f"pause={pause}", outcome, flush=True)
         if app and app.poll() is None:
             app.kill()
             app.wait()
-        time.sleep(1)
-        if later != good:
+        time.sleep(0.5)
+        if state() != good:
             subprocess.run([installer, "/S"])
-    print("RESULT", way, f"{bad} of 30 wrong", flush=True)
+    for outcome, count in seen.most_common():
+        print("RESULT", way, count, outcome, flush=True)
