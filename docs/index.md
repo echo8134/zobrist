@@ -38,7 +38,7 @@ titleTemplate: false
       </li>
       <li style="--topic: var(--topic-train)">
         <p class="sample">Find a better move</p>
-        <h3>Train</h3>
+        <h3><a href="./my-games.html">Train</a></h3>
         <p>Solve the mistakes from your own analysed games or a database of puzzles, and practise the moves of your repertoire.</p>
       </li>
     </ul>
@@ -48,7 +48,7 @@ titleTemplate: false
       <h2>Bring your games together</h2>
       <p class="lede">A PGN file, a link or a few pasted moves are enough to start.</p>
       <ul class="facts">
-        <li><strong>My games</strong> imports your games from Lichess and Chess.com.</li>
+        <li><a href="./my-games.html"><strong>My games</strong></a> imports your games from Lichess and Chess.com.</li>
         <li><strong>Files</strong> opens PGN files, databases and links to Lichess games.</li>
         <li><strong>Events</strong> shows live broadcasts from Lichess.</li>
       </ul>
