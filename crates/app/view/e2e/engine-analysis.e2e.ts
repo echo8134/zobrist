@@ -384,6 +384,57 @@ describe("the default engine on the board", () => {
     }
   }).timeout(60_000);
 
+  it("marks the move that the board shows when the line changes under a resting pointer", async () => {
+    using folder = temporaryFolder();
+    const program = join(folder.path, "variation");
+    copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
+    chmodSync(program, 0o700);
+    writeFileSync(`${program}.rerank`, "");
+    await openEngines(folder.path, async (session) => {
+      await pick("Engine", program, session);
+      await expect(
+        session.$("main:not([hidden]) li").$("span=Default"),
+      ).toBeDisplayed();
+      await session.$("header").$("aria/New board").click();
+      await showBoardTile("Engine", session);
+      const line = session.$(
+        'section[aria-label="Engine analysis"] ol li:nth-child(2)',
+      );
+      const shown = async () =>
+        String(
+          await session.execute(`
+          const page = document.querySelector("main:not([hidden])");
+          const marked = [...page.querySelectorAll("[data-step]")]
+            .filter(move => getComputedStyle(move).backgroundColor !== "rgba(0, 0, 0, 0)")
+            .map(move => move.textContent);
+          const squares = [...page.querySelectorAll('section[aria-label="Preview board"] square.last-move')]
+            .map(square => square.cgKey).sort();
+          return marked.join() + " on " + squares.join();
+        `),
+        );
+      async function expectShown(expected: string) {
+        let last = "";
+        const matches = async () => {
+          last = await shown();
+          return last === expected;
+        };
+        await session.waitUntil(matches).catch(() => {});
+        expect(last).toBe(expected);
+      }
+      await expect(line.$("span")).toHaveText("1. e4 c5 2. Nf3");
+      await nativeHover(session, line.$('[data-step="1"]'));
+      await expectShown("c5 on c5,c7");
+      rmSync(`${program}.rerank`);
+      await expect(line.$("span")).toHaveText("1. d4 d5");
+      await expectShown("d5 on d5,d7");
+      // A step through the game brings the game back to the board until the pointer moves.
+      await play(session, "e2", "e4", "e4");
+      await session.keys("ArrowLeft");
+      await expect(line.$("span")).toHaveText("1. e4 c5 2. Nf3");
+      expect(await shown()).toBe(" on ");
+    });
+  }).timeout(60_000);
+
   it("follows the position until stopped and exits when its board closes", async () => {
     mkdirSync(screenshots, { recursive: true });
     const work = mkdtempSync(join(screenshots, "analysis-"));

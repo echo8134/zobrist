@@ -2,7 +2,6 @@ import { Cloud, Minus, Play, Plus, Settings, Square } from "lucide-react";
 import {
   Fragment,
   type MouseEvent,
-  type PointerEvent,
   use,
   useCallback,
   useEffect,
@@ -28,6 +27,7 @@ import { searchMeasurements } from "../../controls/searchMeasurements";
 import type { AnalysisLine } from "../../generated/AnalysisLine";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import type { EngineEntry } from "../../generated/EngineEntry";
+import type { LineStep } from "../../generated/LineStep";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import {
@@ -546,20 +546,31 @@ export function EngineAnalysis({
   const showOnBoard = use(ShowOnBoard);
   const shownRows = [...cloudLines, ...localLines];
   const listed = shownRows.length > 0;
-  // The rows can go away under a pointer that rests on them.
-  useLayoutEffect(
-    () => () => showOnBoard?.(undefined),
-    [showOnBoard, origin, listed],
-  );
-  function showStep({ target }: PointerEvent<HTMLElement>) {
-    if (!(target instanceof Element)) return;
-    const row = target.closest("li");
-    const rows = [...(row?.parentElement?.children ?? [])];
-    const line = row ? shownRows[rows.indexOf(row)] : undefined;
-    const step = target.closest<HTMLElement>("[data-step]");
+  const list = useRef<HTMLOListElement>(null);
+  const pointer = useRef<{ x: number; y: number }>(undefined);
+  const [shownStep, setShownStep] = useState<LineStep>();
+  const leaveLines = useCallback(() => {
+    if (!pointer.current) return;
+    pointer.current = undefined;
+    setShownStep(undefined);
+    showOnBoard?.(undefined);
+  }, [showOnBoard]);
+  // After a move in the game, or without rows, the board waits for the pointer to move again.
+  useLayoutEffect(() => leaveLines, [leaveLines, origin, listed]);
+  function showStep() {
+    if (!pointer.current) return;
+    const { x, y } = pointer.current;
+    const target = document.elementFromPoint(x, y);
+    const rows = [...(list.current?.children ?? [])];
+    const line = shownRows[rows.findIndex((row) => row.contains(target))];
+    const move = target?.closest<HTMLElement>("[data-step]");
     // Beside the moves of a line, its first move shows.
-    showOnBoard?.(line?.steps[Number(step?.dataset["step"] ?? 0)]);
+    const step = line?.steps[Number(move?.dataset["step"] ?? 0)];
+    setShownStep(step);
+    showOnBoard?.(step);
   }
+  // The engine can change the lines under a pointer that rests on them.
+  useLayoutEffect(showStep);
 
   function variation(line: AnalysisLine, row: VariationSource) {
     const local = "generation" in row;
@@ -586,11 +597,16 @@ export function EngineAnalysis({
             </small>
           )}
           <span>
-            {line.steps.map(({ text }, index) => (
+            {line.steps.map((step, index) => (
               // A move belongs to its place in the line.
-              <Fragment key={`${index}/${text}`}>
+              <Fragment key={`${index}/${step.text}`}>
                 {index > 0 && " "}
-                <span data-step={index}>{text}</span>
+                <span
+                  data-step={index}
+                  data-shown={step === shownStep || undefined}
+                >
+                  {step.text}
+                </span>
               </Fragment>
             ))}
           </span>
@@ -639,8 +655,11 @@ export function EngineAnalysis({
         className={panel}
         aria-label={service ? cloudEngines[service].name : "Engine analysis"}
         onContextMenu={openMenu}
-        onPointerMove={showStep}
-        onPointerLeave={() => showOnBoard?.(undefined)}
+        onPointerMove={({ clientX: x, clientY: y }) => {
+          pointer.current = { x, y };
+          showStep();
+        }}
+        onPointerLeave={leaveLines}
       >
         <header>
           <IconButton
@@ -718,7 +737,7 @@ export function EngineAnalysis({
         )}
         {cloud?.type === "Refused" && <p role="alert">{cloud.reason}</p>}
         {listed && (
-          <ol>
+          <ol ref={list}>
             {provider &&
               cloudLines.map((line) =>
                 variation(line, {
