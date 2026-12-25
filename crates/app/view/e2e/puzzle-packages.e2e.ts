@@ -152,6 +152,9 @@ describe("ready-made puzzles", () => {
           await download().click();
           await app.waitUntil(() => server.held() === 1);
           await ready(app).$("aria/Cancel download").click();
+          await expect(ready(app).$("span=Cancelling…")).toBeDisplayed();
+          // The app has to know of it before the connection ends.
+          await app.pause(500);
           server.hold(false);
           await expect(download()).toBeEnabled();
           await expect(main(app).$('[role="alert"]')).not.toExist();

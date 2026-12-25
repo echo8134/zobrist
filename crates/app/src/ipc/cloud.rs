@@ -37,7 +37,6 @@ const CODE_LINE_LIMIT: u64 = 513;
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const SCAN_WAIT: Duration = Duration::from_secs(120);
 /// A package of puzzles has about 5 MB.
-const DOWNLOAD_WAIT: Duration = Duration::from_mins(5);
 const REPLY_WAIT: Duration = Duration::from_secs(30);
 const ACCOUNT_LIMIT: u64 = 64 * 1024;
 const MATCHES_LIMIT: u64 = 1024 * 1024;
@@ -204,7 +203,10 @@ impl CloudAccess {
             .get(self.address(path).as_str())
             .header("Authorization", format!("Bearer {}", self.code))
             .config()
-            .timeout_global(Some(DOWNLOAD_WAIT))
+            // A slow line may take long, but it must not fall silent.
+            .timeout_connect(Some(REPLY_WAIT))
+            .timeout_recv_response(Some(REPLY_WAIT))
+            .timeout_per_read(Some(REPLY_WAIT))
             .build()
             .call()
             .map_err(|_| CloudRefusal::Offline)?;
