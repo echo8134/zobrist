@@ -47,7 +47,7 @@ export function myGamesRows(
       collections.includes(entry.path),
     );
     if (
-      card?.role !== "MyGames" &&
+      !card?.uses.includes("MyGames") &&
       !assigned.some(({ showInMyGames }) => showInMyGames)
     )
       return [];
