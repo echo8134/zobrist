@@ -329,6 +329,7 @@ impl ZobristAccount {
                 provider.origin.clone(),
                 session.token.clone(),
                 provider.agent.clone(),
+                session.details.second_step,
             )),
             Status::SignedOut(_) | Status::Waiting { .. } | Status::Finishing => {
                 Err(CloudRefusal::SignedOut)
