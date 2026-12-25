@@ -16,6 +16,14 @@
   --tile-ground-color: var(--top-bar-background-color);
 }
 
+/* Before the script puts the theme on the page, the empty page already follows the system. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --top-bar-background-color: #f6f8f9;
+  }
+}
+
 body {
   background: var(--tile-ground-color);
   font-variant-numeric: tabular-nums;
