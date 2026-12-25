@@ -32,6 +32,5 @@ export type PageName =
   | "Home"
   | "Opening repertoire"
   | "Feedback"
-  | "Assistant"
   | "Settings"
   | Extract<Listed, { page: object }>["name"];

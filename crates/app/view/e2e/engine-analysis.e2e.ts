@@ -16,7 +16,7 @@ import { chooseBoardTool, clickSquare, play, showBoardTile } from "./board";
 import { withDesktopApp } from "./desktop-session";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
-import { nativeClick } from "./native-pointer";
+import { nativeClick, nativeHover } from "./native-pointer";
 import { removeFolder, temporaryFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
@@ -450,17 +450,26 @@ describe("the default engine on the board", () => {
             return [...document.querySelectorAll('main:not([hidden]) section[aria-label="Preview board"] square.last-move')]
               .map(square => square.cgKey).sort();
           `);
+        const highlighted = () =>
+          session.execute<string[], []>(`
+            return [...document.querySelectorAll('main:not([hidden]) section[aria-label="Engine analysis"] [data-step]')]
+              .filter(move => getComputedStyle(move).backgroundColor !== "rgba(0, 0, 0, 0)")
+              .map(move => move.textContent);
+          `);
         await expect(preview()).not.toExist();
         const secondLine = () => panel().$("ol li:nth-child(2)");
-        await secondLine().$('[data-step="1"]').moveTo();
+        await nativeHover(session, secondLine().$('[data-step="1"]'));
         await expect(preview()).toBeDisplayed();
         expect(await shownMove()).toEqual(["d5", "d7"]);
-        await secondLine().$("strong").moveTo();
+        expect(await highlighted()).toEqual(["d5"]);
+        await nativeHover(session, secondLine().$("strong"));
         await session.waitUntil(
           async () => String(await shownMove()) === "d2,d4",
         );
-        await panel().$("h2").moveTo();
+        expect(await highlighted()).toEqual(["1. d4"]);
+        await nativeHover(session, panel().$("h2"));
         await expect(preview()).not.toExist();
+        expect(await highlighted()).toEqual([]);
         const tools = () =>
           session.$('[role="menu"][aria-label="Engine tools"]');
         await session.execute(

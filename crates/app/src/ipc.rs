@@ -5,6 +5,7 @@
 
 mod accounts;
 mod analysis;
+mod assistant;
 mod board_appearance;
 mod broadcasts;
 mod database_collection;
@@ -16,6 +17,7 @@ mod explorer;
 mod file_collection;
 mod game_file;
 mod insert_game;
+mod key_store;
 mod local_library;
 mod long_tasks;
 mod pgn_file;
@@ -33,6 +35,10 @@ pub use analysis::{
     EngineGameAnswer, GameReview, GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest,
     GuessStep, GuessVerdict, LiveAnalysis, LiveQuery, NewEngineGame, ReviewAction, VariationAnswer,
 };
+pub use assistant::{
+    AnswerState, AssistantAction, AssistantConnection, AssistantExchange, AssistantModel,
+    AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel,
+};
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
     BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
@@ -42,7 +48,8 @@ pub use database_collection::{
     BetterLine, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry, DatabaseImport,
     DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove,
     ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    PreviewPosition, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer,
+    TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -124,6 +131,8 @@ pub enum DesktopRequest {
     Databases(DatabaseRequest),
     /// Requests about the player's Zobrist Cloud collections.
     Cloud(CloudRequest),
+    /// Requests about the player's own language model.
+    Assistant(AssistantRequest),
 }
 
 /// What the view can ask for.
@@ -684,6 +693,11 @@ wire_symbols! {
 #[serde(tag = "type")]
 #[ts(export)]
 pub enum Response {
+    /// The Assistant after an action.
+    Assistant {
+        /// Everything its window shows.
+        assistant: AssistantSnapshot,
+    },
     /// Available events in broadcast order.
     ListBroadcasts {
         /// Live or recent tournaments.
@@ -782,6 +796,8 @@ pub enum Response {
         players: Vec<String>,
         /// The one with more games than anybody else, whose own collection this probably is.
         owner: Option<String>,
+        /// Whether the first game is a puzzle, and the others probably are too.
+        puzzles: bool,
     },
     /// Marked mistakes for the page Tactics.
     ListExercises {
@@ -795,6 +811,22 @@ pub enum Response {
     AnswerExercise {
         /// Holds the better lines only once the exercise is over.
         answer: ExerciseAnswer,
+    },
+    /// Puzzles for the page Tactics.
+    ListPuzzles {
+        /// In the order of the games. They do not tell the solutions.
+        puzzles: Vec<Puzzle>,
+        /// The number of the last game looked at. Those without a puzzle are left out.
+        #[ts(type = "number")]
+        seen: u64,
+        /// The game to continue from, unless this was the last one.
+        #[ts(type = "number | null")]
+        next: Option<NonZeroU64>,
+    },
+    /// What a move in a puzzle is worth, or its solution.
+    AnswerPuzzle {
+        /// Holds the solution only once the puzzle is over.
+        answer: PuzzleAnswer,
     },
     /// Where the training of a repertoire stands.
     TrainRepertoire {
@@ -1333,6 +1365,11 @@ pub enum Response {
         warnings: u32,
         /// Any problem cleaning up the staging folder.
         cleanup: Option<String>,
+    },
+    /// The path that Rust chose for a new database.
+    PlaceNewDatabase {
+        /// A name that is free in the library.
+        path: PathBuf,
     },
     /// The result of opening the selected native database.
     InspectDatabase {
