@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use sha2::{Digest, Sha256};
-use shakmaty::Outcome;
 use zip::ZipArchive;
-use zobrist_core::game::{Game, Move};
+use zobrist_core::game::{Game, Move, Outcome};
 use zobrist_core::pgn::{self, Entry, Problem, Reason};
 
 use crate::{DatabaseWriter, PendingWrite};

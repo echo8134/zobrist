@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Color, KnownOutcome, Outcome, Position as _};
+use shakmaty::{Color, Position as _};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{EditableTag, GameEditor, Place};
 use zobrist_core::ending::Ending;
-use zobrist_core::game::{Game, Tag};
+use zobrist_core::game::{Game, Outcome, Tag};
 use zobrist_engine::{Candidate, GameAnalyser, set_rating};
 
 use super::BoardAnalysis;
@@ -273,7 +273,7 @@ impl EngineGameAction {
                 let winner = !opponent.player;
                 let answer = EngineGameAnswer::over(
                     open,
-                    KnownOutcome::Decisive { winner },
+                    winner.fold_wb(Outcome::WhiteWin, Outcome::BlackWin),
                     format!("You resigned. {}", wins(winner)),
                 );
                 drop(open_games);
@@ -338,10 +338,10 @@ impl EngineGameAnswer {
         }
     }
 
-    fn over(open: &mut OpenGame, outcome: KnownOutcome, reason: String) -> Self {
+    fn over(open: &mut OpenGame, outcome: Outcome, reason: String) -> Self {
         // The result belongs to the main line.
         if !open.editor.in_variation() {
-            open.edit(|editor| editor.set_result(Outcome::Known(outcome)));
+            open.edit(|editor| editor.set_result(outcome));
         }
         Self::Over {
             picture: Box::new(open.picture()),

@@ -9,9 +9,9 @@ use std::{array, fs, io, iter};
 
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 use shakmaty::fen::Fen;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Position};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
-use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
+use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Outcome, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
     Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, ImportError, NameColumn,
@@ -212,11 +212,9 @@ fn a_large_collection_counts_every_game_across_its_separately_replayed_runs() {
         play(&mut builder, moves).unwrap();
         builder.finish(result)
     };
-    let won = KnownOutcome::Decisive {
-        winner: Color::White,
-    };
-    let common = game(&["e4", "e5"], won.into());
-    let rare = game(&["e4", "c5"], KnownOutcome::Draw.into());
+    let won = Outcome::WhiteWin;
+    let common = game(&["e4", "e5"], won);
+    let rare = game(&["e4", "c5"], Outcome::Draw);
     let mut writer = DatabaseWriter::create(&path).unwrap();
     for number in 1..=GAMES {
         let rare_game = [8192, 8193, GAMES].contains(&number);

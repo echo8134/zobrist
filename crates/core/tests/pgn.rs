@@ -5,8 +5,8 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 
 use shakmaty::fen::Fen;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position};
-use zobrist_core::game::{AnnotationSymbol, Counts, Game, GameBuilder, MainLine, Tag};
+use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
+use zobrist_core::game::{AnnotationSymbol, Counts, Game, GameBuilder, MainLine, Outcome, Tag};
 use zobrist_core::pgn::{self, Entry, MoveText, Problem, Reason};
 
 const CLEAN: &[u8] = include_bytes!("../../cli/tests/fixtures/clean.pgn");
@@ -126,12 +126,7 @@ fn reads_the_tags_moves_and_results_of_clean_pgn() {
         notation(first),
         ["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"]
     );
-    assert_eq!(
-        first.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White
-        })
-    );
+    assert_eq!(first.result(), Outcome::WhiteWin);
 
     let (second, problem) = split(&entries[1]).unwrap();
     assert_eq!(problem, None);
@@ -148,12 +143,7 @@ fn reads_the_tags_moves_and_results_of_clean_pgn() {
         ]
     );
     assert_eq!(notation(second), ["f3", "e5", "g4", "Qh4#"]);
-    assert_eq!(
-        second.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::Black
-        })
-    );
+    assert_eq!(second.result(), Outcome::BlackWin);
 }
 
 #[test]
@@ -208,7 +198,7 @@ fn reads_files_joined_with_byte_order_marks_and_a_comment_line_that_looks_like_a
         [tag("Event", "Second"), tag("White", "Gamma")]
     );
     assert_eq!(notation(second), ["d4", "d5"]);
-    assert_eq!(second.result(), Outcome::Known(KnownOutcome::Draw));
+    assert_eq!(second.result(), Outcome::Draw);
 }
 
 #[test]
@@ -234,12 +224,7 @@ fn reads_a_tag_line_behind_a_byte_order_mark_in_the_middle_of_a_line() {
     assert_eq!(problem, None);
     assert_eq!(first.tags(), [tag("White", "A")]);
     assert_eq!(notation(first), ["e4"]);
-    assert_eq!(
-        first.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White
-        })
-    );
+    assert_eq!(first.result(), Outcome::WhiteWin);
     let (second, problem) = split(&entries[1]).unwrap();
     assert_eq!(problem, None);
     assert_eq!(second.tags(), [tag("White", "C")]);
@@ -370,12 +355,7 @@ fn keeps_a_game_without_moves_and_its_comment() {
             comments: vec!["White forfeits.".to_owned()]
         }
     );
-    assert_eq!(
-        game.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::Black
-        })
-    );
+    assert_eq!(game.result(), Outcome::BlackWin);
 }
 
 #[test]
@@ -440,12 +420,7 @@ fn reports_a_comment_one_byte_longer_than_the_limit_and_keeps_the_moves_before_i
     );
     assert_eq!(notation(first), ["e4", "e5"]);
     assert_eq!(first.counts().comments, 0);
-    assert_eq!(
-        first.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White
-        })
-    );
+    assert_eq!(first.result(), Outcome::WhiteWin);
     let (second, problem) = split(&entries[1]).unwrap();
     assert_eq!(problem, None);
     assert_eq!(notation(second), ["d4"]);
@@ -574,7 +549,7 @@ fn reports_a_fen_tag_that_is_not_a_legal_position_and_keeps_the_tags() {
         Fen::from_position(game.start_position(), EnPassantMode::Legal).to_string(),
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
     );
-    assert_eq!(game.result(), Outcome::Known(KnownOutcome::Draw));
+    assert_eq!(game.result(), Outcome::Draw);
 }
 
 #[test]
@@ -746,12 +721,7 @@ fn reports_a_word_that_looks_like_a_move_but_cannot_be_read() {
     assert_eq!(notation(first), ["e4", "e5"]);
     let (second, _) = split(&entries[1]).unwrap();
     assert_eq!(notation(second), ["e4", "e5", "Nf3", "Nc6"]);
-    assert_eq!(
-        second.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White
-        })
-    );
+    assert_eq!(second.result(), Outcome::WhiteWin);
 }
 
 #[test]
@@ -901,12 +871,7 @@ fn reports_the_illegal_move_of_damaged_pgn_and_keeps_every_game() {
     let (third, problem) = split(&entries[2]).unwrap();
     assert_eq!(problem, None);
     assert_eq!(notation(third), ["f3", "e5", "g4", "Qh4#"]);
-    assert_eq!(
-        third.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::Black
-        })
-    );
+    assert_eq!(third.result(), Outcome::BlackWin);
 }
 
 #[test]
@@ -994,12 +959,7 @@ fn ignores_everything_after_the_first_problem_except_the_result_marker() {
         problem.unwrap().reason.to_string(),
         "illegal move \"Ke3\" at White's move 2"
     );
-    assert_eq!(
-        game.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White
-        })
-    );
+    assert_eq!(game.result(), Outcome::WhiteWin);
 }
 
 #[test]
@@ -1179,12 +1139,7 @@ fn starts_a_new_game_at_the_name_of_the_first_tag_of_the_open_tag_section() {
             }),
         })
     );
-    assert_eq!(
-        second.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White
-        })
-    );
+    assert_eq!(second.result(), Outcome::WhiteWin);
 }
 
 #[test]
@@ -1272,12 +1227,7 @@ fn keeps_a_repeated_tag_name_in_the_same_game_when_it_is_not_the_first_tag() {
         ]
     );
     assert_eq!(notation(game), ["e4"]);
-    assert_eq!(
-        game.result(),
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White
-        })
-    );
+    assert_eq!(game.result(), Outcome::WhiteWin);
 }
 
 struct FailsAfter<'bytes>(&'bytes [u8]);

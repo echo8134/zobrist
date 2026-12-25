@@ -9,8 +9,8 @@ use std::{env, process, thread};
 
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Outcome, Position as _};
-use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _};
+use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Outcome, Tag};
 use zobrist_store::{
     Database, GameColumn, GameQuery, HeaderRanges, OpenError, PendingWrite, RatedPlayers,
     append_database_game, compose_collection, replace_database_game, upgrade_database,

@@ -8,14 +8,14 @@ use shakmaty::Square::{
 };
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, Role};
+use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position, Role};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{
     AnnotationError, EditVariationError, EditableTag, GameEditor, InsertGameError, MoveSymbol,
     NoSuchPlace, Place, PlayError, PositionSymbol, TagError,
 };
 use zobrist_core::ending::Ending;
-use zobrist_core::game::{Game, MAX_VARIATION_DEPTH, Tag};
+use zobrist_core::game::{Game, MAX_VARIATION_DEPTH, Outcome, Tag};
 use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_core::shapes::Color::{self as ShapeColor, Green, Red};
@@ -1136,9 +1136,7 @@ fn edits_the_players_event_and_result_at_the_current_place() -> io::Result<()> {
     editor.set_tag(EditableTag::Event, "Example").unwrap();
     let before_result = "[Event \"Example\"]\n[White \"Alpha\"]\n[Black \"Beta\"]\n\n1. e4 *\n";
     assert_state(&editor, &[0], before_result)?;
-    editor.set_result(Outcome::Known(KnownOutcome::Decisive {
-        winner: Color::White,
-    }));
+    editor.set_result(Outcome::WhiteWin);
     assert_state(
         &editor,
         &[0],
@@ -1198,7 +1196,7 @@ fn inserts_editable_tags_and_result_around_imported_tags() -> io::Result<()> {
         "[Annotator \"N\"]\n[Event \"E\"]\n[White \"A\"]\n[ECO \"C20\"]\n\n*\n",
     )?;
     editor.set_tag(EditableTag::Black, "B").unwrap();
-    editor.set_result(Outcome::Known(KnownOutcome::Draw));
+    editor.set_result(Outcome::Draw);
     assert_state(
         &editor,
         &[],
@@ -1234,9 +1232,7 @@ fn updating_repeated_tags_keeps_their_first_line_and_clearing_removes_all() -> i
         &[],
         "[Annotator \"N\"]\n[ECO \"C20\"]\n[Result \"*\"]\n[BlackElo \"1800\"]\n[Result \"1-0\"]\n\n*\n",
     )?;
-    editor.set_result(Outcome::Known(KnownOutcome::Decisive {
-        winner: Color::Black,
-    }));
+    editor.set_result(Outcome::BlackWin);
     assert_state(
         &editor,
         &[],

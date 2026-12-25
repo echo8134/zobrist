@@ -8,8 +8,8 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use libfuzzer_sys::fuzz_target;
-use shakmaty::{Chess, Outcome};
-use zobrist_core::game::{Game, GameBuilder, Tag};
+use shakmaty::Chess;
+use zobrist_core::game::{Outcome, Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry, Reason};
 use zobrist_fuzz::{scratch, write};
 use zobrist_store::{PgnHistory, add_pgn_game, delete_pgn_game, list_pgn_games, replace_pgn_game};

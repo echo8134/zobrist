@@ -48,7 +48,7 @@ use std::time::{Duration, Instant};
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{ACCEPT, HeaderValue, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
-use zobrist_core::game::Game;
+use zobrist_core::game::{Game, Outcome};
 use zobrist_core::pgn::{self, Entry};
 
 const MAX_RESPONSE_BYTES: u64 = 1 << 20;
@@ -360,7 +360,7 @@ fn parse_export(bytes: &[u8]) -> Result<Game, FetchError> {
     if !ends_with_result(bytes, &marker) {
         return Err(FetchError::InvalidGame);
     }
-    if game.result().is_unknown() {
+    if game.result() == Outcome::Unknown {
         return Err(FetchError::Unfinished);
     }
     if game.tag("Result").is_some_and(|result| result != marker) {

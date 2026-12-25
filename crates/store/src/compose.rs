@@ -760,10 +760,10 @@ fn copy_verified(source: &Path, destination: &Path, task: &PendingWrite) -> io::
 mod tests {
     use super::*;
     use crate::StagingDirectory;
-    use shakmaty::{Chess, Outcome};
+    use shakmaty::Chess;
     use std::sync::atomic::Ordering;
     use std::{env, process};
-    use zobrist_core::game::GameBuilder;
+    use zobrist_core::game::{GameBuilder, Outcome};
 
     #[test]
     fn a_delayed_append_cannot_overwrite_a_completed_append() -> io::Result<()> {

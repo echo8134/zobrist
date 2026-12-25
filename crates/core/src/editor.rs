@@ -2,15 +2,13 @@
 
 use std::{mem, ops::Deref};
 
-use shakmaty::{
-    Chess, Color, EnPassantMode, Outcome, Position, Role, Square, fen::Fen, uci::UciMove,
-};
+use shakmaty::{Chess, Color, EnPassantMode, Position, Role, Square, fen::Fen, uci::UciMove};
 
 use crate::comment::Evaluation;
 use crate::ending::Ending;
 use crate::game::{
     AnnotationSymbol, Game, GameBuilder, Line, MAX_VARIATION_DEPTH, MainLine, Move, MoveError,
-    Node, Step, Steps, Tag,
+    Node, Outcome, Step, Steps, Tag,
 };
 use crate::openings::{Opening, opening_at};
 use crate::pgn::{escaped_tag_value, validate_comment};

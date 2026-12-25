@@ -4,11 +4,12 @@
 //! Both add moves by playing them on the position before them. Every variation starts from the
 //! position before the move it replaces, and no line is empty. [`Game::steps`] replays the moves.
 
-use std::{iter, mem, slice};
+use std::str::FromStr;
+use std::{fmt, iter, mem, slice};
 
 use shakmaty::san::{San, SanError, SanPlus, Suffix};
 use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Color, EnPassantMode, FromSetup, Outcome, Position};
+use shakmaty::{Chess, Color, EnPassantMode, FromSetup, Position};
 
 /// One tag pair, like `[White "Alpha"]`, decoded to text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +59,61 @@ pub struct Game {
     start: Chess,
     pub(super) main_line: MainLine,
     pub(super) result: Outcome,
+}
+
+/// How a game ended. The text is the one of PGN, like `1-0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Outcome {
+    /// White won, `1-0`.
+    WhiteWin,
+    /// Black won, `0-1`.
+    BlackWin,
+    /// Nobody won, `1/2-1/2`.
+    Draw,
+    /// The game goes on or its end is not known, `*`.
+    Unknown,
+}
+
+/// The text is none of the four results that PGN knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoSuchOutcome;
+
+impl fmt::Display for NoSuchOutcome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("not a result of a game")
+    }
+}
+
+impl std::error::Error for NoSuchOutcome {}
+
+impl Outcome {
+    /// The marker that ends the moves in PGN.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WhiteWin => "1-0",
+            Self::BlackWin => "0-1",
+            Self::Draw => "1/2-1/2",
+            Self::Unknown => "*",
+        }
+    }
+}
+
+impl fmt::Display for Outcome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Outcome {
+    type Err = NoSuchOutcome;
+
+    fn from_str(text: &str) -> Result<Self, NoSuchOutcome> {
+        [Self::WhiteWin, Self::BlackWin, Self::Draw, Self::Unknown]
+            .into_iter()
+            .find(|outcome| outcome.as_str() == text)
+            .ok_or(NoSuchOutcome)
+    }
 }
 
 /// What [`Game::counts`] adds up.
@@ -247,10 +303,7 @@ impl Game {
             (Some(tournament), Some(round)) => Some(format!("{tournament} ({round})")),
             (tournament, _) => tournament,
         };
-        let result = match self.result {
-            Outcome::Known(result) => Some(result.to_string()),
-            Outcome::Unknown => None,
-        };
+        let result = (self.result != Outcome::Unknown).then(|| self.result.to_string());
         let parts = [players, tournament, day, result, address];
         parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
     }

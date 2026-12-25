@@ -25,10 +25,10 @@ use axum::http::{Request, StatusCode, header};
 use clap::Parser;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use shakmaty::{Chess, Outcome};
+use shakmaty::Chess;
 use tempfile::TempDir;
 use tower::ServiceExt;
-use zobrist_core::game::{GameBuilder, Tag};
+use zobrist_core::game::{GameBuilder, Outcome, Tag};
 use zobrist_store::DatabaseWriter;
 
 use crate::reports::Reports;

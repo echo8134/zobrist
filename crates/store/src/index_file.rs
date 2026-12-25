@@ -53,7 +53,8 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use crc32fast::Hasher;
-use shakmaty::{Chess, Color, EnPassantMode, Outcome, Position};
+use shakmaty::{Chess, Color, EnPassantMode, Position};
+use zobrist_core::game::Outcome;
 
 use crate::codec::{
     Decoder, IndexedGame, Location, damaged, read_number, result_code, result_from_code,

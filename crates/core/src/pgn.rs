@@ -17,13 +17,12 @@ use shakmaty::fen::Fen;
 use shakmaty::san::San;
 use shakmaty::uci::UciMove;
 use shakmaty::{
-    CastlingMode, Chess, Color, EnPassantMode, Outcome, Position, PositionError, Role, Setup,
-    Square,
+    CastlingMode, Chess, Color, EnPassantMode, Position, PositionError, Role, Setup, Square,
 };
 
 use crate::game::{
     AnnotationSymbol, Game, GameBuilder, MAX_GAME_SIZE, MAX_VARIATION_DEPTH, MainLine, MoveError,
-    Steps, Tag, VariationError,
+    Outcome, Steps, Tag, VariationError,
 };
 
 mod words;
@@ -769,10 +768,10 @@ impl<F: FnMut(Entry)> Visitor for Collector<'_, F> {
         ControlFlow::Continue(())
     }
 
-    fn outcome(&mut self, _movetext: &mut (), outcome: Outcome) -> ControlFlow<()> {
+    fn outcome(&mut self, _movetext: &mut (), outcome: shakmaty::Outcome) -> ControlFlow<()> {
         self.invalid_ending |= self.result.is_some()
             || matches!(&self.phase, Phase::Moves(builder) if builder.in_variation());
-        self.result = Some(outcome);
+        self.result = outcome.as_str().parse().ok();
         ControlFlow::Continue(())
     }
 

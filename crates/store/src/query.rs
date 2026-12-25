@@ -7,8 +7,8 @@ use std::ops::{Range, RangeInclusive};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use shakmaty::{Chess, Color, KnownOutcome, Outcome, san::SanPlus};
-use zobrist_core::game::{Game, Move};
+use shakmaty::{Chess, san::SanPlus};
+use zobrist_core::game::{Game, Move, Outcome};
 
 use crate::codec::{self, Decoder, Location};
 use crate::index_file::{self, Card, Covered, Games, IndexPiece, List, PositionIndex, Wanted};
@@ -433,13 +433,9 @@ impl ComparisonMove {
         });
         row.games += 1;
         match result {
-            Outcome::Known(KnownOutcome::Decisive {
-                winner: Color::White,
-            }) => row.white_wins += 1,
-            Outcome::Known(KnownOutcome::Decisive {
-                winner: Color::Black,
-            }) => row.black_wins += 1,
-            Outcome::Known(KnownOutcome::Draw) => row.draws += 1,
+            Outcome::WhiteWin => row.white_wins += 1,
+            Outcome::BlackWin => row.black_wins += 1,
+            Outcome::Draw => row.draws += 1,
             Outcome::Unknown => {}
         }
     }

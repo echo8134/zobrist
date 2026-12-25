@@ -7,13 +7,10 @@ use std::sync::PoisonError;
 
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
-use shakmaty::{
-    CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, PositionError,
-    Role, Setup, Square,
-};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Position, PositionError, Role, Setup, Square};
 use zobrist_core::comment::without_marker;
 use zobrist_core::game::{
-    AnnotationSymbol, Game, GameBuilder, Line, MAX_GAME_SIZE, MainLine, Move, Tag,
+    AnnotationSymbol, Game, GameBuilder, Line, MAX_GAME_SIZE, MainLine, Move, Outcome, Tag,
 };
 
 use crate::index_file::Card;
@@ -154,28 +151,18 @@ impl Encoder {
 pub(super) fn result_code(result: Outcome) -> u8 {
     match result {
         Outcome::Unknown => 0,
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White,
-        }) => 1,
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::Black,
-        }) => 2,
-        Outcome::Known(KnownOutcome::Draw) => 3,
+        Outcome::WhiteWin => 1,
+        Outcome::BlackWin => 2,
+        Outcome::Draw => 3,
     }
 }
 
 pub(super) fn result_from_code(code: u8) -> io::Result<Outcome> {
     Ok(match code {
         0 => Outcome::Unknown,
-        1 => KnownOutcome::Decisive {
-            winner: Color::White,
-        }
-        .into(),
-        2 => KnownOutcome::Decisive {
-            winner: Color::Black,
-        }
-        .into(),
-        3 => KnownOutcome::Draw.into(),
+        1 => Outcome::WhiteWin,
+        2 => Outcome::BlackWin,
+        3 => Outcome::Draw,
         _ => return Err(damaged()),
     })
 }

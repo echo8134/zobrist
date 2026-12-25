@@ -2,10 +2,10 @@
 
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Position};
 use zobrist_core::game::{
-    AnnotationSymbol, Counts, Game, GameBuilder, MainLine, Move, MoveError, NoMove, Tag,
-    VariationError,
+    AnnotationSymbol, Counts, Game, GameBuilder, MainLine, Move, MoveError, NoMove, NoSuchOutcome,
+    Outcome, Tag, VariationError,
 };
 
 fn tag(name: &str, value: &str) -> Tag {
@@ -32,9 +32,7 @@ fn notation(game: &Game) -> Vec<String> {
 }
 
 fn white_wins() -> Outcome {
-    Outcome::Known(KnownOutcome::Decisive {
-        winner: Color::White,
-    })
+    Outcome::WhiteWin
 }
 
 #[test]
@@ -50,7 +48,7 @@ fn builds_the_first_game_of_clean_pgn() {
     play(&mut builder, &["g6", "Qf3"]).unwrap();
     builder.end_variation();
     play(&mut builder, &["Qxf7#"]).unwrap();
-    let game = builder.finish(white_wins());
+    let game = builder.finish(Outcome::WhiteWin);
 
     assert_eq!(game.tag("White"), Some("Alpha"));
     assert_eq!(game.tag("Black"), Some("Beta"));
@@ -96,9 +94,7 @@ fn builds_the_second_game_of_clean_pgn() {
         Chess::default(),
     );
     play(&mut builder, &["f3", "e5", "g4", "Qh4"]).unwrap();
-    let game = builder.finish(Outcome::Known(KnownOutcome::Decisive {
-        winner: Color::Black,
-    }));
+    let game = builder.finish(Outcome::BlackWin);
 
     assert_eq!(notation(&game), ["f3", "e5", "g4", "Qh4#"]);
     assert_eq!(
@@ -321,9 +317,7 @@ fn ignores_the_end_of_a_variation_that_was_never_opened() {
 fn keeps_the_comments_of_a_game_without_moves() {
     let mut builder = GameBuilder::new(Vec::new(), Chess::default());
     builder.comment("White forfeits.".to_owned());
-    let game = builder.finish(Outcome::Known(KnownOutcome::Decisive {
-        winner: Color::Black,
-    }));
+    let game = builder.finish(Outcome::BlackWin);
 
     assert_eq!(
         game.main_line(),
@@ -380,7 +374,7 @@ fn a_citation_names_what_the_tags_know() {
                 ("Date", "2001"),
                 ("Black", "Ben"),
             ],
-            Outcome::Known(KnownOutcome::Draw),
+            Outcome::Draw,
             "? – Ben, Bergen 2001, 1/2-1/2",
         ),
         (
@@ -402,7 +396,7 @@ fn a_citation_names_what_the_tags_know() {
                 ("Black", "Ben"),
                 ("Link", "https://example.org/game/6"),
             ],
-            Outcome::Known(KnownOutcome::Draw),
+            Outcome::Draw,
             "Ada – Ben, Harbor Match 2021 (6), 1/2-1/2, https://example.org/game/6",
         ),
     ] {
@@ -450,7 +444,23 @@ fn a_citation_without_a_round_names_the_day() {
             ("Black", "Ben"),
         ];
         let tags = tags.iter().map(|(name, value)| tag(name, value)).collect();
-        let game = GameBuilder::new(tags, Chess::default()).finish(white_wins());
+        let game = GameBuilder::new(tags, Chess::default()).finish(Outcome::WhiteWin);
         assert_eq!(game.citation(), expected);
+    }
+}
+
+#[test]
+fn an_outcome_has_the_text_of_pgn() {
+    for (text, outcome) in [
+        ("1-0", Outcome::WhiteWin),
+        ("0-1", Outcome::BlackWin),
+        ("1/2-1/2", Outcome::Draw),
+        ("*", Outcome::Unknown),
+    ] {
+        assert_eq!(text.parse(), Ok(outcome));
+        assert_eq!(outcome.to_string(), text);
+    }
+    for text in ["", "1/2", "½-½", "1:0", "1-0 ", "0-0"] {
+        assert_eq!(text.parse::<Outcome>(), Err(NoSuchOutcome), "{text:?}");
     }
 }

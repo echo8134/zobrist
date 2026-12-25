@@ -16,8 +16,8 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::{env, slice};
 
-use shakmaty::{Chess, Color, KnownOutcome, Outcome, Position, uci::UciMove};
-use zobrist_core::game::{Game, GameBuilder, Tag};
+use shakmaty::{Chess, Move, Position, uci::UciMove};
+use zobrist_core::game::{Game, GameBuilder, Outcome, Tag};
 use zobrist_core::pgn;
 use zobrist_store::{
     Database, DatabaseWriter, GameColumn, GameKey, GameQuery, NameColumn, NameKind, NameQuery,
@@ -155,15 +155,9 @@ fn game(number: u64) -> Result<Game> {
         )
     };
     let result: Outcome = match random.below(10) {
-        0..4 => KnownOutcome::Decisive {
-            winner: Color::White,
-        }
-        .into(),
-        4..7 => KnownOutcome::Draw.into(),
-        _ => KnownOutcome::Decisive {
-            winner: Color::Black,
-        }
-        .into(),
+        0..4 => Outcome::WhiteWin,
+        4..7 => Outcome::Draw,
+        _ => Outcome::BlackWin,
     };
     let tags = [
         ("Event", format!("City Open {}", random.uneven(5000))),
@@ -184,7 +178,7 @@ fn game(number: u64) -> Result<Game> {
     });
     let mut game = GameBuilder::new(tags.into(), Chess::new());
     for ply in 0..40 + random.below(81) {
-        let moves = game.position().legal_moves();
+        let mut moves = game.position().legal_moves();
         if moves.is_empty() {
             break;
         }
@@ -194,7 +188,10 @@ fn game(number: u64) -> Result<Game> {
         } else {
             usize::try_from(random.below(moves.len() as u64))?
         };
-        game.play_uci(UciMove::from_chess960(moves[chosen]))
+        // The choice must not depend on the order in which the rules list the moves.
+        let order = |played: &Move| (played.from(), played.to(), played.promotion());
+        let (_, chosen, _) = moves.select_nth_unstable_by_key(chosen, order);
+        game.play_uci(UciMove::from_chess960(*chosen))
             .map_err(|_| "Illegal move")?;
     }
     Ok(game.finish(result))

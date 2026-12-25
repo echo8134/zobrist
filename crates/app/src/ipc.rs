@@ -90,11 +90,11 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Outcome, Square};
+use shakmaty::{Chess, Square};
 use tauri::async_runtime::{Mutex, RwLock, spawn_blocking};
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_core::game::{Game, GameBuilder};
+use zobrist_core::game::{Game, GameBuilder, Outcome};
 
 use zobrist_board::{
     BoardShapes, CurrentPlace, EditorPicture, LegalMove, MoveSquares, NotationMove, Side, Tag,

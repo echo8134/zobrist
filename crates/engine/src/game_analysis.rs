@@ -8,7 +8,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Color, KnownOutcome, Outcome, Position as _};
+use shakmaty::{Chess, Color, Position as _};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{GameEditor, MoveSymbol};
 use zobrist_core::game::{Game, Move};
@@ -254,11 +254,15 @@ impl GameAnalyser {
         if stop.load(Ordering::Acquire) {
             return Ok(None);
         }
-        if let Outcome::Known(outcome) = position.outcome() {
-            let verdict = match outcome {
-                KnownOutcome::Decisive { winner } => Verdict::Mated { winner },
-                KnownOutcome::Draw => Verdict::Open(Evaluation::Centipawns(0)),
-            };
+        let over = if position.is_checkmate() {
+            let winner = !position.turn();
+            Some(Verdict::Mated { winner })
+        } else if position.is_stalemate() || position.is_insufficient_material() {
+            Some(Verdict::Open(Evaluation::Centipawns(0)))
+        } else {
+            None
+        };
+        if let Some(verdict) = over {
             return Ok(Some((verdict, Vec::new())));
         }
         let search = Position::after(start, moves, position);

@@ -10,15 +10,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use shakmaty::{
-    Color, EnPassantMode, KnownOutcome, Outcome, Position, Role, fen::Fen, uci::UciMove,
-};
+use shakmaty::{Color, EnPassantMode, Position, Role, fen::Fen, uci::UciMove};
 use tokio::task::spawn_blocking;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{
     GameEditor, MoveSymbol, NoSuchPlace, Place, PlacedStep, PositionSymbol, board_target,
 };
-use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
+use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move, Outcome};
 use zobrist_core::openings;
 use zobrist_core::pgn;
 use zobrist_core::shapes::{self, Shapes};
@@ -345,13 +343,9 @@ fn side(color: Color) -> &'static str {
 
 fn result(outcome: Outcome) -> &'static str {
     match outcome {
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White,
-        }) => "whiteWin",
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::Black,
-        }) => "blackWin",
-        Outcome::Known(KnownOutcome::Draw) => "draw",
+        Outcome::WhiteWin => "whiteWin",
+        Outcome::BlackWin => "blackWin",
+        Outcome::Draw => "draw",
         Outcome::Unknown => "unknown",
     }
 }

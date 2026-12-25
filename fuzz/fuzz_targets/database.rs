@@ -13,8 +13,8 @@ use std::slice;
 use std::sync::atomic::AtomicBool;
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
-use shakmaty::{Board, Chess, Color, Move as ChessMove, Outcome, Position as _, Role};
-use zobrist_core::game::{Game, GameBuilder, Move, Tag};
+use shakmaty::{Board, Chess, Color, Move as ChessMove, Position as _, Role};
+use zobrist_core::game::{Outcome, Game, GameBuilder, Move, Tag};
 use zobrist_fuzz::{Collection, random, scratch, within_memory, write};
 use zobrist_store::{
     AnnotationKind, AnnotationQuery, Database, DatabaseWriter, GameColumn, GameKey, GameQuery,

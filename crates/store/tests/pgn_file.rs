@@ -4,8 +4,8 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process};
 
-use shakmaty::{Chess, Outcome};
-use zobrist_core::game::{Game, GameBuilder, Tag};
+use shakmaty::Chess;
+use zobrist_core::game::{Game, GameBuilder, Outcome, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
     Database, GameKey, PendingWrite, PgnBatch, PgnGameRow, PgnHistory, PgnState, PgnStateDetails,

@@ -155,9 +155,9 @@ pub(super) fn forget(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shakmaty::{Chess, Outcome};
+    use shakmaty::Chess;
     use std::{env, fs, process};
-    use zobrist_core::game::GameBuilder;
+    use zobrist_core::game::{GameBuilder, Outcome};
     use zobrist_store::DatabaseWriter;
 
     #[test]

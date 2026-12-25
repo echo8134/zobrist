@@ -3,11 +3,11 @@
 use std::io;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, Role, fen::Fen};
+use shakmaty::{Chess, Color, EnPassantMode, Position, Role, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::comment::{Evaluation, MoveReadings};
 use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
-use zobrist_core::game::{self, AnnotationSymbol, Game, MainLine, Move};
+use zobrist_core::game::{self, AnnotationSymbol, Game, MainLine, Move, Outcome};
 use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
 
@@ -30,13 +30,9 @@ pub enum GameResult {
 impl From<GameResult> for Outcome {
     fn from(result: GameResult) -> Self {
         match result {
-            GameResult::WhiteWin => Self::Known(KnownOutcome::Decisive {
-                winner: Color::White,
-            }),
-            GameResult::BlackWin => Self::Known(KnownOutcome::Decisive {
-                winner: Color::Black,
-            }),
-            GameResult::Draw => Self::Known(KnownOutcome::Draw),
+            GameResult::WhiteWin => Self::WhiteWin,
+            GameResult::BlackWin => Self::BlackWin,
+            GameResult::Draw => Self::Draw,
             GameResult::Unknown => Self::Unknown,
         }
     }
@@ -45,13 +41,9 @@ impl From<GameResult> for Outcome {
 impl From<Outcome> for GameResult {
     fn from(result: Outcome) -> Self {
         match result {
-            Outcome::Known(KnownOutcome::Decisive {
-                winner: Color::White,
-            }) => Self::WhiteWin,
-            Outcome::Known(KnownOutcome::Decisive {
-                winner: Color::Black,
-            }) => Self::BlackWin,
-            Outcome::Known(KnownOutcome::Draw) => Self::Draw,
+            Outcome::WhiteWin => Self::WhiteWin,
+            Outcome::BlackWin => Self::BlackWin,
+            Outcome::Draw => Self::Draw,
             Outcome::Unknown => Self::Unknown,
         }
     }

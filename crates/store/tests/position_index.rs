@@ -11,8 +11,8 @@ use std::{array, env, fs, io, process, slice, thread};
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
 use shakmaty::uci::UciMove;
-use shakmaty::{Board, CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
-use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
+use shakmaty::{Board, CastlingMode, Chess, Color, Position};
+use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Outcome, Tag};
 use zobrist_store::{
     AnnotationKind, AnnotationQuery, ComparisonGame, ComparisonMove, Database, DatabaseMove,
     DatabaseWriter, GameColumn, GameQuery, HeaderRanges, MaterialQuery, NameColumn, NameKind,
@@ -138,13 +138,6 @@ fn numbers(found: &PositionComparison) -> Vec<u64> {
     found.rows.iter().map(|game| game.row.number).collect()
 }
 
-const WHITE: KnownOutcome = KnownOutcome::Decisive {
-    winner: Color::White,
-};
-const BLACK: KnownOutcome = KnownOutcome::Decisive {
-    winner: Color::Black,
-};
-
 /// The splitmix64 generator, so that every run searches the same games.
 struct Random(u64);
 
@@ -191,7 +184,9 @@ fn varied_game(index: usize, random: &mut Random) -> Result<Game> {
         if random.below(60) == 0 && game.play_uci(UciMove::Null).is_ok() {
             continue;
         }
-        let moves = game.position().legal_moves();
+        let mut moves = game.position().legal_moves();
+        // The choice must not depend on the order in which the rules list the moves.
+        moves.sort_by_cached_key(|played| UciMove::from_chess960(*played).to_string());
         if moves.is_empty() {
             break;
         }
@@ -216,9 +211,9 @@ fn varied_game(index: usize, random: &mut Random) -> Result<Game> {
         }
     }
     Ok(game.finish(match random.below(4) {
-        0 => WHITE.into(),
-        1 => BLACK.into(),
-        2 => KnownOutcome::Draw.into(),
+        0 => Outcome::WhiteWin,
+        1 => Outcome::BlackWin,
+        2 => Outcome::Draw,
         _ => Outcome::Unknown,
     }))
 }
@@ -311,9 +306,9 @@ fn count_moves(games: &[&Occurrence]) -> Vec<ComparisonMove> {
         let counts = &mut moves[index].1;
         counts.games += 1;
         match game.result {
-            Outcome::Known(result) if result == WHITE => counts.white_wins += 1,
-            Outcome::Known(result) if result == BLACK => counts.black_wins += 1,
-            Outcome::Known(_) => counts.draws += 1,
+            Outcome::WhiteWin => counts.white_wins += 1,
+            Outcome::BlackWin => counts.black_wins += 1,
+            Outcome::Draw => counts.draws += 1,
             Outcome::Unknown => {}
         }
     }
@@ -403,11 +398,11 @@ fn common_positions_page_across_many_groups_and_runs_of_games() {
     let path = directory.0.join("games");
     let old = [("White", "Ada"), ("Date", "1990.01.01")];
     let new = [("White", "Bob"), ("Date", "2020.01.01")];
-    let usual = play(&old, "e4 e5", WHITE.into()).unwrap();
-    let other = play(&new, "e4 c5", KnownOutcome::Draw.into()).unwrap();
+    let usual = play(&old, "e4 e5", Outcome::WhiteWin).unwrap();
+    let other = play(&new, "e4 c5", Outcome::Draw).unwrap();
     // It reaches the position after 1. e4 only after 256 knight moves.
     let late = "Nf3 Nf6 Ng1 Ng8 ".repeat(64) + "e4 a6";
-    let late = play(&new, &late, BLACK.into()).unwrap();
+    let late = play(&new, &late, Outcome::BlackWin).unwrap();
     let mut writer = DatabaseWriter::create(&path).unwrap();
     for number in 1..=GAMES {
         writer
@@ -512,10 +507,10 @@ fn a_line_gets_the_same_evidence_with_and_without_an_index() {
     let mut games = varied_games(400).unwrap();
     // The move after a repetition, which the first occurrence does not show.
     let repeated = "Nf3 Nf6 Ng1 Ng8 a4 a5 Nf3 Nf6 Ng1 Ng8 h4";
-    games.push(play(&[], repeated, WHITE.into()).unwrap());
+    games.push(play(&[], repeated, Outcome::WhiteWin).unwrap());
     games.extend(varied_games(140).unwrap());
     // No index lists the last games.
-    games.push(play(&[], "a4 a5 h4 h5", BLACK.into()).unwrap());
+    games.push(play(&[], "a4 a5 h4 h5", Outcome::BlackWin).unwrap());
     grow(&path, &games, 401).unwrap();
     assert_eq!(indexes(&fs::read(&path).unwrap()).len(), 2);
     let plain = without_index(&path).unwrap();
@@ -535,17 +530,21 @@ fn a_line_gets_the_same_evidence_with_and_without_an_index() {
     let played = |san: &str| san.parse::<San>().unwrap().to_move(&start).unwrap();
     let line = ["a4", "Nf3", "Na3"].map(|san| (start.clone(), played(san)));
     let counts = database.reference_counts(&line).unwrap();
-    let first = |san: &str| {
-        let games = games.iter().filter(|game| game.start_position() == &start);
+    let games_with = |san: &str, visits: usize| {
         let chosen = |game: &&Game| {
-            let step = game.steps().next();
-            step.is_some_and(|step| step.notation().to_string() == san)
+            let mut visits = game
+                .steps()
+                .filter(|step| step.position_before() == &start)
+                .take(visits);
+            visits.any(|step| step.notation().to_string() == san)
         };
-        games.filter(chosen).count()
+        games.iter().filter(chosen).count()
     };
-    assert_eq!(counts[1].played, first("Nf3"));
-    // One game plays 1. a4 only after its repetition.
-    assert_eq!(counts[0].played, first("a4") + 1);
+    // Some games play 1. a4 only after a repetition.
+    assert!(games_with("a4", 1) < games_with("a4", usize::MAX));
+    for (count, san) in counts.iter().zip(["a4", "Nf3", "Na3"]) {
+        assert_eq!(count.played, games_with(san, usize::MAX), "{san}");
+    }
 }
 
 /// Copies have the same number. Games without both players are never copies.
@@ -1170,7 +1169,7 @@ fn damage_never_changes_an_answer() {
             play(
                 &[("White", white.as_str()), ("Date", "2001.01.01")],
                 moves,
-                WHITE.into(),
+                Outcome::WhiteWin,
             )
             .unwrap()
         })
@@ -1220,7 +1219,7 @@ fn damage_never_joins_other_games_of_two_collections() {
             let moves = if number % 9 == 0 { "d4 d5" } else { "e4 e5" };
             let white = format!("Player {}", number % 11);
             let tags = [("White", white.as_str()), ("Black", "Bea")];
-            play(&tags, moves, WHITE.into()).unwrap()
+            play(&tags, moves, Outcome::WhiteWin).unwrap()
         })
         .collect();
     store(&paths[0], &games[..135]).unwrap();
@@ -1333,10 +1332,7 @@ fn a_collection_has_the_documented_layout() {
     bytes[state + 8..state + 16].fill(0);
     bytes[state + 24..state + 28].fill(0);
     // Raise the format version whenever this changes.
-    assert_eq!(
-        (bytes.len(), crc32fast::hash(&bytes)),
-        (32132, 2_130_862_087)
-    );
+    assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (32107, 975_451_193));
 }
 
 #[test]
@@ -1357,7 +1353,7 @@ fn annotated_games_are_found_with_and_without_an_index() {
             annotated.end_variation();
             // The file marks this comment, because it stands before its move.
             annotated.comment("[%zobrist literal] quoted".to_owned());
-            *game = annotated.finish(WHITE.into());
+            *game = annotated.finish(Outcome::WhiteWin);
         }
     }
     grow(&path, &games, 650).unwrap();

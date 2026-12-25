@@ -1,8 +1,8 @@
 //! The end of a game under the rules, without a word of the players.
 
-use shakmaty::{Chess, Color, KnownOutcome, Position as _};
+use shakmaty::{Chess, Color, Position as _};
 
-use crate::game::{Move, play_null};
+use crate::game::{Move, Outcome, play_null};
 
 /// Why no more moves are played.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,11 +59,11 @@ impl Ending {
 
     /// The result to write into the game.
     #[must_use]
-    pub fn outcome(self) -> KnownOutcome {
+    pub fn outcome(self) -> Outcome {
         match self {
-            Self::Checkmate { winner } => KnownOutcome::Decisive { winner },
+            Self::Checkmate { winner } => winner.fold_wb(Outcome::WhiteWin, Outcome::BlackWin),
             Self::Stalemate | Self::InsufficientMaterial | Self::Repetition | Self::FiftyMoves => {
-                KnownOutcome::Draw
+                Outcome::Draw
             }
         }
     }
@@ -105,15 +105,10 @@ mod tests {
                 winner: Color::Black
             })
         );
-        assert_eq!(
-            mate.map(Ending::outcome),
-            Some(KnownOutcome::Decisive {
-                winner: Color::Black
-            })
-        );
+        assert_eq!(mate.map(Ending::outcome), Some(Outcome::BlackWin));
         let stalemate = ending("7k/8/5KQ1/8/8/8/8/8 w - - 0 1", "g6f7");
         assert_eq!(stalemate, Some(Ending::Stalemate));
-        assert_eq!(stalemate.map(Ending::outcome), Some(KnownOutcome::Draw));
+        assert_eq!(stalemate.map(Ending::outcome), Some(Outcome::Draw));
         assert_eq!(
             ending("7k/8/8/8/8/8/1p6/K7 w - - 0 1", "a1b2"),
             Some(Ending::InsufficientMaterial)
