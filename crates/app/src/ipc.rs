@@ -21,6 +21,8 @@ mod key_store;
 mod local_library;
 mod long_tasks;
 mod pgn_file;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod picked_files;
 mod preparation;
 mod printing;
 mod session;

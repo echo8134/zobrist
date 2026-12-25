@@ -14,8 +14,10 @@ use crate::ipc::{AccountConnection, AssistantState, CloudState, SharedGames, Zob
 )]
 fn start() {
     let account = ZobristAccount::from_environment();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(crate::ipc::picked_files::plugin());
+    builder
         .manage(AccountConnection::default())
         .manage(account.clone())
         .manage(AssistantState::default())

@@ -261,7 +261,15 @@ impl DatabaseRequest {
             .path()
             .app_local_data_dir()
             .map_err(io::Error::other)?;
-        self.apply(&directory, write)
+        #[cfg(target_os = "android")]
+        let imports = matches!(self, Self::ImportDatabase { .. });
+        let answer = self.apply(&directory, write);
+        #[cfg(target_os = "android")]
+        if imports && let Ok(cache) = window.path().app_cache_dir() {
+            // The import is over either way, and the next start deletes a copy that stayed.
+            super::picked_files::clear(&cache).ok();
+        }
+        answer
     }
 
     fn apply(self, directory: &Path, write: Option<&RunningWrite>) -> io::Result<Response> {
@@ -421,12 +429,7 @@ pub(super) fn import_database(
     let (report, catalog) = match source {
         ImportSource::File(source, member) => {
             file_name(source)?;
-            if !super::file_collection::is_database_source(source) {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidInput,
-                    "Choose a .pgn, .zip or .pgn.zst file.",
-                ));
-            }
+            super::file_collection::check_database_source(source)?;
             import_pgn_for_task(
                 source,
                 member.map(|file| (file.name.as_str(), file.crc32)),
