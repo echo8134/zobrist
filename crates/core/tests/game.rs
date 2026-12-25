@@ -390,7 +390,20 @@ fn a_citation_names_what_the_tags_know() {
                 ("Site", "https://example.org/1"),
             ],
             Outcome::Unknown,
-            "Ada A %clk 1 – Ben",
+            "Ada A %clk 1 – Ben, https://example.org/1",
+        ),
+        (
+            vec![
+                ("Event", "Harbor Match"),
+                ("Site", "https://example.org/not one address"),
+                ("Date", "2021.12.03"),
+                ("Round", "6"),
+                ("White", "Ada"),
+                ("Black", "Ben"),
+                ("Link", "https://example.org/game/6"),
+            ],
+            Outcome::Known(KnownOutcome::Draw),
+            "Ada – Ben, Harbor Match 2021 (6), 1/2-1/2, https://example.org/game/6",
         ),
     ] {
         let tags = tags.iter().map(|(name, value)| tag(name, value)).collect();

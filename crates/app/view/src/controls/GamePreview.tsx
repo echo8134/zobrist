@@ -19,6 +19,7 @@ import { PreviewBoard } from "../component";
 import type { DatabaseGame } from "../generated/DatabaseGame";
 import type { PreviewPosition } from "../generated/PreviewPosition";
 import { ask, errorText } from "../ipc";
+import { Divider } from "./Divider";
 import styles from "./GamePreview.module.css";
 import { IconButton } from "./IconButton";
 import { moveLabel, NotationLines } from "./Notation";
@@ -27,7 +28,6 @@ import { currentMove } from "./notationView";
 const {
   area,
   split,
-  divider,
   panel,
   heading,
   caption,
@@ -247,79 +247,18 @@ export function GamePreview({
         {children}
         {game && (
           <>
-            <hr
-              ref={(element) => {
-                if (!element) return;
-                const describe = () => {
-                  const vertical = element.offsetWidth < element.offsetHeight;
-                  element.setAttribute(
-                    "aria-orientation",
-                    vertical ? "vertical" : "horizontal",
-                  );
-                  element.setAttribute(
-                    "aria-valuenow",
-                    String(vertical ? width : height),
-                  );
-                };
-                describe();
-                const watch = new ResizeObserver(describe);
-                watch.observe(element);
-                return () => watch.disconnect();
-              }}
-              tabIndex={0}
-              aria-label="Resize game preview"
-              aria-valuemin={30}
-              aria-valuemax={65}
-              title="Drag or use arrow keys to resize. Double-click to reset."
-              className={divider}
-              onPointerDown={(event) => {
-                if (event.button === 0)
-                  event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerMove={(event) => {
-                if (!event.currentTarget.hasPointerCapture(event.pointerId))
-                  return;
-                const box = previewArea.current?.getBoundingClientRect();
-                if (!box) return;
-                const vertical =
-                  event.currentTarget.offsetWidth <
-                  event.currentTarget.offsetHeight;
-                const ratio = vertical
-                  ? (box.right - event.clientX) / box.width
-                  : (box.bottom - event.clientY) / box.height;
-                (vertical ? setWidth : setHeight)(
-                  Math.max(30, Math.min(65, Math.round(ratio * 100))),
-                );
-              }}
-              onKeyDown={(event) => {
-                const vertical =
-                  event.currentTarget.offsetWidth <
-                  event.currentTarget.offsetHeight;
-                const step = event.shiftKey ? 10 : 2;
-                const direction =
-                  event.key === (vertical ? "ArrowLeft" : "ArrowUp")
-                    ? 1
-                    : event.key === (vertical ? "ArrowRight" : "ArrowDown")
-                      ? -1
-                      : 0;
-                if (!direction && event.key !== "Home" && event.key !== "End")
-                  return;
-                event.preventDefault();
-                event.stopPropagation();
-                (vertical ? setWidth : setHeight)((size) =>
-                  event.key === "Home"
-                    ? 30
-                    : event.key === "End"
-                      ? 65
-                      : Math.max(30, Math.min(65, size + direction * step)),
-                );
-              }}
-              onDoubleClick={() => {
+            <Divider
+              label="Resize game preview"
+              pane="last"
+              range={[30, 65]}
+              onResize={(arrangement, size) =>
+                (arrangement === "beside" ? setWidth : setHeight)(size)
+              }
+              onReset={() => {
                 setWidth(38);
                 setHeight(56);
               }}
             />
-
             <aside aria-label="Game preview" className={panel} ref={pane}>
               <header className={heading}>
                 <div>

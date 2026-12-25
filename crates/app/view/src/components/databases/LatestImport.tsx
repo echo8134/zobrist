@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { ImportPlace, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
+import { PgnProgress } from "../../controls/PgnProgress";
 import { ask, errorText } from "../../ipc";
 import { openCollection, useDatabases } from "./DatabasesPage";
 import page from "./Imports.module.css";
-import { PgnProgress } from "./PgnProgress";
 
 const { button, line, refusal } = styles;
 const { result } = page;

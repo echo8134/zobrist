@@ -198,8 +198,9 @@ impl Game {
         &self.main_line
     }
 
-    /// Names the game in one line, like `Ada – Ben, Harbor Open 1990, 1-0`, from what its tags
-    /// tell. It is empty for a game without such tags and can stand in a PGN comment.
+    /// Names the game in one line, like `Ada – Ben, Harbor Open 1990 (3), 1-0`, from what its tags
+    /// tell, with the web address of an online game at the end. It is empty for a game without
+    /// such tags and can stand in a PGN comment.
     #[must_use]
     pub fn citation(&self) -> String {
         let known = |name| {
@@ -223,11 +224,20 @@ impl Game {
             (Some(event), Some(year)) if !event.contains(&year) => Some(format!("{event} {year}")),
             (event, year) => event.or(year),
         };
+        // Two players can meet more than once in a match.
+        let tournament = match (tournament, known("Round")) {
+            (Some(tournament), Some(round)) => Some(format!("{tournament} ({round})")),
+            (tournament, _) => tournament,
+        };
+        let address = ["GameURL", "Link", "Site"]
+            .into_iter()
+            .filter_map(known)
+            .find(|address| address.starts_with("https://") && !address.contains(' '));
         let result = match self.result {
             Outcome::Known(result) => Some(result.to_string()),
             Outcome::Unknown => None,
         };
-        let parts = [players, tournament, result];
+        let parts = [players, tournament, result, address];
         parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 

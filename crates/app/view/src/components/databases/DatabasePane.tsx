@@ -31,7 +31,6 @@ import type { MoveSquares } from "../../generated/MoveSquares";
 import { errorText } from "../../ipc";
 import { CloudPane } from "./CloudPane";
 import { Comparison, MatchingGames } from "./Comparison";
-import { ReferenceSelect } from "./DatabaseChoices";
 import { pageSize } from "./DatabaseGames";
 import styles from "./DatabasePane.module.css";
 import {
@@ -40,9 +39,10 @@ import {
   openPositionGame,
   useDatabases,
 } from "./DatabasesPage";
-import { ExplorerPane, exampleCount } from "./ExplorerPane";
+import { ExplorerPane } from "./ExplorerPane";
 import { isRepertoireFor } from "./Library";
 import { LineCheck } from "./LineCheck";
+import { MovesAndGames } from "./MovesAndGames";
 import {
   cloudAt,
   cloudDestination,
@@ -56,8 +56,9 @@ import {
 } from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
+const { title } = styles;
 const { panel, heading, tabs, content, message, refusal, paging } = styles;
-const { movesArea, gamesArea } = styles;
+const { gamesArea } = styles;
 type Tab = "Moves" | "Games";
 
 /** The tiles that the Cloud button opened. A tile of a copied layout is not one of them. */
@@ -330,7 +331,7 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
     return (
       <section className={panel} aria-label="Databases">
         <div className={heading}>
-          <ReferenceSelect entries={[]} view={positionSearch(face)} value="" />
+          <strong className={title}>Database</strong>
         </div>
         <p className={error ? refusal : message} role="status">
           {error?.message ??
@@ -350,11 +351,26 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
   return (
     <section className={panel} aria-label="Databases">
       <div className={heading}>
-        <ReferenceSelect
-          entries={entries}
-          view={positionSearch(face)}
+        <select
+          aria-label="Reference database"
           value={source.path}
-        />
+          title={source.path}
+          onChange={(event) => select(event.target.value)}
+        >
+          {entries.map(({ path, name }) => (
+            <option key={path} value={path} title={path}>
+              {entries.some(
+                (other) => other.name === name && other.path !== path,
+              ) ||
+              explorerSources.some(
+                (source) =>
+                  name.replace(/\.zobrist$/i, "") === `Lichess ${source}`,
+              )
+                ? path
+                : name}
+            </option>
+          ))}
+        </select>
         <div className={tabs}>
           {(["Moves", "Games"] as const).map((name) => (
             <button
@@ -538,7 +554,7 @@ function Results({
   const { page, san } = query;
   const first = (page - 1) * pageSize + 1;
   const short = tab === "Moves";
-  const rows = short ? answer.rows.slice(0, exampleCount) : answer.rows;
+  const { rows } = answer;
   const failure = openError && (
     <p className={refusal} role="alert">
       {openError}
@@ -613,28 +629,34 @@ function Results({
     <>
       {failure}
       {answer.moves.length ? (
-        <div className={movesArea}>
-          <ContinuationTable
-            moves={answer.moves.map(({ play, ...move }) => ({
-              ...move,
-              play:
-                play &&
-                (() => {
-                  void game
-                    .edit({ type: "PlayMove", ...play })
-                    .catch((error) => setOpenError(errorText(error)));
-                }),
-            }))}
-            showGames={(san) => {
-              if (query.san !== san) select(san);
-              showGames();
-            }}
-          />
-        </div>
+        <MovesAndGames
+          moves={
+            <ContinuationTable
+              moves={answer.moves.map(({ play, ...move }) => ({
+                ...move,
+                play:
+                  play &&
+                  (() => {
+                    void game
+                      .edit({ type: "PlayMove", ...play })
+                      .catch((error) => setOpenError(errorText(error)));
+                  }),
+              }))}
+              showGames={(san) => {
+                if (query.san !== san) select(san);
+                showGames();
+              }}
+            />
+          }
+        >
+          <div className={gamesArea}>{games}</div>
+        </MovesAndGames>
       ) : (
-        <p className={message}>All matching games end here.</p>
+        <>
+          <p className={message}>All matching games end here.</p>
+          <div className={gamesArea}>{games}</div>
+        </>
       )}
-      <div className={gamesArea}>{games}</div>
     </>
   );
 }

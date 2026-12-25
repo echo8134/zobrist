@@ -84,9 +84,9 @@ struct Account {
 #[derive(Clone, Serialize)]
 pub(super) struct Person {
     pub(super) id: String,
-    name: String,
+    pub(super) name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    email: Option<String>,
+    pub(super) email: Option<String>,
 }
 
 impl From<&Account> for Person {
@@ -203,6 +203,11 @@ impl Storage {
 
     pub(super) fn folder(&self, id: &str) -> PathBuf {
         self.0.root.join(hex::encode(Sha256::digest(id.as_bytes())))
+    }
+
+    /// A file for the whole server, which is backed up together with the accounts.
+    pub(super) fn shared_file(&self, name: &str) -> PathBuf {
+        self.0.root.join(name)
     }
 
     pub(super) fn is_administrator(&self, id: &str) -> bool {

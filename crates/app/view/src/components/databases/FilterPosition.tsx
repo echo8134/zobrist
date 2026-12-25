@@ -5,12 +5,6 @@ import styles from "./FilterGames.module.css";
 
 const { choices, wide, option, board, palette, pieceButton, piece } = styles;
 
-export const noPosition: PositionFilters = {
-  pieces: "",
-  exact: false,
-  reversed: false,
-};
-
 const startPosition = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
 const emptyBoard = " ".repeat(64);
 const emptySquare = " ";
