@@ -1,4 +1,4 @@
-import { ArrowLeft, FilePlus2 } from "lucide-react";
+import { ArrowLeft, FilePlus2, Save, Share2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { firstPage } from "../controls/gameQuery";
 import { IconButton } from "../controls/IconButton";
@@ -6,6 +6,7 @@ import { PgnProgress } from "../controls/PgnProgress";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseImport } from "../generated/DatabaseImport";
 import type { DatabaseMember } from "../generated/DatabaseMember";
+import type { PgnReceiver } from "../generated/PgnReceiver";
 import type { Response } from "../generated/Response";
 import { ask, errorText } from "../ipc";
 import { GameRows, PageTurner } from "./GameRows";
@@ -37,6 +38,12 @@ export function importReport({
   if (problems === 0) return report;
   return `${report} ${counted(problems, "problem")}, the first in ${firstProblem}.`;
 }
+
+/** What the player reads after an export. An app that got the file shows that by itself. */
+export const exportReport = (receiver: PgnReceiver, games: number | null) =>
+  receiver === "File" && games !== null
+    ? `Saved ${counted(games, "game")} as PGN.`
+    : undefined;
 
 /** The databases of the phone. An import goes on while the player is back at the board. */
 export function useDatabases() {
@@ -294,8 +301,53 @@ export function GameList({
     };
   }, [path, player, number]);
   const found = typeof answer === "string" ? undefined : answer;
+  const [exporting, setExporting] = useState(false);
+  const [report, setReport] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  async function exportTo(receiver: PgnReceiver) {
+    setExporting(true);
+    setReport(undefined);
+    setProblem(undefined);
+    try {
+      const { games } = await ask({ type: "ExportDatabase", path, receiver });
+      setReport(exportReport(receiver, games));
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
-    <Page title={titleOf(database.name)} back={back}>
+    <Page
+      title={titleOf(database.name)}
+      back={back}
+      tools={
+        <>
+          <IconButton
+            name="Save as PGN"
+            icon={Save}
+            disabled={exporting}
+            onClick={() => void exportTo("File")}
+          />
+          <IconButton
+            name="Share"
+            icon={Share2}
+            disabled={exporting}
+            onClick={() => void exportTo("App")}
+          />
+        </>
+      }
+    >
+      {problem && (
+        <p className={`${text} ${refusal}`} role="alert">
+          {problem}
+        </p>
+      )}
+      {(report || exporting) && (
+        <p className={text} role="status">
+          {report ?? "Writing the PGN file…"}
+        </p>
+      )}
       <input
         type="search"
         className={search}
