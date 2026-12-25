@@ -1,15 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
+import { Phone } from "../phone/Phone";
 import styles from "./AppFrame.module.css";
+import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
+import { finishComments } from "./drafts";
 import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
+import type { Games } from "./games";
 import { answered } from "./invoke";
+import { usePhoneView } from "./phone";
 import { takeSentGame } from "./sentGame";
 
 const { problem: problemLine } = styles;
@@ -45,12 +50,17 @@ export default function AppFrame({
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
+  const open = useRef<Games>(undefined);
+  const phone = usePhoneView(() => {
+    if (open.current) finishComments(open.current);
+  });
   useEffect(() => {
     let left = false;
     let stop = () => {};
     async function begin() {
       const { games, keeper } = await openBoards();
       if (left) return;
+      open.current = games;
       hearRefusals(setProblem);
       const answers = await keeper.signIn(api, account);
       if (left) return;
@@ -95,7 +105,7 @@ export default function AppFrame({
         <Answered value={answered}>
           <PreviewBoard value={ReadOnlyBoard}>
             <ExerciseBoard value={MoveBoard}>
-              <Frame />
+              {phone ? <Phone inBrowser /> : <Frame />}
             </ExerciseBoard>
           </PreviewBoard>
         </Answered>
