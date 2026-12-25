@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { searchText } from "../controls/searchText";
-import { Accounts } from "./Accounts";
+import { Accounts, clock } from "./Accounts";
 import { type Client, type Destination, type Feedback, message } from "./api";
 import { Log } from "./Log";
 
-const parts = ["Accounts", "Feedback", "Log", "Email"] as const;
+const parts = ["Sign-ups", "Accounts", "Feedback", "Log", "Email"] as const;
 
 /** Everything that only administrators see. The server refuses these requests to anyone else. */
 export function Administration({ api }: { api: Client }) {
-  const [part, setPart] = useState<(typeof parts)[number]>("Accounts");
+  const [part, setPart] = useState<(typeof parts)[number]>("Sign-ups");
   return (
     <>
       <nav className="parts" aria-label="Administration">
@@ -24,7 +24,9 @@ export function Administration({ api }: { api: Client }) {
           </button>
         ))}
       </nav>
-      {part === "Accounts" && <Accounts api={api} />}
+      {(part === "Sign-ups" || part === "Accounts") && (
+        <Accounts key={part} api={api} signUps={part === "Sign-ups"} />
+      )}
       {part === "Feedback" && <Inbox api={api} />}
       {part === "Log" && <Log api={api} />}
       {part === "Email" && <Emails api={api} />}
@@ -102,10 +104,6 @@ export function filtered(items: Feedback[], { state, app, term }: Filter) {
 }
 
 const apps = { web: "Web", desktop: "Desktop" };
-const clock = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 export function FeedbackList({
   items,
