@@ -125,7 +125,10 @@ impl WorkOs {
     fn browsers(&self) -> Result<MutexGuard<'_, Browsers>, Failure> {
         let mut browsers = self.browsers.lock().map_err(|_| Failure::Failed)?;
         let now = now();
-        browsers.sessions.retain(|_, session| session.expires > now);
+        // A new sign-up of the same person must not revive the sessions of a deleted account.
+        browsers.sessions.retain(|_, session| {
+            session.expires > now && self.storage.person(&session.user.id).is_some()
+        });
         Ok(browsers)
     }
 

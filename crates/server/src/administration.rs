@@ -10,6 +10,8 @@ use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use tokio::task::spawn_blocking;
 
+use crate::activity::Activity;
+use crate::engine::Remote;
 use crate::storage::{Decision, PlanLimits, Refusal, Register, Storage, Tier};
 use crate::{ApiError, User};
 
@@ -19,11 +21,16 @@ const FAILED: ApiError = ApiError(
     "Cannot change the account.",
 );
 
-pub(super) fn routes(storage: Storage) -> Router {
+pub(super) fn routes(storage: Storage, activity: Activity, engine: Remote) -> Router {
     Router::new()
         .route("/admin/accounts", get(list).post(invite))
         .route("/admin/accounts/invited/{email}", delete(uninvite))
-        .route("/admin/accounts/{id}", put(decide))
+        .route(
+            "/admin/accounts/{id}",
+            put(decide)
+                .delete(remove)
+                .layer((Extension(activity), Extension(engine))),
+        )
         .route("/admin/accounts/{id}/tier", put(set_tier))
         .route("/admin/limits", put(set_limits))
         .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
@@ -69,6 +76,22 @@ async fn set_limits(
 ) -> Result<Json<Register>, ApiError> {
     let Json(limits) = limits.map_err(|error| ApiError(error.status(), "Invalid limits."))?;
     change(storage, move |storage| storage.set_limits(&user.id, limits)).await
+}
+
+async fn remove(
+    State(storage): State<Storage>,
+    Extension(activity): Extension<Activity>,
+    Extension(engine): Extension<Remote>,
+    Extension(user): Extension<User>,
+    id: Result<Path<String>, PathRejection>,
+) -> Result<Json<Register>, ApiError> {
+    let Path(id) = id.map_err(|_| NOT_FOUND)?;
+    change(storage, move |storage| {
+        let _writing = activity.writing();
+        storage.remove(&user.id, &id, || activity.forget(&id))?;
+        engine.forget(&id).map_err(|_| Refusal::Failed)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -158,6 +181,14 @@ async fn change(
         Refusal::Decided => ApiError(
             StatusCode::BAD_REQUEST,
             "An account can only be active or blocked.",
+        ),
+        Refusal::NotBlocked => ApiError(
+            StatusCode::CONFLICT,
+            "Block the account before you delete it.",
+        ),
+        Refusal::Configured => ApiError(
+            StatusCode::CONFLICT,
+            "The configuration of the server names this account. Remove it there first.",
         ),
         Refusal::Total => ApiError(
             StatusCode::CONFLICT,

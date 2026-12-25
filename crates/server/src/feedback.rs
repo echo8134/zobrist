@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::ops::Not;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
@@ -49,13 +49,17 @@ const FAILED: ApiError = ApiError(
 struct Feedback {
     storage: Storage,
     mail: Mail,
-    /// Held while messages are counted or changed, so that no request undoes another.
     writing: Arc<Mutex<()>>,
 }
 
 impl Feedback {
-    fn writing(&self) -> MutexGuard<'_, ()> {
-        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Held while messages are counted or changed, so that no request undoes another and no
+    /// account is deleted meanwhile.
+    fn writing(&self) -> (RwLockReadGuard<'_, ()>, MutexGuard<'_, ()>) {
+        (
+            self.storage.writing(),
+            self.writing.lock().unwrap_or_else(PoisonError::into_inner),
+        )
     }
 }
 
@@ -160,6 +164,8 @@ async fn send(
     spawn_blocking(move || {
         let folder = feedback.storage.folder(&user.id).join(FEEDBACK);
         let writing = feedback.writing();
+        // The account can be deleted while the message is still on its way.
+        feedback.storage.person(&user.id).ok_or(NOT_SAVED)?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| NOT_SAVED)?

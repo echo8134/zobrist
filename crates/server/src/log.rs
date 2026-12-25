@@ -1,6 +1,7 @@
 //! Who did what and when, for the administrators. Each day is one file with a line per entry, so
 //! an old day goes without a change to the others.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write as _};
@@ -15,6 +16,7 @@ use axum::middleware;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
 
 use crate::ApiError;
@@ -36,7 +38,8 @@ const FAILED: ApiError = ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Cannot rea
 pub(super) enum Event {
     SignedUp,
     SignedIn,
-    /// The person has no account ID before the first sign-in, so these two name the address.
+    /// The person has no account ID before the first sign-in, so these two name the address. The ID
+    /// replaces it once the account is deleted.
     Invited {
         email: String,
         storage_bytes: u64,
@@ -63,6 +66,9 @@ pub(super) enum Event {
         tier: Tier,
     },
     LimitsChanged(PlanLimits),
+    Deleted {
+        account: String,
+    },
     EmailsOn {
         to: String,
     },
@@ -85,7 +91,8 @@ impl Entry {
             Event::Activated { account, .. }
             | Event::Blocked { account }
             | Event::StorageChanged { account, .. }
-            | Event::TierChanged { account, .. } => Some(account.as_str()),
+            | Event::TierChanged { account, .. }
+            | Event::Deleted { account } => Some(account.as_str()),
             Event::SignedUp
             | Event::SignedIn
             | Event::Invited { .. }
@@ -171,6 +178,35 @@ impl Log {
         // The line break comes first, so an entry that was cut off cannot damage the next one.
         file.write_all(format!("\n{entry}").as_bytes())?;
         file.sync_data()
+    }
+
+    /// Puts the ID of an account in place of its address.
+    pub(super) fn forget(&self, address: &str, account: &str) -> io::Result<()> {
+        let _writing = self.writing();
+        for path in self.days()?.values() {
+            let day = fs::read_to_string(path)?;
+            let mut lines = Vec::new();
+            for line in day.lines() {
+                let mut entry = serde_json::from_str::<Entry>(line).ok();
+                lines.push(match entry.as_mut().map(|entry| &mut entry.event) {
+                    Some(Event::Invited { email, .. } | Event::Uninvited { email })
+                        if email == address =>
+                    {
+                        account.clone_into(email);
+                        Cow::Owned(serde_json::to_string(&entry)?)
+                    }
+                    _ => Cow::Borrowed(line),
+                });
+            }
+            let forgotten = lines.join("\n");
+            if forgotten != day {
+                let mut staged = NamedTempFile::new_in(&self.0.folder)?;
+                staged.write_all(forgotten.as_bytes())?;
+                staged.as_file().sync_all()?;
+                staged.persist(path)?;
+            }
+        }
+        Ok(())
     }
 
     /// Removes the days that are too old and returns the others. Call it while `writing` is held.

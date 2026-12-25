@@ -144,6 +144,13 @@ answer is the new list. A block takes effect at the next request and deletes
 nothing. Without `storageBytes` the account follows its plan. Changes need no
 restart.
 
+`DELETE /api/admin/accounts/ID` removes a blocked account with its analyses, its
+training results, its feedback and the entries of what it used. The log then names
+only its ID. Older backups keep what they have, so if you put one back, delete the
+account again. An account in `users` has to leave the configuration first, because
+the next start would give it access again. The person stays known to the sign-in
+service, so they can sign up anew.
+
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
 changes with `{"tier":"plus"}`. An administrator sets what the plans include, and
 the total for all accounts, on the page Accounts or with `PUT /api/admin/limits`:
@@ -241,8 +248,8 @@ The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server
 deletes days older than 90 days, the oldest days while the folder exceeds 1 GiB,
 and the entries and answers of blocked accounts. Your backups keep them as long as
-you keep the backups. Before you turn the setting off for good, delete the folder,
-because then nothing deletes old days anymore.
+you keep the backups. It goes on deleting after you turn the setting off, so the
+last entries go within 90 days.
 
 ## Downloads for offline use
 
@@ -343,8 +350,9 @@ The server keeps the granted and the used time in `preview.json.analyses/engine.
 If that file is damaged, nobody has the engine, and the server neither changes
 nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
-used before it, so check the hours after every restore. A deleted account
-leaves the file with the first change or start in the next month.
+used before it, so check the hours after every restore. A deleted account leaves
+the file at once. One that left the configuration leaves it with the first change
+or start in the next month.
 
 ## Guest layout and startup
 

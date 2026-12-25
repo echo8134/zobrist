@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -220,6 +220,8 @@ impl Invited {
 struct Account {
     record: Record,
     used_bytes: u64,
+    /// The configuration grants access to this account at every start.
+    configured: bool,
 }
 
 /// Whose data something is. Only the account holds the name and address, so no copy gets old.
@@ -276,6 +278,10 @@ pub(super) enum Refusal {
     Taken,
     /// An account that was decided on cannot wait again.
     Decided,
+    /// Only a blocked account can be deleted.
+    NotBlocked,
+    /// The next start would give a deleted account access again.
+    Configured,
     /// The limits of all accounts would exceed the total.
     Total,
     Failed,
@@ -294,6 +300,9 @@ struct Shared {
     accounts: Mutex<BTreeMap<String, Account>>,
     /// Changes only while the accounts are locked, so that both together never exceed the total.
     invited: Mutex<Vec<Invited>>,
+    /// Shared by everything that writes into the folder of an account. A deletion holds it alone,
+    /// before it locks the accounts, so that no file appears in a folder that is gone.
+    writing: RwLock<()>,
 }
 
 impl Storage {
@@ -315,6 +324,7 @@ impl Storage {
             administrators,
             accounts: Mutex::default(),
             invited: Mutex::default(),
+            writing: RwLock::default(),
         }));
         storage
             .read_records()
@@ -364,7 +374,12 @@ impl Storage {
             }
             record.standing = record.standing.under(limits, record.tier);
             let used_bytes = used(&folder)?;
-            accounts.insert(record.id.clone(), Account { record, used_bytes });
+            let account = Account {
+                record,
+                used_bytes,
+                configured: false,
+            };
+            accounts.insert(account.record.id.clone(), account);
         }
         // The server can stop between the two writes of a first sign-in.
         self.invited()
@@ -430,7 +445,12 @@ impl Storage {
             signed_up: None,
             standing,
         };
-        accounts.insert(id.to_owned(), Account { record, used_bytes });
+        let account = Account {
+            record,
+            used_bytes,
+            configured: true,
+        };
+        accounts.insert(id.to_owned(), account);
         Ok(())
     }
 
@@ -509,7 +529,12 @@ impl Storage {
         let used_bytes = accounts
             .get(id)
             .map_or(counted, |account| account.used_bytes);
-        accounts.insert(id.to_owned(), Account { record, used_bytes });
+        let account = Account {
+            record,
+            used_bytes,
+            configured: false,
+        };
+        accounts.insert(id.to_owned(), account);
         if invited.is_some() {
             // Should this fail, nobody is signed in, and the next attempt does the same again.
             self.keep_invited(|invited| invited.email != email_key)?;
@@ -785,12 +810,58 @@ impl Storage {
         Ok(())
     }
 
-    /// Takes the space for a new file, so that two saves never share the last free space.
+    /// No account is deleted while this is held. One that is already gone stays unknown.
+    pub(super) fn writing(&self) -> RwLockReadGuard<'_, ()> {
+        self.0
+            .writing
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `forget` deletes what lies outside the folder of the account.
+    pub(super) fn remove(
+        &self,
+        by: &str,
+        id: &str,
+        forget: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), Refusal> {
+        let _alone = self
+            .0
+            .writing
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut accounts = self.accounts();
+        let account = accounts.get(id).ok_or(Refusal::Unknown)?;
+        if !matches!(account.record.standing, Standing::Blocked { .. }) {
+            return Err(Refusal::NotBlocked);
+        }
+        if account.configured {
+            return Err(Refusal::Configured);
+        }
+        let event = Event::Deleted {
+            account: id.to_owned(),
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        if let Some(email) = &account.record.email {
+            self.log()
+                .forget(&email.to_ascii_lowercase(), id)
+                .map_err(|_| Refusal::Failed)?;
+        }
+        forget()
+            .and_then(|()| remove_folder(&self.folder(id)))
+            .map_err(|_| Refusal::Failed)?;
+        accounts.remove(id);
+        Ok(())
+    }
+
+    /// Takes the space for a new file, so that two saves never share the last free space. Call it
+    /// while `writing` is held.
     pub(super) fn reserve(&self, id: &str, length: u64) -> Option<Reservation> {
         self.reserve_growth(id, 0, length)
     }
 
-    /// Takes the space that a file needs to grow from one length to another.
+    /// Takes the space that a file needs to grow from one length to another. Call it while
+    /// `writing` is held.
     pub(super) fn reserve_growth(&self, id: &str, from: u64, to: u64) -> Option<Reservation> {
         let bytes = blocks(to).saturating_sub(blocks(from));
         let mut accounts = self.accounts();
@@ -838,6 +909,19 @@ impl Drop for Reservation {
             account.used_bytes = account.used_bytes.saturating_sub(self.bytes);
         }
     }
+}
+
+/// The record goes last. If this fails halfway, the account is still there to be deleted again.
+fn remove_folder(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else if entry.file_name() != RECORD {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    fs::remove_dir_all(folder)
 }
 
 fn tier(accounts: &BTreeMap<String, Account>, id: &str) -> Tier {

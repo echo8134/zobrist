@@ -1,5 +1,6 @@
 mod activity;
 mod analyses;
+mod deletion;
 mod diagnostics;
 mod downloads;
 mod editor;

@@ -228,7 +228,12 @@ impl Training {
         let turn = turn.lock_owned().await;
         spawn_blocking(move || {
             let _turn = turn;
-            work(&mut List::open(self.storage, user.id)?).map(Json)
+            let _writing = self.storage.writing();
+            // The account can be deleted while the request is still on its way.
+            if self.storage.person(&user.id).is_none() {
+                return Err(ErrorKind::NotFound.into());
+            }
+            work(&mut List::open(self.storage.clone(), user.id)?).map(Json)
         })
         .await
         .map_err(|_| FAILED)?
