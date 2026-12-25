@@ -61,6 +61,7 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
             response["authentication_method"] = json!("Password");
             response["user"]["email_verified"] = json!(false);
         }
+        "Unconfirmed" => response["user"]["email_verified"] = json!(false),
         "Passkey" => response["authentication_method"] = json!("Passkey"),
         "Missing" => {
             response

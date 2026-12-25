@@ -121,6 +121,19 @@ async fn other_addresses_and_removed_ones_still_wait() {
 }
 
 #[tokio::test]
+async fn an_invitation_needs_a_confirmed_address() {
+    let preview = with_sign_in();
+    let register = preview
+        .invite("same@example.test", 4096, StatusCode::OK)
+        .await;
+    let attempt = preview.start().await;
+    preview
+        .reject(attempt.callback("Unconfirmed"), "/?login=denied")
+        .await;
+    assert_eq!(preview.register().await, register);
+}
+
+#[tokio::test]
 async fn an_address_is_invited_once_and_never_beside_its_account() {
     let preview = with_sign_in();
     let taken = json!({"error":"This address already has an account or is already on the list."});
