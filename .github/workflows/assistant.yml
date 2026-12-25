@@ -5,12 +5,6 @@ name: assistant
 # which only main may use, so no pull request can read it.
 on:
   workflow_dispatch:
-    inputs:
-      tests:
-        description: Tests to run
-        type: choice
-        # The last one runs both, and any other that asks a real model.
-        options: [a_real_model_takes_no_orders, a_real_model_answers, a_real_model]
 
 permissions:
   contents: read
@@ -46,11 +40,8 @@ jobs:
       - run: pnpm --dir crates/app/view build
       - run: cargo test --package zobrist-app --lib --locked --no-run
       # A run without a test would end green.
-      - run: cargo test --package zobrist-app --lib --locked "$TESTS" -- --ignored --list | grep ': test$'
-        env:
-          TESTS: ${{ inputs.tests }}
+      - run: cargo test --package zobrist-app --lib --locked a_real_model -- --ignored --list | grep ': test$'
       # The programs of the build have run by now. Only the tests get the key.
-      - run: cargo test --package zobrist-app --lib --locked "$TESTS" -- --ignored --nocapture --test-threads 1
+      - run: cargo test --package zobrist-app --lib --locked a_real_model -- --ignored --nocapture --test-threads 1
         env:
-          TESTS: ${{ inputs.tests }}
           ZOBRIST_ASSISTANT_TEST_KEY: ${{ secrets.ZOBRIST_ASSISTANT_TEST_KEY }}
