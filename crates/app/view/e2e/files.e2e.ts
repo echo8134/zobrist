@@ -1163,10 +1163,10 @@ describe("the PGN files page", () => {
       .setValue(game("Ada") + game("Cara") + game("Eve"));
     await button("Open as new game").click();
     await expect(tabs()).toBeElementsArrayOfSize(1);
-    await expect(main().$("[role=status]*=2 more games")).toBeDisplayed();
+    await expect(main().$("span*=2 more games")).toBeDisplayed();
     await button("Save all 3 as a database").click();
     await expect(
-      main().$("[role=status]*=Saved 3 games as “Pasted games”."),
+      main().$("span*=Saved 3 games as “Pasted games”."),
     ).toBeDisplayed();
     await expect(tabs()).toBeElementsArrayOfSize(1);
     await button("Open database").click();

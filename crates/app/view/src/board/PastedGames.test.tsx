@@ -15,7 +15,7 @@ const text = "1. e4 *\n\n1. d4 *\n\n1. c4 *";
 const path = "/Zobrist/Databases/Pasted games.zobrist";
 
 /** Draws the line again after every change, as the board does. */
-function open(start: PastedText | undefined) {
+function open(start: PastedText | undefined, savesDatabases = true) {
   let pasted = start;
   const states: (PastedText | undefined)[] = [];
   const tell = vi.fn();
@@ -25,7 +25,14 @@ function open(start: PastedText | undefined) {
     states.push(pasted);
   };
   const draw = () =>
-    pasted && PastedGames({ tab: { game: 7 }, pasted, change, app: { tell } });
+    pasted &&
+    PastedGames({
+      tab: { game: 7 },
+      pasted,
+      savesDatabases,
+      change,
+      app: { tell },
+    });
   return {
     states,
     tell,
@@ -102,4 +109,10 @@ test("a failed save says why and can be tried again", async () => {
   await vi.waitFor(() => expect(line.states).toHaveLength(2));
   expect(line.words()).toContain("The disk is full.");
   expect(line.words()).toContain("Save both as a database");
+});
+
+test("without databases the line only counts the other games", () => {
+  const line = open(pastedText(text, 2), false);
+  expect(line.words()).toBe("The pasted text holds 2 more games.");
+  expect(line.click("Save all 3 as a database")).toBeUndefined();
 });

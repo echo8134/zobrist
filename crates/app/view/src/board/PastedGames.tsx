@@ -13,11 +13,14 @@ const NAME = "Pasted games";
 export function PastedGames({
   tab: { game },
   pasted,
+  savesDatabases,
   change,
   app,
 }: {
   tab: Pick<Tab, "game">;
   pasted: PastedText;
+  /** The web app has no databases, so it shows no button for one. */
+  savesDatabases: boolean;
   change: (change: Change) => void;
   app: Pick<App, "tell">;
 }) {
@@ -85,18 +88,20 @@ export function PastedGames({
           <span className={refusal}> {pasted.problem}</span>
         )}
       </span>
-      <button
-        type="button"
-        className="actionButton"
-        disabled={pasted.kind === "Saving"}
-        onClick={() =>
-          pasted.kind === "Offered" && void save(pasted.text, games)
-        }
-      >
-        {pasted.kind === "Saving"
-          ? "Saving…"
-          : `Save ${further === 1 ? "both" : `all ${games.toLocaleString("en")}`} as a database`}
-      </button>
+      {savesDatabases && (
+        <button
+          type="button"
+          className="actionButton"
+          disabled={pasted.kind === "Saving"}
+          onClick={() =>
+            pasted.kind === "Offered" && void save(pasted.text, games)
+          }
+        >
+          {pasted.kind === "Saving"
+            ? "Saving…"
+            : `Save ${further === 1 ? "both" : `all ${games.toLocaleString("en")}`} as a database`}
+        </button>
+      )}
       <IconButton
         name="Close message"
         icon={X}
