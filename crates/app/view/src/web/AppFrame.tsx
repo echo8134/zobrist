@@ -10,6 +10,7 @@ import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
 import { filesAnswers } from "./files/answers";
+import { engineAnswers } from "./engineAnswers";
 import { answered } from "./invoke";
 import { takeSentGame } from "./sentGame";
 import { usePhoneView } from "./phone";
@@ -61,12 +62,18 @@ export default function AppFrame({
       const refused = sent && (await openSent(sent));
       if (left) return;
       if (refused) setProblem(refused);
-      stop = answerWhileSignedIn({
+      const engine = engineAnswers(games);
+      const unanswer = answerWhileSignedIn({
         ...start,
         ...games.answers,
+        ...engine.answers,
         ...filesAnswers(api, account),
         ...answers,
       });
+      stop = () => {
+        unanswer();
+        engine.stop();
+      };
       setReady(true);
     }
     begin().catch(() =>

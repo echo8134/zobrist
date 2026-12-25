@@ -14,10 +14,16 @@ import { Phone } from "../phone/Phone";
 vi.mock("./list", () => import("./webList"));
 
 test("the web app offers no tile of a component that it leaves out", () => {
-  expect(Object.keys(kinds)).toEqual(["Board", "Notation", "Comments"]);
+  expect(Object.keys(kinds)).toEqual([
+    "Board",
+    "Notation",
+    "Engine",
+    "Comments",
+  ]);
   const asked: TileKind[] = ["Comments", "Engine", "Database"];
   expect(asked.filter((kind) => mayAdd(startTiling, kind))).toEqual([
     "Comments",
+    "Engine",
   ]);
   expect(compareTiles(startTiling)).toBeUndefined();
 });
