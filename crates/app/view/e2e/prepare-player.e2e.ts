@@ -122,8 +122,7 @@ describe("preparing against a player", () => {
       await dialog().$("button=Show games").click();
       await expectNumbers(app, [1, 2, 3]);
       const filters = main().$('fieldset[aria-label="Searches and filters"]');
-      await filters.$("aria/Remove filter Player is Lena").click();
-      await filters.$("aria/Remove filter Black: Lena").click();
+      await filters.$("aria/Remove filter Black is Lena").click();
 
       // The other filters of the page also limit the preparation.
       await main().$("button*=Filter").click();

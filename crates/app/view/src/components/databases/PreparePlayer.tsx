@@ -31,7 +31,15 @@ export function withoutNames(query: DatabaseGameQuery): DatabaseGameQuery {
   return {
     ...query,
     player: null,
-    extra: { ...query.extra, players: [], opponent: "", white: "", black: "" },
+    extra: {
+      ...query.extra,
+      players: [],
+      white_player: null,
+      black_player: null,
+      opponent: "",
+      white: "",
+      black: "",
+    },
     page: 1,
   };
 }

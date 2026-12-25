@@ -118,6 +118,11 @@ test.each([
     { players: ["Ada", "Ben"], tournament: "Cup" },
     ["Player is Ada", "Player is Ben", "Tournament is Cup", "Player: Ada"],
   ],
+  [
+    {},
+    { white_player: "Ada", black_player: "Ben" },
+    ["White is Ada", "Black is Ben"],
+  ],
   [{}, { since: 1990, until: 2000 }, ["Year 1990–2000"]],
   [{}, { white: "Ada", until: 0 }, ["White: Ada", "Year through 0"]],
   [
@@ -156,6 +161,8 @@ test("preparing against a player drops the filters that name one and keeps the o
     extra: {
       ...firstPage.extra,
       players: ["Carlsen, Magnus"],
+      white_player: "Carlsen, Magnus",
+      black_player: "Caruana, Fabiano",
       opponent: "Caruana",
       white: "Carlsen",
       black: "Caruana",

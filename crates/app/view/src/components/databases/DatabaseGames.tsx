@@ -509,10 +509,11 @@ export function DatabaseGames({
           prepare={prepare}
           showGames={(player, side) => {
             const games = withoutNames(query);
-            filter({
-              ...games,
-              extra: { ...games.extra, players: [player], [side]: player },
-            });
+            const chosen =
+              side === "white"
+                ? { white_player: player }
+                : { black_player: player };
+            filter({ ...games, extra: { ...games.extra, ...chosen } });
             setView("Games");
             setPreparing(false);
           }}
