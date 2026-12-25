@@ -316,13 +316,18 @@ describe("the Cloud panel of a board", () => {
       await app.setWindowSize(1280, 800);
       await expect(panel(app).$(named("Alpha Games"))).toBeEnabled();
       await expect(panel(app).$(named("Gamma Games (Planned)"))).toBeDisabled();
+      const opened = (count: number) =>
+        app.waitUntil(
+          () =>
+            readFileSync(join(work, "browser-addresses"), "utf8").split("\n")
+              .length ===
+            count + 1,
+        );
       await panel(app).$("a=Lumbra’s Gigabase").click();
+      // Rust answers requests side by side, so a second link could overtake this one.
+      await opened(1);
       await panel(app).$("a=CC BY-NC 4.0").click();
-      await app.waitUntil(
-        () =>
-          readFileSync(join(work, "browser-addresses"), "utf8").split("\n")
-            .length === 3,
-      );
+      await opened(2);
       expect(readFileSync(join(work, "browser-addresses"), "utf8")).toBe(
         "https://lumbrasgigabase.com/\nhttps://creativecommons.org/licenses/by-nc/4.0/\n",
       );

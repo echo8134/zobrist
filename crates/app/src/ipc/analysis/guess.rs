@@ -15,9 +15,9 @@ use zobrist_core::game::{Game, Move};
 use zobrist_core::rules::{ChessMove, ChessPosition, Color, Coordinates, Piece};
 use zobrist_engine::{Comparison, GameAnalyser, Score, Standing, numbered_moves};
 
-use crate::ipc::database_collection::{ExerciseMove, ExercisePosition, numbered_move};
+use crate::ipc::database_collection::numbered_move;
 use crate::ipc::engines::{program_to_start, this_computer};
-use crate::ipc::{MoveSquares, Response, SharedGames, Side};
+use crate::ipc::{ExerciseMove, ExercisePosition, MoveSquares, Response, SharedGames, Side};
 
 /// The engine looks this long at the guess and as long at the move from the game.
 const THINKING_TIME: Duration = Duration::from_millis(500);

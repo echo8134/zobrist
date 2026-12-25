@@ -72,3 +72,30 @@ export function ToolbarMenu({
     </div>
   );
 }
+
+/** A menu of the bar that shows and changes one choice. */
+export function ToolbarChoice<Value>({
+  name,
+  choices,
+  value,
+  choose,
+}: {
+  name: string;
+  choices: readonly (readonly [Value, string])[];
+  value: Value;
+  choose: (value: Value) => void;
+}) {
+  const current = choices.find(([choice]) => choice === value)?.[1];
+  return (
+    <ToolbarMenu
+      name={name}
+      {...(current && { current })}
+      entries={choices.map(([choice, text]) => ({
+        name: text,
+        checked: choice === value,
+        disabled: false,
+        run: () => choose(choice),
+      }))}
+    />
+  );
+}

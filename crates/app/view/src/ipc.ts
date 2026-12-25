@@ -114,6 +114,7 @@ export function ask<Asked extends Request>(
     request.type === "AnalyseDatabaseGames" ||
     request.type === "ComposeDatabase" ||
     request.type === "ImportDatabase" ||
+    request.type === "ImportPgnText" ||
     request.type === "ImportLichessStudy" ||
     request.type === "ImportChessBase" ||
     (request.type === "EngineInventory" &&
@@ -148,6 +149,7 @@ export function ask<Asked extends Request>(
         request.type === "OpenPgnText" ||
         request.type === "OpenGame" ||
         request.type === "OpenDatabaseGame" ||
+        request.type === "OpenPackagePuzzle" ||
         request.type === "OpenExplorerGame" ||
         request.type === "OpenBroadcastGame" ||
         request.type === "AcceptCloudGame" ||

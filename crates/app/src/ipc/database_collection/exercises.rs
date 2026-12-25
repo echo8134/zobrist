@@ -7,14 +7,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
-use zobrist_core::editor::MoveSymbol;
 use zobrist_core::game::{Game, Move, Step, move_number};
-use zobrist_core::rules::{ChessMove, ChessPosition, Color, Square};
+use zobrist_core::puzzle::{FirstMove, Puzzle, judged_wrong, line_text, numbered_step};
+use zobrist_core::rules::{ChessMove, ChessPosition};
 use zobrist_store::{NameColumn, NameKind, NameQuery};
 
-use super::puzzles::is_puzzle;
 use super::{database_error, open_database};
-use crate::ipc::{LegalMove, MoveSquares, Promotion, Response, Side, square};
+use crate::ipc::{ExerciseMove, ExercisePosition, MoveSquares, Response};
 
 /// One answer ends after this many exercises or games, so a large collection answers quickly.
 pub(super) const EXERCISES: usize = 50;
@@ -62,50 +61,6 @@ pub struct Exercise {
     position: ExercisePosition,
 }
 
-/// What the board shows during an exercise and after it.
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ExercisePosition {
-    fen: String,
-    turn: Side,
-    in_check: bool,
-    legal_moves: Vec<LegalMove>,
-    /// The move that led here, unless the game starts here.
-    last_move: Option<MoveSquares>,
-}
-
-impl ExercisePosition {
-    pub(in crate::ipc) fn new(position: &ChessPosition, last_move: Option<MoveSquares>) -> Self {
-        Self {
-            fen: position.fen(),
-            turn: position.turn().into(),
-            in_check: position.in_check(),
-            legal_moves: LegalMove::all(position),
-            last_move,
-        }
-    }
-}
-
-/// A move on the board of an exercise.
-#[derive(Clone, Copy, Debug, Deserialize, TS)]
-pub struct ExerciseMove {
-    #[serde(with = "square")]
-    #[ts(as = "String")]
-    from: Square,
-    #[serde(with = "square")]
-    #[ts(as = "String")]
-    to: Square,
-    /// The new piece when a pawn promotes.
-    promotion: Option<Promotion>,
-}
-
-impl ExerciseMove {
-    /// The legal move that the player made on the board.
-    pub(in crate::ipc) fn find(self, position: &ChessPosition) -> Option<ChessMove> {
-        position.legal_move(self.from, self.to, self.promotion.map(Into::into))
-    }
-}
-
 /// What became of a move in an exercise.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "type")]
@@ -148,20 +103,6 @@ struct MarkedMistake<'game> {
     better: Vec<(ChessMove, Vec<Step<'game>>)>,
 }
 
-/// The symbol of a move that its annotator holds for a mistake.
-pub(super) fn judged_wrong(step: &Step<'_>) -> Option<&'static str> {
-    let glyphs = step.node().annotation_symbols();
-    match glyphs
-        .iter()
-        .find_map(|&glyph| MoveSymbol::from_glyph(glyph))?
-    {
-        MoveSymbol::Dubious => Some("?!"),
-        MoveSymbol::Mistake => Some("?"),
-        MoveSymbol::Blunder => Some("??"),
-        MoveSymbol::Good | MoveSymbol::Brilliant | MoveSymbol::Interesting => None,
-    }
-}
-
 fn mistakes(game: &Game) -> impl Iterator<Item = MarkedMistake<'_>> {
     let mut last_move = None;
     game.steps().enumerate().filter_map(move |(ply, step)| {
@@ -192,30 +133,6 @@ fn mistakes(game: &Game) -> impl Iterator<Item = MarkedMistake<'_>> {
             better,
         })
     })
-}
-
-fn numbered(step: &Step<'_>) -> String {
-    format!(
-        "{} {}",
-        move_number(step.position_before()),
-        step.notation()
-    )
-}
-
-/// Moves with their numbers, like `9... Nc6 10. d4 d5`.
-pub(super) fn line_text(line: &[Step<'_>]) -> String {
-    let moves: Vec<_> = line
-        .iter()
-        .enumerate()
-        .map(|(index, step)| {
-            if index == 0 || step.position_before().turn() == Color::White {
-                numbered(step)
-            } else {
-                step.notation()
-            }
-        })
-        .collect();
-    moves.join(" ")
 }
 
 /// A move with its number, like `9... Nc6`.
@@ -252,7 +169,7 @@ pub(super) fn players(path: &Path) -> io::Result<Response> {
     let puzzles = database
         .game(NonZeroU64::MIN)
         .map_err(database_error)?
-        .is_some_and(|game| is_puzzle(&game));
+        .is_some_and(|game| Puzzle::of(&game, FirstMove::Player).is_some());
     let rows = database
         .names(&query, NonZeroUsize::MIN, |_| true)
         .map_err(database_error)?
@@ -295,7 +212,7 @@ impl ExerciseQuery {
                             .tag("Date")
                             .filter(|date| !date.starts_with('?'))
                             .map(str::to_owned),
-                        mistake: format!("{}{}", numbered(&mistake.step), mistake.symbol),
+                        mistake: format!("{}{}", numbered_step(&mistake.step), mistake.symbol),
                         position: ExercisePosition::new(
                             mistake.step.position_before(),
                             mistake.last_move,

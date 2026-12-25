@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use zobrist_core::game::{Move, move_number};
 use zobrist_core::rules::{
-    CastlingRules, ChessMove, ChessPosition, Color, Coordinates, WrittenPosition,
+    CastlingRules, ChessMove, ChessPosition, Color, Coordinates, Fault, WrittenPosition,
 };
 
 use exchange::{Analysis, Exchange, Report};
@@ -220,6 +220,20 @@ impl Position {
             command.push_str(&moves.join(" "));
         }
         Self { command, chess960 }
+    }
+
+    /// The search for what the opponent threatens, with the position that its lines start from.
+    /// Nothing while the side to move is in check, because it cannot pass then.
+    #[must_use]
+    pub fn threat(position: &ChessPosition) -> Option<(Self, ChessPosition)> {
+        let mut other_side = position.written();
+        other_side.turn = other_side.turn.other();
+        other_side.en_passant = None;
+        let forgiven = [Fault::TooManyPieces, Fault::ImpossibleCheck];
+        let passed = other_side
+            .check(position.castling_rules(), &forgiven)
+            .ok()?;
+        Some((Self::after(&passed, &[], &passed), passed))
     }
 }
 
@@ -446,6 +460,16 @@ pub fn engine_options(path: &Path) -> io::Result<Vec<EngineOption>> {
     handshake(path, |line| options.observe(line))?;
     options.keep_built_in();
     Ok(options.into_list())
+}
+
+/// Reads the controls from what a program said up to `uciok`.
+#[must_use]
+pub fn read_options<'line>(output: impl IntoIterator<Item = &'line str>) -> Vec<EngineOption> {
+    let mut options = Options::default();
+    for line in output {
+        options.observe(line);
+    }
+    options.into_list()
 }
 
 fn handshake(path: &Path, mut observe: impl FnMut(&str)) -> io::Result<(Program, Identity)> {
@@ -1324,18 +1348,33 @@ while read -r command; do echo readyok; done
 
         let directory = env::temp_dir().join(format!("zobrist-console-{}", process::id()));
         fs::create_dir_all(&directory)?;
+        // The engine has five seconds to answer, and on a busy machine this compiler alone can
+        // take that long.
+        let compiled = process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"
+$ErrorActionPreference = 'Stop';
+Add-Type -OutputAssembly console.dll -Name ConsoleProbe -MemberDefinition '
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);';
+"#,
+            ])
+            .current_dir(&directory)
+            .status()?;
+        assert!(compiled.success());
         let program = directory.join("engine.cmd");
         // Even a headless test runner can pass its console to the engine. Only the
         // batch file and its PowerShell child should share the windowless console.
-        let probe = r#"
+        let probe = r"
 $ErrorActionPreference = 'Stop';
-$console = Add-Type -PassThru -Name ConsoleProbe -MemberDefinition '
-    [DllImport(\"kernel32.dll\")] public static extern IntPtr GetConsoleWindow();
-    [DllImport(\"kernel32.dll\")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);';
+$console = Add-Type -PassThru -Path '%~dp0console.dll';
 $count = $console::GetConsoleProcessList([uint32[]]::new(1), 1);
 if ($console::GetConsoleWindow() -ne [IntPtr]::Zero) { 'id name window' }
 elseif ($count -gt 2) { 'id name inherited' } else { 'id name windowless' }
-"#
+"
         .replace('\n', " ");
         fs::write(
             &program,

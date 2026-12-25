@@ -161,6 +161,7 @@ mod tests {
         ] {
             let opened = games
                 .open_pgn(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]\n\n*"))
+                .0
                 .unwrap();
             let game = opened.game;
             let revision = opened.picture.revision;

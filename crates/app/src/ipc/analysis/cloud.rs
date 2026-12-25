@@ -230,9 +230,9 @@ mod tests {
     use serde_json::json;
     use zobrist_core::rules::WrittenPosition;
 
-    use super::super::LineStep;
     use super::*;
     use crate::ipc::{MoveSquares, Request};
+    use zobrist_board::LineStep;
 
     fn stored(position: &ChessPosition, depth: u32, lines: &serde_json::Value) -> CloudEvaluation {
         let fen = position.fen();

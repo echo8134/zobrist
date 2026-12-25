@@ -554,7 +554,12 @@ mod tests {
             br#"{"lichess":{"id":"rook","username":"Rook","token":"fixture-only"}}"#,
         )?;
         let games = SharedGames::default();
-        let start = games.games.blocking_lock().open_pgn("1. e4 e5 *").unwrap();
+        let start = games
+            .games
+            .blocking_lock()
+            .open_pgn("1. e4 e5 *")
+            .0
+            .unwrap();
         let navigate = |place| {
             games.games.blocking_lock().answer(Request::GoTo {
                 game: start.game,
@@ -575,7 +580,7 @@ mod tests {
         };
         let fetch = |text: &str| {
             let mut reader = Games::default();
-            let opened = reader.open_pgn(text).unwrap();
+            let opened = reader.open_pgn(text).0.unwrap();
             Ok(reader.open_games[&opened.game].editor.game().clone())
         };
         let missing = target().open(&games, &directory, |_, _, _| fetch("1. d4 d5 1-0"));
@@ -614,7 +619,7 @@ mod tests {
     #[test]
     fn explorer_click_cannot_play_a_still_legal_move_after_navigation() {
         let mut games = crate::ipc::Games::default();
-        let opened = games.open_pgn("1. e4 e5 *").unwrap();
+        let opened = games.open_pgn("1. e4 e5 *").0.unwrap();
         let result =
             serde_json::to_value(continuations(&ChessPosition::default(), fixture("d2d4")))
                 .unwrap();
