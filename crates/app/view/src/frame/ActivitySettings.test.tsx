@@ -5,7 +5,12 @@ import { ActivitySettings } from "./ActivitySettings";
 
 function settings(answer: ActivityAnswer | null) {
   const page = renderToStaticMarkup(
-    <ActivitySettings answer={answer} change={vi.fn()} forget={vi.fn()} />,
+    <ActivitySettings
+      answer={answer}
+      unsaved={false}
+      change={vi.fn()}
+      forget={vi.fn()}
+    />,
   );
   expect(page).toContain("Please agree only if you are 16 or older.");
   return {
@@ -41,4 +46,20 @@ test("the settings show the answer, and the topics only work under a yes", () =>
     ],
     deletes: true,
   });
+});
+
+test("the settings say that the server could not save it when somebody shares less", () => {
+  const page = (unsaved: boolean) =>
+    renderToStaticMarkup(
+      <ActivitySettings
+        answer={{ log: "no", text: 1 }}
+        unsaved={unsaved}
+        change={vi.fn()}
+        forget={vi.fn()}
+      />,
+    );
+  expect(page(false)).not.toContain('role="alert"');
+  expect(page(true)).toContain(
+    '<p role="alert">Zobrist could not save this change yet and tries again every minute. Until then it records nothing here, but your other devices may still record.</p>',
+  );
 });

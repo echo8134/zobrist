@@ -11,11 +11,14 @@ const { library, privacy, sidebarChoice } = styles;
 /** Lets a player change the answer to `ActivityQuestion` and delete the log so far. */
 export function ActivitySettings({
   answer,
+  unsaved,
   change,
   forget,
 }: {
   /** Nothing while the player has not answered. */
   answer: ActivityAnswer | null;
+  /** Whether the server could not store yet that the player shares less. */
+  unsaved: boolean;
   change: (answer: ActivityAnswer) => Promise<void>;
   forget: () => Promise<void>;
 }) {
@@ -80,6 +83,13 @@ export function ActivitySettings({
         >
           Delete what was recorded
         </button>
+      )}
+      {unsaved && (
+        <p role="alert">
+          Zobrist could not save this change yet and tries again every minute.
+          Until then it records nothing here, but your other devices may still
+          record.
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
       {deleted && <p role="status">Zobrist deleted what it recorded.</p>}

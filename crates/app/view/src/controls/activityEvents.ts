@@ -4,6 +4,7 @@ import { createContext } from "react";
 export const activityNames = {
   Page: ["analyses", "cloud", "settings", "user"],
   Button: [
+    "analyse-game",
     "engine-analysis",
     "fewer-lines",
     "flip-board",

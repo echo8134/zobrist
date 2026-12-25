@@ -345,7 +345,10 @@ export function References({
             <button
               type="button"
               className="primary"
-              onClick={() => analyze(opened.game, opened.ply)}
+              onClick={() => {
+                record({ kind: "clicked", button: "analyse-game" });
+                analyze(opened.game, opened.ply);
+              }}
             >
               <NotebookPen /> Analyse game
             </button>

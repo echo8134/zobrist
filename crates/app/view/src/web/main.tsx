@@ -197,8 +197,9 @@ function Workspace({
   const [retry, setRetry] = useState(0);
   const [collections, setCollections] = useState(user.collections);
   const [feedback, setFeedback] = useState<Draft>({ text: "" });
-  const [activity] = useState(() => activityLog(api));
+  const [activity] = useState(() => activityLog(api, user.id));
   const answer = useSyncExternalStore(activity.subscribe, activity.current);
+  const unsaved = useSyncExternalStore(activity.subscribe, activity.unsaved);
   const [declined, setDeclined] = useState(false);
   useEffect(() => {
     void activity.read();
@@ -281,8 +282,7 @@ function Workspace({
           share={() => activity.change({ log: "yes", topics: true, text })}
           decline={() => {
             setDeclined(true);
-            // Without a stored answer nothing is recorded, and the next visit asks again.
-            activity.change({ log: "no", text }).catch(() => {});
+            void activity.change({ log: "no", text });
           }}
         />
       )}
@@ -346,6 +346,7 @@ function Workspace({
             answer !== undefined && (
               <ActivitySettings
                 answer={answer}
+                unsaved={unsaved}
                 change={activity.change}
                 forget={activity.forget}
               />

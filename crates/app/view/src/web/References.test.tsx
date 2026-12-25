@@ -851,11 +851,17 @@ test("at 2. Nf3 the reply stands with its games, and every step of the analysis 
 
 test("the log gets one entry for a search, whatever the player looks at after it", async () => {
   await secondPage();
+  await open(11, "Ada vs Ben", "Cup");
+  await press("Analyse game");
   boardFen = e5.fen;
   await settle();
   expect(searches().length).toBeGreaterThan(4);
   const found = { kind: "searched", place: "position", found: true };
-  expect(hooks.record.mock.calls).toEqual([[found]]);
+  expect(hooks.record.mock.calls).toEqual([
+    [found],
+    [{ kind: "clicked", button: "analyse-game" }],
+  ]);
+  hooks.record.mockClear();
   position.mockResolvedValueOnce({
     fen: e5.fen,
     moves: [],
@@ -864,10 +870,7 @@ test("the log gets one entry for a search, whatever the player looks at after it
   });
   choose("blitz");
   await settle();
-  expect(hooks.record.mock.calls).toEqual([
-    [found],
-    [{ ...found, found: false }],
-  ]);
+  expect(hooks.record.mock.calls).toEqual([[{ ...found, found: false }]]);
 });
 
 test("a new search starts again at the analysis board, also after a failure", async () => {

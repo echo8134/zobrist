@@ -15,16 +15,33 @@ const expired = vi.fn();
 /** What the server answers to batches, one after another, and 200 after that. */
 let answers: (number | "offline" | { retryAfter: string })[];
 let stored: ActivityAnswer | null | 404;
+/** Whether the server cannot store an answer. */
+let stuck: boolean;
+let account: string;
+const storage = new Map<string, string>();
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_800_000_000_000);
   answers = [];
   stored = yes;
+  stuck = false;
+  account = "ada";
+  storage.clear();
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+  });
   expired.mockReset();
   request.mockReset().mockImplementation(async (url, options) => {
     if (url === "/api/activity/settings") {
-      if (options?.method === "PUT") stored = JSON.parse(`${options.body}`);
+      if (options?.method === "PUT") {
+        if (stuck) throw new TypeError("Failed to fetch");
+        stored = JSON.parse(`${options.body}`);
+      }
       return stored === 404
         ? Response.json({ error: "Unknown endpoint." }, { status: 404 })
         : Response.json(stored);
@@ -47,7 +64,7 @@ afterEach(() => {
 });
 
 async function opened() {
-  const log = activityLog(client("code", expired));
+  const log = activityLog(client("code", expired), account);
   await log.read();
   return log;
 }
@@ -91,7 +108,7 @@ test("records nothing without a yes", async () => {
     log.record(flip);
     await vi.advanceTimersByTimeAsync(2 * MINUTE);
   }
-  const unread = activityLog(client("code", expired));
+  const unread = activityLog(client("code", expired), account);
   unread.record(flip);
   await vi.advanceTimersByTimeAsync(2 * MINUTE);
   expect(batches()).toEqual([]);
@@ -113,17 +130,128 @@ test("records from the yes on", async () => {
   ]);
 });
 
-test("a no stops the recording, even when the server cannot store it", async () => {
+const topicsOff: ActivityAnswer = { log: "yes", topics: false, text: 1 };
+
+test("less sharing that the server cannot store is sent every minute, and nothing is recorded until then", async () => {
+  for (const [next, name] of [
+    [no, "bea"],
+    [topicsOff, "cy"],
+  ] as const) {
+    account = name;
+    stored = yes;
+    request.mockClear();
+    const log = await opened();
+    log.record(flip);
+    stuck = true;
+    await log.change(next);
+    expect([log.current(), log.unsaved()]).toEqual([next, true]);
+    log.record(flip);
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    expect(calls("PUT")).toHaveLength(4);
+    expect([stored, batches()]).toEqual([yes, []]);
+    stuck = false;
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect([stored, log.current(), log.unsaved()]).toEqual([next, next, false]);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(calls("PUT")).toHaveLength(5);
+  }
+});
+
+test("a no that the server could not store goes out at the next visit, before anything is recorded", async () => {
+  stuck = true;
+  const first = await opened();
+  await first.change(no);
+  first.close();
+  request.mockClear();
+  await vi.advanceTimersByTimeAsync(5 * MINUTE);
+  expect(request).not.toHaveBeenCalled();
+
+  const second = await opened();
+  expect([second.current(), second.unsaved()]).toEqual([no, true]);
+  second.record(flip);
+  second.close();
+
+  account = "ben";
+  const other = await opened();
+  expect([other.current(), other.unsaved()]).toEqual([yes, false]);
+  other.close();
+
+  account = "ada";
+  stuck = false;
+  const third = await opened();
+  expect([stored, third.current(), third.unsaved()]).toEqual([no, no, false]);
+  expect(batches()).toEqual([]);
+  stored = yes;
+  expect((await opened()).current()).toEqual(yes);
+});
+
+test("a page that closes while a no is on its way sends it again at the next visit", async () => {
+  const first = await opened();
+  request.mockReturnValueOnce(new Promise(() => {}));
+  void first.change(no);
+  await vi.advanceTimersByTimeAsync(1000);
+  first.close();
+  expect(stored).toEqual(yes);
+
+  // Any answer but 200 means that the old one still holds.
+  request
+    .mockResolvedValueOnce(Response.json(yes))
+    .mockResolvedValueOnce(Response.json({ error: "Full." }, { status: 507 }));
+  const second = await opened();
+  expect([second.current(), second.unsaved()]).toEqual([no, true]);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect([stored, second.current(), second.unsaved()]).toEqual([no, no, false]);
+});
+
+test("topics that are taken back late do not turn a no from another device into a yes", async () => {
   const log = await opened();
-  log.record(flip);
-  request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-  await expect(log.change(no)).rejects.toThrow(
+  stuck = true;
+  await log.change(topicsOff);
+  stuck = false;
+  stored = no;
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect([stored, log.current()]).toEqual([no, no]);
+});
+
+test("a yes replaces a no that the server could not store, but only once it is stored", async () => {
+  const log = await opened();
+  stuck = true;
+  await log.change(no);
+  await expect(log.change(topicsOff)).rejects.toThrow(
     "Could not reach Zobrist. Try again.",
   );
-  expect(log.current()).toEqual(yes);
-  log.record(flip);
-  await vi.advanceTimersByTimeAsync(2 * MINUTE);
+  expect([log.current(), log.unsaved()]).toEqual([no, true]);
+  stuck = false;
+  await log.change(topicsOff);
+  await vi.advanceTimersByTimeAsync(5 * MINUTE);
+  expect([stored, log.current(), log.unsaved()]).toEqual([
+    topicsOff,
+    topicsOff,
+    false,
+  ]);
+});
+
+test("a second tab records nothing while the no of the first one is on its way", async () => {
+  const first = await opened();
+  const second = await opened();
+  second.record(flip);
+  stuck = true;
+  await first.change(no);
+  second.record(settings);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  second.leave();
   expect(batches()).toEqual([]);
+});
+
+test("without storage a no still holds until the page is closed", async () => {
+  vi.stubGlobal("window", {});
+  const log = await opened();
+  stuck = true;
+  await log.change(no);
+  expect([log.current(), log.unsaved()]).toEqual([no, true]);
+  stuck = false;
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect([stored, log.unsaved()]).toEqual([no, false]);
 });
 
 test("a no right after a yes wins", async () => {
@@ -274,7 +402,7 @@ test("a session that ends takes its entries along", async () => {
   log.record(flip);
   log.close();
   log.record(flip);
-  const late = activityLog(client("code", expired));
+  const late = activityLog(client("code", expired), account);
   const reading = late.read();
   late.close();
   await reading;
