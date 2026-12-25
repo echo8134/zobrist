@@ -272,9 +272,10 @@ export function BoardPage({
   const RepertoireHints = databases?.repertoireHints;
   const [repertoireMoves, setRepertoireMoves] = useState<MoveSquares[]>([]);
   const highlighted = useHighlightedRepertoire();
-  const showsRepertoire = tab.repertoireHints ?? highlighted;
-  // In a game against the engine the colors would tell the best moves.
+  // In a game against the engine the ratings would tell the best moves, and the repertoire shows
+  // only when the player asks for it there.
   const playing = tab.opponent && tab.opponent.state.type !== "over";
+  const showsRepertoire = tab.repertoireHints ?? (highlighted && !playing);
   const ratedMoves = useRatedMoves();
   const live = ratedMoves !== "none" && !panel && !playing;
   const LiveAnalysis = faces.find(({ beside }) => beside.liveAnalysis)?.beside
@@ -288,7 +289,7 @@ export function BoardPage({
     () =>
       live || (showsRepertoire && !panel)
         ? {
-            repertoire: repertoireMoves,
+            repertoire: showsRepertoire ? repertoireMoves : [],
             graded: live ? gradedMoves : [],
             rateRepertoire: ratedMoves === "all",
           }
@@ -528,7 +529,7 @@ export function BoardPage({
                     })
                   }
                 />
-                {(showsRepertoire || live) && RepertoireHints && (
+                {showsRepertoire && RepertoireHints && (
                   <RepertoireHints game={game} onMoves={setRepertoireMoves} />
                 )}
               </>

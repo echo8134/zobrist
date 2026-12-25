@@ -90,7 +90,7 @@ const BoardSettings = createContext<
 
 /** Whether a board without a choice of its own shows the repertoire moves. */
 export function useHighlightedRepertoire() {
-  return use(BoardSettings)?.selection?.highlightRepertoire ?? false;
+  return use(BoardSettings)?.selection?.markRepertoire ?? false;
 }
 
 /** The moves of a held piece that show how good they are. */
@@ -365,15 +365,16 @@ export function BoardSettingsForm({
                   <label className={checkbox}>
                     <input
                       type="checkbox"
-                      checked={appearance.highlightRepertoire}
+                      checked={appearance.markRepertoire}
                       onChange={({ currentTarget: { checked } }) =>
-                        save({ ...appearance, highlightRepertoire: checked })
+                        save({ ...appearance, markRepertoire: checked })
                       }
                     />
                     Highlight repertoire moves
                   </label>
                   <p className={note}>
-                    Each board has a button to show or hide them there.
+                    Point at a piece to see its moves. Each board has a button
+                    to show or hide them there.
                   </p>
                 </fieldset>
                 <fieldset aria-labelledby={liveLegend}>
