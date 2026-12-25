@@ -5,14 +5,16 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Color, EnPassantMode, Position as _, Square, fen::Fen};
+use shakmaty::{Chess, EnPassantMode, Position as _, Square, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
-use zobrist_core::editor::{MoveSymbol, board_target};
+use zobrist_core::editor::board_target;
 use zobrist_core::game::{Game, Move, Step, move_number};
+use zobrist_core::puzzle::{
+    self, FirstMove, Puzzle, Shown, judged_wrong, line_text, numbered_step,
+};
 use zobrist_store::{NameColumn, NameKind, NameQuery};
 
-use super::puzzles::is_puzzle;
 use super::{database_error, open_database};
 use crate::ipc::{LegalMove, MoveSquares, Promotion, Response, Side, square};
 
@@ -86,6 +88,32 @@ impl ExercisePosition {
     }
 }
 
+impl From<Shown> for ExercisePosition {
+    fn from(shown: Shown) -> Self {
+        Self {
+            fen: shown.fen,
+            turn: if shown.white_to_move {
+                Side::White
+            } else {
+                Side::Black
+            },
+            in_check: shown.in_check,
+            legal_moves: shown
+                .legal_moves
+                .into_iter()
+                .map(|legal| LegalMove {
+                    squares: MoveSquares {
+                        from: legal.from,
+                        to: legal.to,
+                    },
+                    promotion: legal.promotion,
+                })
+                .collect(),
+            last_move: shown.last_move.map(|[from, to]| MoveSquares { from, to }),
+        }
+    }
+}
+
 /// A move on the board of an exercise.
 #[derive(Clone, Copy, Debug, Deserialize, TS)]
 pub struct ExerciseMove {
@@ -107,6 +135,21 @@ impl ExerciseMove {
                 && candidate.promotion() == self.promotion.map(Into::into)
                 && board_target(*candidate, position.turn()) == self.to
         })
+    }
+}
+
+impl From<ExerciseMove> for puzzle::BoardMove {
+    fn from(played: ExerciseMove) -> Self {
+        Self {
+            from: played.from.to_string(),
+            to: played.to.to_string(),
+            promotion: played.promotion.map(|piece| match piece {
+                Promotion::Queen => puzzle::Promotion::Queen,
+                Promotion::Rook => puzzle::Promotion::Rook,
+                Promotion::Bishop => puzzle::Promotion::Bishop,
+                Promotion::Knight => puzzle::Promotion::Knight,
+            }),
+        }
     }
 }
 
@@ -152,20 +195,6 @@ struct MarkedMistake<'game> {
     better: Vec<(shakmaty::Move, Vec<Step<'game>>)>,
 }
 
-/// The symbol of a move that its annotator holds for a mistake.
-pub(super) fn judged_wrong(step: &Step<'_>) -> Option<&'static str> {
-    let glyphs = step.node().annotation_symbols();
-    match glyphs
-        .iter()
-        .find_map(|&glyph| MoveSymbol::from_glyph(glyph))?
-    {
-        MoveSymbol::Dubious => Some("?!"),
-        MoveSymbol::Mistake => Some("?"),
-        MoveSymbol::Blunder => Some("??"),
-        MoveSymbol::Good | MoveSymbol::Brilliant | MoveSymbol::Interesting => None,
-    }
-}
-
 fn mistakes(game: &Game) -> impl Iterator<Item = MarkedMistake<'_>> {
     let mut last_move = None;
     game.steps().enumerate().filter_map(move |(ply, step)| {
@@ -197,30 +226,6 @@ fn mistakes(game: &Game) -> impl Iterator<Item = MarkedMistake<'_>> {
             better,
         })
     })
-}
-
-fn numbered(step: &Step<'_>) -> String {
-    format!(
-        "{} {}",
-        move_number(step.position_before()),
-        step.notation()
-    )
-}
-
-/// Moves with their numbers, like `9... Nc6 10. d4 d5`.
-pub(super) fn line_text(line: &[Step<'_>]) -> String {
-    let moves: Vec<_> = line
-        .iter()
-        .enumerate()
-        .map(|(index, step)| {
-            if index == 0 || step.position_before().turn() == Color::White {
-                numbered(step)
-            } else {
-                step.notation().to_string()
-            }
-        })
-        .collect();
-    moves.join(" ")
 }
 
 /// A move with its number, like `9... Nc6`.
@@ -258,7 +263,7 @@ pub(super) fn players(path: &Path) -> io::Result<Response> {
     let puzzles = database
         .game(NonZeroU64::MIN)
         .map_err(database_error)?
-        .is_some_and(|game| is_puzzle(&game));
+        .is_some_and(|game| Puzzle::of(&game, FirstMove::Player).is_some());
     let rows = database
         .names(&query, NonZeroUsize::MIN, |_| true)
         .map_err(database_error)?
@@ -301,7 +306,7 @@ impl ExerciseQuery {
                             .tag("Date")
                             .filter(|date| !date.starts_with('?'))
                             .map(str::to_owned),
-                        mistake: format!("{}{}", numbered(&mistake.step), mistake.symbol),
+                        mistake: format!("{}{}", numbered_step(&mistake.step), mistake.symbol),
                         position: ExercisePosition::new(
                             mistake.step.position_before(),
                             mistake.last_move,
