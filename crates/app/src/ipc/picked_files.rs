@@ -2,17 +2,29 @@
 //!
 //! The app copies such a file into its cache, because an import reads its source by path. The copy
 //! is gone once the import ends. The app also deletes it when it starts, in case it was stopped.
+//!
+//! A PGN on its way out is complete in the cache before anyone else gets it. For another app it
+//! stays there until the next export or start, because nobody says when that app has read it.
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::file_collection::{allowed_name, check_database_source};
 
-const FOLDER: &str = "picked";
+const PICKED: &str = "picked";
+const EXPORTED: &str = "exported";
+
+/// The turn to use the folder of the exports.
+static EXPORT: Mutex<()> = Mutex::new(());
 
 /// Deletes the copy of the last picked file.
 pub(crate) fn clear(cache: &Path) -> io::Result<()> {
-    match std::fs::remove_dir_all(cache.join(FOLDER)) {
+    delete(&cache.join(PICKED))
+}
+
+fn delete(folder: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(folder) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
@@ -22,10 +34,26 @@ pub(crate) fn clear(cache: &Path) -> io::Result<()> {
 fn place(cache: &Path, name: &str) -> io::Result<PathBuf> {
     let name = allowed_name(name);
     check_database_source(Path::new(&name))?;
-    clear(cache)?;
-    let folder = cache.join(FOLDER);
+    Ok(emptied(cache, PICKED)?.join(name))
+}
+
+/// The place for the PGN of this database, and the turn to use the folder. The next export waits
+/// for the end of that turn, because it would delete the file.
+fn place_for_export(
+    cache: &Path,
+    database: &Path,
+) -> io::Result<(MutexGuard<'static, ()>, PathBuf)> {
+    let turn = EXPORT.lock().unwrap_or_else(PoisonError::into_inner);
+    let name = database.with_extension("pgn");
+    let name = name.file_name().ok_or(ErrorKind::InvalidInput)?;
+    Ok((turn, emptied(cache, EXPORTED)?.join(name)))
+}
+
+fn emptied(cache: &Path, folder: &str) -> io::Result<PathBuf> {
+    let folder = cache.join(folder);
+    delete(&folder)?;
     std::fs::create_dir_all(&folder)?;
-    Ok(folder.join(name))
+    Ok(folder)
 }
 
 #[cfg(target_os = "android")]
@@ -35,7 +63,9 @@ mod android {
     use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
     use tauri::{Manager as _, Url, Window, Wry};
 
-    use super::{PathBuf, clear, io, place};
+    use super::{EXPORTED, Path, PathBuf, clear, delete, io, place, place_for_export};
+    use crate::ipc::database_collection::{PgnReceiver, write_pgn};
+    use crate::ipc::file_collection::file_dialog;
 
     /// The Kotlin class of the same name.
     struct PickedFiles(PluginHandle<Wry>);
@@ -48,7 +78,9 @@ mod android {
     pub(crate) fn plugin() -> TauriPlugin<Wry> {
         Builder::new("picked-files")
             .setup(|app, api| {
-                clear(&app.path().app_cache_dir()?)?;
+                let cache = app.path().app_cache_dir()?;
+                clear(&cache)?;
+                delete(&cache.join(EXPORTED))?;
                 let class = api
                     .register_android_plugin("io.github.echo8134.zobrist.nightly", "PickedFiles")?;
                 app.manage(PickedFiles(class));
@@ -72,13 +104,55 @@ mod android {
             .map_err(|error| io::Error::other(format!("Could not read {name}. {error}")))?;
         Ok(path)
     }
+
+    /// Writes the whole database as PGN for the place or the app that the player picks. Answers
+    /// with the number of games, or with none if the player picks no place.
+    pub(crate) fn export(
+        window: &Window,
+        database: &Path,
+        receiver: PgnReceiver,
+    ) -> io::Result<Option<u64>> {
+        let files = window.state::<PickedFiles>();
+        let cache = window.path().app_cache_dir().map_err(io::Error::other)?;
+        let (_turn, path) = place_for_export(&cache, database)?;
+        let games = write_pgn(database, &path)?;
+        match receiver {
+            PgnReceiver::App => files
+                .0
+                .run_mobile_plugin::<()>("share", json!({ "path": path }))
+                .map_err(io::Error::other)?,
+            PgnReceiver::File => {
+                let mut dialog = file_dialog(window);
+                if let Some(name) = path.file_name() {
+                    dialog = dialog.set_file_name(name.to_string_lossy());
+                }
+                let address = dialog.blocking_save_file();
+                let saved = address.as_ref().map(|address| {
+                    files.0.run_mobile_plugin::<()>(
+                        "save",
+                        json!({ "address": address.to_string(), "path": path }),
+                    )
+                });
+                // The file is at its place or nowhere, and the next start deletes a copy that stayed.
+                delete(&cache.join(EXPORTED)).ok();
+                match saved {
+                    None => return Ok(None),
+                    Some(saved) => saved.map_err(|error| {
+                        io::Error::other(format!("Could not save the PGN file. {error}"))
+                    })?,
+                }
+            }
+        }
+        Ok(Some(games))
+    }
 }
 #[cfg(target_os = "android")]
-pub(crate) use android::{copy, plugin};
+pub(crate) use android::{copy, export, plugin};
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::time::Duration;
+    use std::{fs, thread};
 
     use super::*;
 
@@ -97,6 +171,37 @@ mod tests {
         clear(cache)?;
         clear(cache)?;
         assert_eq!(cache.read_dir()?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn an_export_has_the_name_of_its_database_and_replaces_the_last_one() -> io::Result<()> {
+        let cache = tempfile::tempdir()?;
+        let cache = cache.path();
+        let (turn, first) = place_for_export(cache, Path::new("/x/Club 2.zobrist"))?;
+        assert_eq!(first, cache.join("exported").join("Club 2.pgn"));
+        fs::write(&first, "1. e4 *")?;
+        drop(turn);
+        let (_turn, second) = place_for_export(cache, Path::new("/x/vs. Ada.zobrist"))?;
+        assert_eq!(second, cache.join("exported").join("vs. Ada.pgn"));
+        assert!(!first.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_export_waits_until_the_one_before_has_passed_on_its_file() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let cache = folder.path().to_path_buf();
+        let (turn, first) = place_for_export(&cache, Path::new("/x/Club.zobrist"))?;
+        fs::write(&first, "1. e4 *")?;
+        let next = thread::spawn(move || {
+            place_for_export(&cache, Path::new("/x/Team.zobrist")).map(|(_, path)| path)
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert!(first.exists());
+        drop(turn);
+        assert!(next.join().unwrap()?.ends_with("Team.pgn"));
+        assert!(!first.exists());
         Ok(())
     }
 

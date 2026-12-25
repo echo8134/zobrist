@@ -22,8 +22,10 @@ pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CitedGame, CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult};
-pub use selection::SelectionAction;
 pub(super) use selection::chosen;
+#[cfg(target_os = "android")]
+pub(super) use selection::write_pgn;
+pub use selection::{PgnReceiver, SelectionAction};
 pub use training::{
     ColorChoice, NewPositions, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
@@ -251,6 +253,13 @@ pub enum DatabaseRequest {
         /// The exact location selected in Files.
         path: PathBuf,
     },
+    /// Give all games of a database as one PGN to another place on a phone.
+    ExportDatabase {
+        /// The database to read.
+        path: PathBuf,
+        /// Who gets the PGN.
+        receiver: PgnReceiver,
+    },
     /// Forget a reference to a database.
     RemoveDatabase {
         /// The saved location to forget.
@@ -265,6 +274,11 @@ impl DatabaseRequest {
             .path()
             .app_local_data_dir()
             .map_err(io::Error::other)?;
+        #[cfg(target_os = "android")]
+        if let Self::ExportDatabase { path, receiver } = self {
+            return super::picked_files::export(window, &path, receiver)
+                .map(|games| Response::ExportDatabase { games });
+        }
         #[cfg(target_os = "android")]
         let imports = matches!(self, Self::ImportDatabase { .. });
         let answer = self.apply(&directory, write);
@@ -362,6 +376,8 @@ impl DatabaseRequest {
                 games: paths.iter().map(|path| listed_games(path)).collect(),
             }),
             Self::RevealDatabase { path } => reveal(&catalog, &path),
+            // A computer exports the games that the player selects.
+            Self::ExportDatabase { .. } => Err(ErrorKind::Unsupported.into()),
             Self::RemoveDatabase { path } => {
                 file_name(&path)?;
                 open_files::forget(&path);

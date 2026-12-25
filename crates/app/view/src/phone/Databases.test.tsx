@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { changeEditor } from "../controls/Notation";
-import { DatabaseList, importReport } from "./Databases";
+import { DatabaseList, exportReport, importReport } from "./Databases";
 import { wouldLose } from "./Phone";
 
 vi.mock("../ipc", () => ({
@@ -100,6 +100,12 @@ test("an import reports its games and the first problem", () => {
   ).toBe(
     'Imported 1 game into Club 2. 1 problem, the first in game 1 (Ada - ?): illegal move "Ke3".',
   );
+});
+
+test("an export reports a saved file, and not a closed dialog or a shared file", () => {
+  expect(exportReport("File", 3)).toBe("Saved 3 games as PGN.");
+  expect(exportReport("File", null)).toBeUndefined();
+  expect(exportReport("App", 3)).toBeUndefined();
 });
 
 test("only entered moves need a question before another game opens", () => {
