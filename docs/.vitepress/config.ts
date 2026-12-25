@@ -24,6 +24,7 @@ export default defineConfig({
           { text: "My games", link: "/my-games" },
           { text: "Openings", link: "/repertoire" },
           { text: "Settings", link: "/settings" },
+          { text: "Website", link: "/website" },
         ],
       },
       { text: "Changelog", link: "/changelog" },
@@ -34,6 +35,7 @@ export default defineConfig({
         items: [
           { text: "Install Zobrist", link: "/install" },
           { text: "Open your first game", link: "/first-game" },
+          { text: "Use Zobrist in the browser", link: "/website" },
         ],
       },
       {

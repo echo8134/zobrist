@@ -26,8 +26,99 @@
   background: var(--last, var(--board-last));
 }
 
+.heldMark {
+  background: var(--selection, var(--board-selection));
+}
+
+.targetMark {
+  background: radial-gradient(
+    var(--target, var(--board-target)) 20%,
+    transparent 22%
+  );
+}
+
+/* The corners of the square stay visible around a piece that can be taken. */
+.captureMark {
+  background: radial-gradient(
+    circle closest-side,
+    transparent 98%,
+    var(--target, var(--board-target)) 102%
+  );
+}
+
+.overMark {
+  background: var(--selection, var(--board-selection));
+}
+
+.checkMark {
+  background: radial-gradient(
+    circle closest-side,
+    var(--board-check) 40%,
+    transparent 100%
+  );
+}
+
+.piece {
+  &[data-movable] {
+    cursor: grab;
+    /* A finger on a piece moves the piece, and beside the pieces it still scrolls the page. */
+    touch-action: none;
+  }
+
+  &[data-came] {
+    z-index: 1;
+  }
+}
+
+.carried {
+  z-index: 3;
+  pointer-events: none;
+}
+
+.origin {
+  opacity: 0.35;
+}
+
+/* Without animations a taken piece is gone at once. */
+.leaving {
+  opacity: 0;
+}
+
+.input {
+  -webkit-touch-callout: none;
+
+  &[data-carrying] {
+    cursor: grabbing;
+  }
+
+  &[data-over-target] * {
+    cursor: pointer;
+  }
+
+  &[data-carrying] * {
+    cursor: grabbing;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .piece[data-came="gliding"] {
+    transition: translate var(--piece-glide-time) ease-out;
+  }
+
+  .leaving {
+    animation: leave var(--piece-glide-time) ease-in;
+  }
+}
+
+@keyframes leave {
+  from {
+    opacity: 1;
+  }
+}
+
 .drawings {
   position: absolute;
+  z-index: 2;
   inset: 0;
   opacity: 0.75;
   pointer-events: none;

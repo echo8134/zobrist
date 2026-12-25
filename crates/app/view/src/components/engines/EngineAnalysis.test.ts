@@ -3,6 +3,7 @@ import {
   createElement,
   type EffectCallback,
   useLayoutEffect,
+  useState,
   useSyncExternalStore,
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -10,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   AnalysisTile,
   Answered,
+  BesideEngine,
   BoardIdentity,
   FaceIdentity,
   PublishAnalysis,
@@ -21,7 +23,12 @@ import type { EngineOffer } from "../../generated/EngineOffer";
 import type { Response } from "../../generated/Response";
 import { addVariation, EngineAnalysis, followAnalysis } from "./EngineAnalysis";
 import { chosenEngines, EnginesPage, EngineTools } from "./EnginesPage";
-import { removeCloud, restoreCloud, useCloudLookup } from "./LichessCloud";
+import {
+  lichessLineTiles,
+  removeCloud,
+  restoreCloud,
+  useCloudLookup,
+} from "./LichessCloud";
 
 const ask = vi.hoisted(() => vi.fn());
 vi.mock("../../ipc", () => ({ ask }));
@@ -42,12 +49,16 @@ vi.mock("../../controls/IconButton", async (original) => {
     },
   };
 });
-vi.mock("react", async (original) => ({
-  ...(await original<typeof import("react")>()),
-  useLayoutEffect: vi.fn(),
-  // A store that a test does not replace keeps its real state, such as the cloud engines.
-  useSyncExternalStore: vi.fn((_, current: () => unknown) => current()),
-}));
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return {
+    ...react,
+    useLayoutEffect: vi.fn(),
+    useState: vi.fn(react.useState),
+    // A store that a test does not replace keeps its real state, such as the cloud engines.
+    useSyncExternalStore: vi.fn((_, current: () => unknown) => current()),
+  };
+});
 
 type Answer = Extract<Response, { type: "Analysis" }>;
 
@@ -806,6 +817,126 @@ test("the stopped tile identifies the selected program and its settings", () => 
   expect(markup).toContain('aria-label="Show Lichess line"');
   expect(markup).toContain('aria-pressed="false"');
   expect(ask).not.toHaveBeenCalled();
+});
+
+test("on a phone the engine keeps to one row beside the other controls", () => {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [engine],
+    error: "",
+  });
+  const row = renderToStaticMarkup(
+    createElement(
+      BesideEngine,
+      { value: "the book" },
+      createElement(EngineAnalysis, {
+        game: 7,
+        origin: { revision: 10, place: [] },
+        draw: vi.fn(),
+        inCheck: false,
+        focused: false,
+      }),
+    ),
+  );
+  expect(
+    [...row.matchAll(/<button[^>]* aria-label="([^"]+)"/g)].map(
+      ([, name]) => name,
+    ),
+  ).toEqual(["Start engine", "Engine tools"]);
+  expect(
+    row
+      .replace(/<[^>]+>/g, "|")
+      .split("|")
+      .filter(Boolean),
+  ).toEqual(["local-uci", "the book"]);
+});
+
+test("a phone shows the evaluation of its own engine beside a Lichess line", () => {
+  const line = (evaluation: string) => ({
+    moves: ["e2e4"],
+    evaluation,
+    chances: null,
+    notation: `1. e4 (${evaluation})`,
+    steps: [],
+  });
+  const place = { revision: 10, place: [] };
+  const board = {};
+  lichessLineTiles(board).add(1);
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [engine],
+    error: "",
+  });
+  vi.mocked(useCloudLookup).mockReturnValue({
+    type: "Evaluated",
+    depth: 62,
+    lines: [line("+0.28")],
+  });
+  // Static markup runs no effect that starts a search, so the state of a running one stands in.
+  const state = vi.mocked(useState).getMockImplementation() as typeof useState;
+  const searching = {
+    game: 7,
+    generation: 1,
+    ...place,
+    state: {
+      type: "Searching",
+      name: "local-uci",
+      depth: 27,
+      nodes: null,
+      nodes_per_second: null,
+      threads: 4,
+      hash: null,
+      line_count: 1,
+      maximum_lines: 5,
+      lines: [line("+0.31")],
+      ending: null,
+    },
+  };
+  // The states without a start value, in their order: settings, program, threat and snapshot.
+  const unset: unknown[] = [undefined, engine, undefined, searching];
+  vi.mocked(useState).mockImplementation(((initial?: unknown) =>
+    state(
+      initial === "Starting local" ? "Local" : (initial ?? unset.shift()),
+    )) as typeof useState);
+  const row = renderToStaticMarkup(
+    createElement(
+      BoardIdentity,
+      { value: board },
+      createElement(
+        BesideEngine,
+        { value: "the book" },
+        createElement(EngineAnalysis, {
+          game: 7,
+          origin: place,
+          draw: vi.fn(),
+          inCheck: false,
+          focused: false,
+        }),
+      ),
+    ),
+  );
+  expect(row).toContain("<strong>+0.28</strong>");
+  expect(row).toContain("+0.31</h2>");
+  expect(row).toContain("depth 27</small>");
+});
+
+test("a phone keeps the other controls while its engine is not ready", () => {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: undefined,
+    error: "",
+  });
+  const row = renderToStaticMarkup(
+    createElement(
+      BesideEngine,
+      { value: "the book" },
+      createElement(EngineAnalysis, {
+        game: 7,
+        origin: { revision: 10, place: [] },
+        draw: vi.fn(),
+        inCheck: false,
+        focused: false,
+      }),
+    ),
+  );
+  expect(row).toContain("the book</header>");
 });
 
 test("the stopped tile uses the local default even when it is listed second", () => {

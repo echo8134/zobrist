@@ -1,0 +1,45 @@
+name: fuzz
+
+# Compiles the fuzz targets. They are a workspace of their own that scripts/check.sh leaves out, so
+# a change to a reader could break them unnoticed.
+on:
+  pull_request:
+    paths:
+      - fuzz/**
+      # Every crate that fuzz/Cargo.lock names.
+      - crates/core/**
+      - crates/engine/**
+      - crates/online/**
+      - crates/stockfish/**
+      - crates/store/**
+      - Cargo.toml
+      - rust-toolchain.toml
+      - .github/workflows/fuzz.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compile:
+    # The release PR changes version numbers alone, and main updates it with every merge.
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          # Nothing on main would fill a cache for this job.
+          cache: false
+      # Without --locked, because a release changes the versions of the crates that the lockfile
+      # names and leaves the lockfile as it is.
+      - run: cargo check --manifest-path fuzz/Cargo.toml

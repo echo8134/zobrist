@@ -1,0 +1,186 @@
+/* The box stands in the cell of the pages, in the corner beside the Feedback entry. */
+.box {
+  grid-area: area;
+  place-self: end start;
+  z-index: 2;
+  display: grid;
+  gap: var(--list-gap-above);
+  box-sizing: border-box;
+  width: min(336px, 100% - 2 * var(--files-toolbar-gap));
+  max-height: calc(100% - 2 * var(--files-toolbar-gap));
+  margin: var(--files-toolbar-gap);
+  padding: var(--list-gap-above);
+  overflow: auto;
+  border: 1px solid var(--button-line-color);
+  border-radius: 12px;
+  background: var(--background-color);
+  box-shadow: var(--popover-shadow);
+  overflow-wrap: anywhere;
+}
+
+.box[hidden] {
+  display: none;
+}
+
+.box p {
+  margin: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.head h2 {
+  margin: 0;
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.kinds {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: var(--files-toolbar-gap);
+}
+
+.kinds button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--files-toolbar-gap);
+  min-height: 62px;
+  padding: 4px;
+  border: 1px solid var(--button-line-color);
+  border-radius: 8px;
+  background: none;
+  color: var(--analysis-muted);
+  font: inherit;
+}
+
+.kinds button:hover {
+  background: var(--analysis-tint);
+}
+
+.kinds button[aria-pressed="true"] {
+  border-color: var(--analysis-accent);
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+
+.kinds svg {
+  width: var(--entry-icon-size);
+  height: var(--entry-icon-size);
+  stroke-width: var(--entry-icon-stroke);
+}
+
+.text {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--user-row-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: 8px;
+  background: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.text::placeholder,
+.note {
+  color: var(--analysis-muted);
+}
+
+.more {
+  display: grid;
+  justify-items: start;
+  gap: var(--user-row-gap);
+  padding-top: var(--list-gap-above);
+  border-top: 1px solid var(--list-line-color);
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--user-caption-gap) var(--files-toolbar-gap);
+}
+
+.choice input {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  margin: 0;
+  accent-color: var(--analysis-accent);
+}
+
+.choice .note {
+  grid-column: 2;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--analysis-muted);
+  font: inherit;
+}
+
+.more .link {
+  text-decoration: underline;
+}
+
+.link:hover {
+  color: var(--analysis-accent);
+}
+
+.link svg,
+.copy svg {
+  flex: none;
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--entry-corner-radius);
+  background: var(--analysis-accent);
+  color: var(--background-color);
+  font: inherit;
+  font-weight: var(--top-bar-name-weight);
+}
+
+.copy:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.copied {
+  color: var(--analysis-accent);
+}
+
+.copied:empty {
+  display: none;
+}
+
+.refusal {
+  color: var(--refusal-color);
+}
+
+.box :is(textarea, input, button):focus-visible {
+  outline: 2px solid var(--analysis-accent);
+  outline-offset: 1px;
+}

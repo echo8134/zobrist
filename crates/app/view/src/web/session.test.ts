@@ -205,9 +205,9 @@ test("the frame learns that no link waits when it asks for a sent game", async (
   const { page } = browser();
   const { keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
-  expect(await ask({ type: "TakeGameLink" })).toEqual({
-    type: "TakeGameLink",
-    link: null,
+  expect(await ask({ type: "OpenSentGame" })).toEqual({
+    type: "OpenSentGame",
+    answer: null,
   });
 });
 
