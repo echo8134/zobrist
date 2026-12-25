@@ -4,6 +4,7 @@ import type { GamePicture } from "../generated/GamePicture";
 import { GroundBoard } from "./Board";
 import { OwnBoard } from "./OwnBoard";
 import { PromotionChooser } from "./PromotionChooser";
+import { type MoveMarks, type SquareMark, SquareMarks } from "./SquareMarks";
 import type { Move } from "./tabs";
 
 // Tests run without a browser. The hooks keep their state between the calls of the view.
@@ -82,6 +83,7 @@ type Part = ReactElement<{
   "data-square"?: string;
   "data-piece"?: string;
   "data-leaving"?: boolean;
+  marks?: SquareMark[];
 }>;
 
 const start = {
@@ -184,15 +186,16 @@ function parts(node: ReactNode): Part[] {
 }
 
 /** Draws the board with the moves that wait for an answer, and returns what it shows. */
-function show(picture: GamePicture, moves: Move[] = []) {
+function show(picture: GamePicture, moves: Move[] = [], marks?: MoveMarks) {
   const ahead = { moves, drop };
-  redraw = () => show(picture, moves);
+  redraw = () => show(picture, moves, marks);
   for (let drawings = 0; drawings < 10; drawings++) {
     hooks.changed = false;
     hooks.next = 0;
     const drawn = parts(
       (own ? OwnBoard : GroundBoard)({
         picture,
+        marks,
         bottomSide: "white",
         focused: true,
         inert: false,
@@ -314,6 +317,31 @@ describe.each([
     expect(pieceOn("e5")).toBe("black pawn");
     play("b1", "c3");
     expect(onMove).toHaveBeenLastCalledWith(move("b1", "c3"));
+  });
+
+  test("a held piece shows the marks of its moves until it is played", () => {
+    const marks: MoveMarks = {
+      repertoire: [{ from: "e7", to: "e5" }],
+      graded: [
+        { from: "e7", to: "e5", grade: "Best" },
+        { from: "e7", to: "e6", grade: "Good" },
+        { from: "d7", to: "d5", grade: "Dubious" },
+      ],
+      rateRepertoire: false,
+    };
+    const marked = () =>
+      shown.find(({ type }) => type === SquareMarks)?.props.marks;
+    show(afterE4, [], marks);
+    expect(marked()).toEqual([]);
+    click("e7");
+    show(afterE4, [], marks);
+    expect(marked()).toEqual([
+      { square: "e5", grade: undefined, repertoire: true },
+      { square: "e6", grade: "Good", repertoire: false },
+    ]);
+    click("e5");
+    show(afterE4, [e5], marks);
+    expect(marked()).toEqual([]);
   });
 
   test("moves that are dropped go back on the board", () => {

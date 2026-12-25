@@ -17,6 +17,7 @@ import styles from "./Position.module.css";
 import { PromotionChooser } from "./PromotionChooser";
 import { placeOf, readPlacement, squareAt } from "./placement";
 import { playOn, reachOf } from "./reach";
+import { marksOf, SquareMarks } from "./SquareMarks";
 import { followPieces, type ShownPiece, showPlacement } from "./shownPieces";
 import type { Move } from "./tabs";
 
@@ -64,6 +65,7 @@ export function OwnReadOnlyBoard({
 export function OwnBoard({
   picture,
   preview,
+  marks,
   onReach,
   bottomSide,
   focused,
@@ -137,6 +139,12 @@ export function OwnBoard({
       )
     : undefined;
   const targets = held ? targetsOf(held.square) : [];
+  // The marks belong to the moves of the picture, not to a move after one without an answer.
+  const { marked, everyMoveRated } = marksOf(
+    played.length ? undefined : held?.square,
+    picture.legalMoves,
+    marks,
+  );
   const [over, setOver] = useState<string>();
   const overTarget = over !== undefined && targets.includes(over);
 
@@ -381,17 +389,20 @@ export function OwnBoard({
               bottomSide={bottomSide}
             />
           )}
-          {targets.map((square) => (
-            <MarkedSquare
-              key={`target ${square}`}
-              mark={placement.has(square) ? "capture" : "target"}
-              square={square}
-              bottomSide={bottomSide}
-            />
-          ))}
+          {/* The frames of rated moves say more than the dots, so they take their place. */}
+          {!everyMoveRated &&
+            targets.map((square) => (
+              <MarkedSquare
+                key={`target ${square}`}
+                mark={placement.has(square) ? "capture" : "target"}
+                square={square}
+                bottomSide={bottomSide}
+              />
+            ))}
           {overTarget && (
             <MarkedSquare mark="over" square={over} bottomSide={bottomSide} />
           )}
+          <SquareMarks bottomSide={bottomSide} marks={marked} />
           {carriedPiece && (
             <span
               className={`${onSquare} ${origin}`}

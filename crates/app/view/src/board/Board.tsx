@@ -23,7 +23,6 @@ import {
 import { Menu, type MenuPoint } from "../controls/Menu";
 import type { ExercisePosition } from "../generated/ExercisePosition";
 import type { GamePicture } from "../generated/GamePicture";
-import type { GradedMove } from "../generated/GradedMove";
 import type { LineStep } from "../generated/LineStep";
 import type { MoveSquares } from "../generated/MoveSquares";
 import type { PositionFields } from "../generated/PositionFields";
@@ -34,18 +33,10 @@ import { OwnBoard, OwnReadOnlyBoard } from "./OwnBoard";
 import { useOwnBoard } from "./ownBoard";
 import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
-import { SquareMarks } from "./SquareMarks";
+import { type MoveMarks, marksOf, SquareMarks } from "./SquareMarks";
 import type { Move, Shapes } from "./tabs";
 
 const { board, framedBoard, ground, linePreview, rated } = styles;
-
-/** What the board knows about the moves of a held piece. */
-export type MoveMarks = {
-  repertoire: MoveSquares[];
-  graded: GradedMove[];
-  /** Shows the grade of a repertoire move too. The player chose that move already. */
-  rateRepertoire: boolean;
-};
 
 function useChessground() {
   const api = useRef<Api>(null);
@@ -527,25 +518,11 @@ export function GroundBoard({
     return () => events.abort();
   }, [ahead, playLegal, onMove, groundApi]);
 
-  const marked = [];
-  const targets = new Set(
-    watching && held
-      ? picture.legalMoves
-          .filter(({ from }) => from === held)
-          .map(({ to }) => to)
-      : [],
+  const { marked, everyMoveRated } = marksOf(
+    watching ? held : undefined,
+    picture.legalMoves,
+    marks,
   );
-  for (const square of targets) {
-    const same = ({ from, to }: MoveSquares) => from === held && to === square;
-    const repertoire = !!marks?.repertoire.some(same);
-    const grade =
-      repertoire && !marks?.rateRepertoire
-        ? undefined
-        : marks?.graded.find(same)?.grade;
-    if (grade || repertoire) marked.push({ square, grade, repertoire });
-  }
-  const everyMoveRated =
-    marked.some(({ grade }) => grade) && marked.length === targets.size;
 
   return (
     <div className={everyMoveRated ? `${board} ${rated}` : board} inert={inert}>
