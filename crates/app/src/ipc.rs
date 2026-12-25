@@ -1331,6 +1331,12 @@ pub enum Response {
         #[ts(type = "number | null")]
         games: Option<u64>,
     },
+    /// The sizes of the listed databases.
+    CountGames {
+        /// In the order of the request, with none for a database that cannot be read as it is.
+        #[ts(type = "Array<number | null>")]
+        games: Vec<Option<u64>>,
+    },
     /// The file manager received the selected location.
     RevealDatabase,
     /// The remaining databases after forgetting an entry.

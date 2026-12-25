@@ -354,8 +354,8 @@ function FilesOverview({
                     pages={pages}
                     active={active && !database.picker}
                   />
+                  {database.content}
                   <div className={groups}>
-                    {database.content}
                     {pgn.content}
                     {database.online}
                   </div>
