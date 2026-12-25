@@ -27,11 +27,14 @@ export function tagValue(picture: GamePicture, name: EditableTag) {
   return picture.tags.find((tag) => tag.name === name)?.value ?? "";
 }
 
+/** The name of a game until it has both players. */
+export const unnamedGame = "New game";
+
 /** The names of the two players as soon as the game has both. */
 export function tabName(picture: GamePicture) {
   const white = tagValue(picture, "White");
   const black = tagValue(picture, "Black");
-  return white !== "" && black !== "" ? `${white} - ${black}` : "New game";
+  return white !== "" && black !== "" ? `${white} - ${black}` : unnamedGame;
 }
 
 /** Why Rust did not save a game. */

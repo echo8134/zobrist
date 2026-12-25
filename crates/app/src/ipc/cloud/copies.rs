@@ -562,7 +562,9 @@ impl CloudState {
         };
         task.check()?;
         // Bytes of a forgotten download must not become part of this one.
-        File::create(copy.part()).map_err(|error| written(&error, &copy.part()))?;
+        remove(&copy.part())
+            .and_then(|()| File::create_new(copy.part()))
+            .map_err(|error| written(&error, &copy.part()))?;
         edit(directory, |copies| {
             copies.insert(collection.to_owned(), copy);
         })
@@ -845,10 +847,15 @@ impl CloudState {
             }
             Some(part)
         })?;
-        match part.map_or(Ok(()), fs::remove_file) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        part.map_or(Ok(()), |part| remove(&part))
+    }
+}
+
+/// Removes a file that may be gone already.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 

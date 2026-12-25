@@ -69,7 +69,7 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
                 .unwrap()
                 .remove("authentication_method");
         }
-        "One" | "Two" => (),
+        "One" | "Two" | "Malformed" => (),
         member
             if member.strip_prefix("Member").is_some_and(|number| {
                 !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
@@ -77,7 +77,10 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
         _ => return Err(Failure::Denied),
     }
     let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
-    response["access_token"] = json!(format!("header.{payload}.signature"));
+    response["access_token"] = match account {
+        "Malformed" => json!(format!("header.{payload}")),
+        _ => json!(format!("header.{payload}.signature")),
+    };
     Ok(response.to_string().into_bytes())
 }
 
@@ -464,9 +467,10 @@ async fn failed_and_inconsistent_exchanges_never_open_a_session() {
         "Missing",
         "Offline",
         "Broken",
+        "Malformed",
     ] {
         let attempt = preview.start().await;
-        let expected = if matches!(account, "Broken" | "Offline") {
+        let expected = if matches!(account, "Broken" | "Offline" | "Malformed") {
             "/?login=failed"
         } else {
             "/?login=denied"
