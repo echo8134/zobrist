@@ -9,6 +9,7 @@
   max-width: calc(100% - 32px);
   margin: 0;
   padding: 10px 14px;
+  color: var(--refusal-color);
   border: 1px solid var(--refusal-color);
   border-radius: var(--field-corner-radius);
   background: var(--top-bar-background-color);

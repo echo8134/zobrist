@@ -193,3 +193,15 @@ test("a crash keeps the text of every game", async () => {
     ["Zobrist could not finish your last change. Reload the page to go on."],
   ]);
 });
+
+test("signing out closes every game even after a crash", async () => {
+  const { games } = await setUp();
+  games.openCopy({ pgn: petrov, place: [] });
+  games.openCopy({ pgn: petrov, place: [] });
+  const { BrowserGame } = await import("./rust/zobrist_browser");
+  vi.spyOn(BrowserGame.prototype, "free").mockImplementationOnce(() => {
+    throw new Error("attempted to take ownership of Rust value");
+  });
+  games.clear();
+  expect(games.numbers()).toEqual([]);
+});
