@@ -1019,3 +1019,130 @@ test("an analysis that the browser cannot read says so", async () => {
     },
   });
 });
+
+const pasted = `[White "Ann"]
+[Black "Bob"]
+
+1. e4 *
+
+[Event "Rook endings: Lucena"]
+
+1. d4 Ke3 *
+
+1. c4 *
+`;
+
+test("the games of a pasted text become analyses in turn, the one on the board as it is now", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  await keeper.signIn(api, "ann");
+  const { opened } = await games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text: pasted,
+  });
+  const board = opened?.game ?? 0;
+  play(games, board, "e2", "e4");
+  play(games, board, "e7", "e5");
+  const ids = [id, otherId, "0".repeat(32)];
+  save.mockImplementation(async ({ title, pgn }) => ({
+    id: ids[save.mock.calls.length - 1] ?? "",
+    title,
+    pgn,
+    version: 1,
+  }));
+  const report = vi.fn();
+  const { signal } = new AbortController();
+  expect(await keeper.savePasted(board, pasted, 0, signal, report)).toEqual({
+    refused: undefined,
+    problem:
+      'Game 2 (New game): illegal move "Ke3" at Black\'s move 1, 1 move kept',
+  });
+  expect(save.mock.calls).toEqual([
+    [{ title: "Ann - Bob", pgn: pgn("Ann-Bob 1. e4 e5") }, undefined],
+    [
+      {
+        title: "Rook endings: Lucena",
+        pgn: '[Event "Rook endings: Lucena"]\n\n1. d4 *\n',
+      },
+    ],
+    [{ title: "Pasted game 3", pgn: "1. c4 *\n" }],
+  ]);
+  expect(report.mock.calls).toMatchObject([
+    [{ saved: 1, picture: { unsaved: false } }],
+    [{ saved: 2, path: `/${otherId}/Rook endings: Lucena.pgn` }],
+    [{ saved: 3 }],
+  ]);
+  expect(games.numbers()).toEqual([board]);
+});
+
+test("saving pasted games brings an analysis on the board up to date instead of saving it twice", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const text = `${pgn("Ann-Bob 1. e4")}\n${pgn("Cid-Dan 1. d4")}`;
+  const { opened } = await games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text,
+  });
+  const board = opened?.game ?? 0;
+  const first = analysis(1, "Ann-Bob 1. e4");
+  save.mockResolvedValueOnce(first);
+  await ask({ type: "SaveGameAs", game: board, path: newAnalysisPath });
+  play(games, board, "e2", "e4");
+  play(games, board, "e7", "e5");
+  save
+    .mockResolvedValueOnce(analysis(2, "Ann-Bob 1. e4 e5"))
+    .mockResolvedValueOnce(analysis(1, "Cid-Dan 1. d4", otherId));
+  const { signal } = new AbortController();
+  await keeper.savePasted(board, text, 0, signal, vi.fn());
+  expect(save.mock.calls.slice(1)).toEqual([
+    [{ title: "Carlsen notes", pgn: pgn("Ann-Bob 1. e4 e5") }, first],
+    [{ title: "Cid - Dan", pgn: pgn("Cid-Dan 1. d4") }],
+  ]);
+  expect(keeper.unsaved()).toBe(0);
+});
+
+test("saving pasted games stops at a refusal, at the player's word and with the session", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  await keeper.signIn(api, "ann");
+  const { opened } = await games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text: pasted,
+  });
+  const board = opened?.game ?? 0;
+  const { signal } = new AbortController();
+  save
+    .mockResolvedValueOnce(analysis(1, "Ann-Bob 1. e4"))
+    .mockRejectedValueOnce(new ApiError(507, "Your storage is full."));
+  const report = vi.fn();
+  const refused = await keeper.savePasted(board, pasted, 0, signal, report);
+  expect(refused.refused).toMatch(
+    /^Rook endings: Lucena was not saved\. .*Your storage is full\.$/,
+  );
+  expect(report).toHaveBeenCalledTimes(1);
+
+  // Stopped while the second game is on its way.
+  const slow = later();
+  save.mockReset().mockReturnValueOnce(slow.promise);
+  const stopping = new AbortController();
+  const rest = keeper.savePasted(board, pasted, 1, stopping.signal, report);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(keeper.saving()).toBe(true);
+  stopping.abort();
+  slow.resolve(analysis(1, "1. d4", otherId));
+  expect((await rest).refused).toBeUndefined();
+  expect(report.mock.lastCall).toMatchObject([{ saved: 2 }]);
+  expect(keeper.saving()).toBe(false);
+
+  await keeper.leave(api);
+  const { refused: ended } = await keeper.savePasted(
+    board,
+    pasted,
+    2,
+    signal,
+    report,
+  );
+  expect(ended).toBe("Your session has ended.");
+  expect(save).toHaveBeenCalledTimes(1);
+});

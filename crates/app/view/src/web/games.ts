@@ -1,3 +1,4 @@
+import { tabName } from "../board/tabs";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { GamePicture } from "../generated/GamePicture";
 import type { OpenedGame } from "../generated/OpenedGame";
@@ -10,6 +11,8 @@ import {
   type Held,
   isUnsaved,
   newGame,
+  type PastedGame,
+  pastedTitle,
 } from "./saving";
 
 type OpenGame = {
@@ -219,6 +222,25 @@ export async function openGames(tell: (reason: string) => void) {
       open.text = { ...open.text, held, copyOf: null };
       open.picture = draw(open.rust, open.text);
       return open.picture;
+    },
+    /** Reads every game of a pasted text without opening it. Throws the reason when it cannot. */
+    pasted(text: string) {
+      const found: PastedGame[] = [];
+      let problem: string | null = null;
+      for (const [index, game] of rust.BrowserGame.pasteAll(text).entries()) {
+        const { pgn } = game;
+        const picture = draw(game, {
+          pgn,
+          place: [],
+          held: null,
+          copyOf: pgn,
+        });
+        found.push({ title: pastedTitle(picture, index + 1), pgn });
+        if (game.problem)
+          problem ??= `Game ${index + 1} (${tabName(picture)}): ${game.problem}`;
+        game.free();
+      }
+      return { found, problem };
     },
     /** Adds UCI moves after the current place. */
     addVariation(game: number, moves: readonly string[]): VariationAnswer {
