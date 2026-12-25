@@ -567,6 +567,10 @@ impl Attempt {
                     ("code_challenge", &challenge),
                     ("code_challenge_method", "S256"),
                 ]);
+                if matches!(method, SignInMethod::Email) {
+                    // Asks for the password or code each time. WorkOS supports this on its own page only.
+                    address.query_pairs_mut().append_pair("max_age", "0");
+                }
                 Some(Proof { state, verifier })
             }
         };
@@ -1072,6 +1076,22 @@ mod tests {
                 )
             }
         );
+    }
+
+    #[test]
+    fn an_email_sign_in_always_asks_the_player() {
+        for (method, age) in [
+            (SignInMethod::Google, None),
+            (SignInMethod::Email, Some("0")),
+        ] {
+            let visit = Visit::SignIn("client_preview", method);
+            let attempt = Attempt::listen(&provider(UNUSED), &visit).unwrap();
+            let asked = attempt
+                .address
+                .query_pairs()
+                .find(|(name, _)| name == "max_age");
+            assert_eq!(asked.as_ref().map(|(_, age)| &**age), age);
+        }
     }
 
     #[test]
