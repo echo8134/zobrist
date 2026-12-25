@@ -7,6 +7,7 @@ mod diagnostics;
 mod downloads;
 mod editor;
 mod feedback;
+mod mail;
 mod origin;
 mod references;
 mod reports;
@@ -21,6 +22,7 @@ use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -32,10 +34,12 @@ use clap::Parser;
 use serde::Serialize;
 use serde_json::json;
 use tokio::net::TcpListener;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use accounts::{Accounts, Collection, User};
 use diagnostics::SaveDiagnostics;
 use downloads::Bucket;
+use mail::Mail;
 use origin::Origin;
 use reports::Reports;
 use storage::{Overview, Standing};
@@ -61,6 +65,9 @@ struct Arguments {
     /// Set from `ZOBRIST_SAVE_DIAGNOSTICS`, never from the command line.
     #[arg(skip)]
     save_diagnostics: Option<SaveDiagnostics>,
+    /// Only tests replace this, so that they send nothing.
+    #[arg(skip = Arc::new(mail::resend) as mail::Post)]
+    post: mail::Post,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -85,6 +92,7 @@ fn router(
     let accounts = Arc::new(Accounts::load(&arguments.config, origin)?);
     let storage = accounts.storage.clone();
     let auth = workos::routes(accounts.workos.clone(), arguments.port, exchange)?;
+    let mail = Mail::open(storage.shared_file("email.json"), arguments.post.clone());
     let web_errors = reports.web.is_some();
     let api = Router::new()
         .route(
@@ -106,7 +114,8 @@ fn router(
             arguments.save_diagnostics.clone(),
         ))
         .merge(editor::routes())
-        .merge(feedback::routes(storage.clone()))
+        .merge(feedback::routes(storage.clone(), mail.clone()))
+        .merge(mail::routes(storage.clone(), mail))
         .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
@@ -180,6 +189,22 @@ fn no_store(mut response: Response) -> Response {
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// For requests to the few services that the server uses. It follows no redirect to another one.
+fn https_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .new_agent()
 }
 
 struct ApiError(StatusCode, &'static str);

@@ -314,20 +314,20 @@ describe("the board menus", () => {
       );
       const pane = tile("Database", app);
       await expect(pane.$('section[aria-label="Databases"]')).toBeDisplayed();
-      const source = pane.$('select[aria-label="Reference database"]');
-      await expect(source).toBeDisplayed();
-      await expect(source).toHaveValue("");
+      const heading = pane.$('section[aria-label="Databases"] > div');
+      await expect(heading).toHaveText("Database");
+      await expect(pane.$("select")).not.toExist();
       const grip = pane.$("aria/Move Database");
       const maximize = pane.$("aria/Maximize Database");
       const close = pane.$("aria/Close Database");
       await app.$("header").$("aria/New board").moveTo();
-      const bounds = await source.getSize();
-      expect(bounds.width).toBe(517);
+      const bounds = await heading.getSize();
+      expect(bounds.width).toBe(569);
       const expectControls = async (
         opacity: 0 | 1,
         events: "none" | "auto",
       ) => {
-        for (const control of [grip, maximize, close])
+        for (const control of [maximize, close])
           await app.waitUntil(
             async () =>
               Number((await control.getCSSProperty("opacity")).value) ===
@@ -340,20 +340,17 @@ describe("the board menus", () => {
         `const rect = arguments[0].getBoundingClientRect();
          return [screenX + Math.floor(rect.x + rect.width / 2),
            screenY + Math.floor(rect.y + rect.height / 2)].join(" ");`,
-        await pane.getElement(),
+        await grip.getElement(),
       );
       nativePointer("move", ...String(center).split(" "));
       await expectControls(1, "auto");
-      expect(await source.getSize()).toEqual(bounds);
+      expect(await heading.getSize()).toEqual(bounds);
       await app.$("header").$("aria/New board").moveTo();
       await app.execute("arguments[0].focus()", await grip.getElement());
       nativeKey("tab");
       await expect(maximize).toBeFocused();
       await expectControls(1, "auto");
-      expect(await source.getSize()).toEqual(bounds);
-      await expect(source.$("option=Choose database")).toExist();
-      await expect(source.$("option=Lichess Masters")).toExist();
-      await expect(source.$("option=Lichess Online")).toExist();
+      expect(await heading.getSize()).toEqual(bounds);
       await expect(pane.$("p")).toBeDisplayed();
       await expect(pane.$("p")).toHaveText(
         "Add a database or import a PGN in Files.",

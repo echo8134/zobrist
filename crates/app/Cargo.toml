@@ -25,6 +25,7 @@ flate2 = "1.1.11"
 getrandom = "0.4.3"
 hex = "0.4.3"
 httparse = "1.10.1"
+keyring-core = "1.1.1"
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
 same-file = "1.0.6"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -51,8 +52,15 @@ zobrist-store = { path = "../store", version = "0.5.0" }
 # WebKitGTK takes the paper size from its print operation and ignores the one in the stylesheet.
 # Tauri already builds both crates.
 [target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service-keyring-store = { version = "1.1.0", features = ["crypto-rust"] }
 gtk = "0.18.2"
 webkit2gtk = "2.0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
 
 # Android offers no TLS library to native code, so the app brings one.
 [target.'cfg(target_os = "android")'.dependencies]

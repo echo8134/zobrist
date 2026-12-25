@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
@@ -14,10 +14,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::task::spawn_blocking;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::Url;
 
 use crate::accounts::{Collection, User};
+use crate::https_agent;
 use crate::origin::{Origin, single};
 use crate::storage::Storage;
 
@@ -316,24 +316,8 @@ async fn callback(
     Ok(workos.redirect("/", &id, lifetime))
 }
 
-/// Every request that this server makes to another one goes through this client.
-pub(super) fn client() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .new_agent()
-}
-
 pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
-    let mut response = client()
+    let mut response = https_agent()
         .post("https://api.workos.com/user_management/authenticate")
         .header("Content-Type", "application/json")
         .send(request.to_string().as_bytes())

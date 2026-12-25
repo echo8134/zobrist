@@ -1,5 +1,6 @@
 8 analyse-games.e2e.ts
 10 app-menus.e2e.ts
+9 assistant.e2e.ts
 34 board-appearance.e2e.ts
 30 board-menus.e2e.ts
 10 chess-com.e2e.ts
@@ -39,6 +40,7 @@
 7 open-game-link.e2e.ts
 35 pgn-history.e2e.ts
 6 prepare-player.e2e.ts
+9 puzzles.e2e.ts
 16 recover-file-list.e2e.ts
 27 repertoire-training.e2e.ts
 55 restored-boards.e2e.ts

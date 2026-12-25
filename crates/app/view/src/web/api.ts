@@ -28,7 +28,11 @@ export type Feedback = {
   version?: string;
   text: string;
   done: boolean;
+  /** The server was to email this message, and the email did not leave. */
+  notEmailed?: boolean;
 };
+/** Where the server emails feedback, or nothing while it sends no emails. */
+export type Destination = { to: string } | null;
 export type User = Account & {
   collections: { id: string; name: string; description?: string }[];
 };
@@ -252,6 +256,14 @@ export function client(
         `admin/feedback/${encodeURIComponent(account.id)}/${id}`,
         { method: "PUT", body: JSON.stringify({ done }) },
       ),
+    destination: (signal?: AbortSignal) =>
+      request<Destination>("admin/email", { signal: signal ?? null }),
+    sendEmails: (to: string, key: string) =>
+      request<Destination>("admin/email", {
+        method: "PUT",
+        body: JSON.stringify({ to, key }),
+      }),
+    stopEmails: () => request<Destination>("admin/email", { method: "DELETE" }),
     analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>
       request<Analysis>(

@@ -12,12 +12,13 @@ use zobrist_core::editor::{MoveSymbol, board_target};
 use zobrist_core::game::{Game, Move, Step, move_number};
 use zobrist_store::{NameColumn, NameKind, NameQuery};
 
+use super::puzzles::is_puzzle;
 use super::{database_error, open_database};
 use crate::ipc::{LegalMove, MoveSquares, Promotion, Response, Side, square};
 
 /// One answer ends after this many exercises or games, so a large collection answers quickly.
-const EXERCISES: usize = 50;
-const GAMES: u64 = 10_000;
+pub(super) const EXERCISES: usize = 50;
+pub(super) const GAMES: u64 = 10_000;
 
 /// Which marked mistakes to find.
 #[derive(Deserialize, TS)]
@@ -206,6 +207,22 @@ fn numbered(step: &Step<'_>) -> String {
     )
 }
 
+/// Moves with their numbers, like `9... Nc6 10. d4 d5`.
+pub(super) fn line_text(line: &[Step<'_>]) -> String {
+    let moves: Vec<_> = line
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            if index == 0 || step.position_before().turn() == Color::White {
+                numbered(step)
+            } else {
+                step.notation().to_string()
+            }
+        })
+        .collect();
+    moves.join(" ")
+}
+
 /// A move with its number, like `9... Nc6`.
 pub(in crate::ipc) fn numbered_move(before: &Chess, played: shakmaty::Move) -> String {
     let san = shakmaty::san::SanPlus::from_move(before.clone(), played);
@@ -215,22 +232,16 @@ pub(in crate::ipc) fn numbered_move(before: &Chess, played: shakmaty::Move) -> S
 impl BetterLine {
     fn new(line: &[Step<'_>]) -> Self {
         let mut readings = MoveReadings::default();
-        let mut moves = String::new();
-        for (index, step) in line.iter().enumerate() {
-            if index == 0 {
-                for comment in step.node().comments_after() {
-                    // Only the evaluation is wanted here.
-                    let _text = readings.read_comment(comment);
-                }
-                moves = numbered(step);
-            } else if step.position_before().turn() == Color::White {
-                moves = format!("{moves} {}", numbered(step));
-            } else {
-                moves = format!("{moves} {}", step.notation());
-            }
+        for comment in line
+            .iter()
+            .take(1)
+            .flat_map(|step| step.node().comments_after())
+        {
+            // Only the evaluation is wanted here.
+            let _text = readings.read_comment(comment);
         }
         Self {
-            moves,
+            moves: line_text(line),
             evaluation: readings.evaluation,
         }
     }
@@ -243,7 +254,12 @@ pub(super) fn players(path: &Path) -> io::Result<Response> {
         sort: NameColumn::Games,
         descending: true,
     };
-    let rows = open_database(path)?
+    let mut database = open_database(path)?;
+    let puzzles = database
+        .game(NonZeroU64::MIN)
+        .map_err(database_error)?
+        .is_some_and(|game| is_puzzle(&game));
+    let rows = database
         .names(&query, NonZeroUsize::MIN, |_| true)
         .map_err(database_error)?
         .rows;
@@ -254,6 +270,7 @@ pub(super) fn players(path: &Path) -> io::Result<Response> {
     Ok(Response::ListExercisePlayers {
         players: rows.into_iter().map(|row| row.name).collect(),
         owner,
+        puzzles,
     })
 }
 
@@ -545,7 +562,8 @@ mod tests {
         assert_eq!(
             players(&club)?,
             json!({
-                "type":"ListExercisePlayers","players":["Ada","Cora","Ben"],"owner":"Ada"
+                "type":"ListExercisePlayers","players":["Ada","Cora","Ben"],"owner":"Ada",
+                "puzzles":false
             })
         );
         let two = Club::new("[White \"Ada\"]\n[Black \"Ben\"]\n\n1. e4 *\n")?;

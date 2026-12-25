@@ -23,8 +23,7 @@ use tokio::task::spawn_blocking;
 use url::{Host, Url};
 
 use crate::diagnostics::utc;
-use crate::workos::client;
-use crate::{ApiError, User};
+use crate::{ApiError, User, https_agent};
 
 const LINK_SECONDS: u64 = 60 * 60;
 const LIST_SECONDS: u64 = 60;
@@ -173,7 +172,7 @@ impl Bucket {
         let link = self
             .link(&format!("{collection}.json"), now, LIST_SECONDS)
             .map_err(|_| UNAVAILABLE)?;
-        let mut response = client().get(&link).call().map_err(|_| UNAVAILABLE)?;
+        let mut response = https_agent().get(&link).call().map_err(|_| UNAVAILABLE)?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(Vec::new());
         }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import collection from "../../controls/CollectionPage.module.css";
-import type { Response } from "../../generated/Response";
-import { ask, errorText } from "../../ipc";
+import type { Response } from "../generated/Response";
+import { ask, errorText } from "../ipc";
+import collection from "./CollectionPage.module.css";
 import styles from "./PgnProgress.module.css";
 
 const { button } = collection;

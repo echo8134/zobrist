@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import view from "./vite.config.ts";
 
@@ -27,6 +28,14 @@ export default defineConfig({
       },
     },
   ],
+  resolve: {
+    alias: {
+      // The browser has no Tauri, so the web app answers the requests of shared parts itself.
+      "@tauri-apps/api/core": fileURLToPath(
+        new URL("src/web/invoke.ts", import.meta.url),
+      ),
+    },
+  },
   build: {
     outDir: "../../../target/web",
     rolldownOptions: { input: "web.html" },

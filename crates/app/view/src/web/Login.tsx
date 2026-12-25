@@ -8,8 +8,6 @@ import {
   readSession,
   type User,
 } from "./api";
-import googleDark from "./google-Dark.png";
-import googleLight from "./google-Light.png";
 
 export type Session = { api: Client; user: User; editor?: Editor | undefined };
 export type LockedDraft = { owner: string; editor: Editor };
@@ -205,18 +203,7 @@ export function Login({
           <>
             <form {...newTab} action="/auth/google" method="post">
               <button type="submit" className="google" disabled={pending}>
-                <picture>
-                  <source
-                    srcSet={googleDark}
-                    media="(prefers-color-scheme: dark)"
-                  />
-                  <img
-                    src={googleLight}
-                    width="198"
-                    height="44"
-                    alt="Sign in with Google"
-                  />
-                </picture>
+                Sign in with Google
               </button>
             </form>
             <form {...newTab} action="/auth/email" method="post">

@@ -1,4 +1,4 @@
-import { Bot, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import {
   Children,
   type EffectCallback,
@@ -8,7 +8,10 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { prerender } from "react-dom/static";
 import { afterEach, expect, test, vi } from "vitest";
-import { BoardSettingsProvider } from "../board/BoardSettings";
+import {
+  BoardSettingsForm,
+  BoardSettingsProvider,
+} from "../board/BoardSettings";
 import { components } from "../components/list";
 import type { FileCollection } from "../generated/FileCollection";
 import { IconBar, pageEntry } from "./IconBar";
@@ -231,6 +234,7 @@ test("Opening repertoire lists assigned databases by color and uses their saved 
 
 function iconBarCommands() {
   return {
+    onAssistant: vi.fn(),
     onChoose: vi.fn(),
     onOpen: vi.fn(),
     onDrag: vi.fn(),
@@ -242,7 +246,12 @@ function iconBarCommands() {
 test("Feedback and Assistant stand directly above User in both sidebar sizes", () => {
   for (const open of [true, false]) {
     const bar = renderToStaticMarkup(
-      <IconBar open={open} currentPage="Assistant" {...iconBarCommands()} />,
+      <IconBar
+        open={open}
+        currentPage="User"
+        assistantOpen
+        {...iconBarCommands()}
+      />,
     );
     const labels = [...bar.matchAll(/<button[^>]* aria-label="([^"]+)"/g)];
     expect(labels.map((match) => match[1])).toEqual([
@@ -259,13 +268,13 @@ test("Feedback and Assistant stand directly above User in both sidebar sizes", (
     ]);
     expect(bar).toContain(
       open
-        ? 'aria-label="Assistant" aria-current="page"'
-        : 'aria-label="Assistant" title="Assistant" aria-current="page"',
+        ? 'aria-label="Assistant" aria-haspopup="dialog" aria-expanded="true"'
+        : 'aria-label="Assistant" title="Assistant" aria-haspopup="dialog" aria-expanded="true"',
     );
   }
 });
 
-test("the Assistant entry opens its page from a click or a key at either width, and Ctrl asks for a tab of its own", () => {
+test("the Assistant entry opens its window from a click or a key at either width, and never a page", () => {
   for (const open of [true, false]) {
     const commands = iconBarCommands();
     type Entry = {
@@ -274,7 +283,12 @@ test("the Assistant entry opens its page from a click or a key at either width, 
       onClick: (event: { ctrlKey: boolean; metaKey: boolean }) => void;
     };
     function Bar() {
-      const bar = IconBar({ open, currentPage: "User", ...commands });
+      const bar = IconBar({
+        open,
+        currentPage: "User",
+        assistantOpen: false,
+        ...commands,
+      });
       const assistant = Children.toArray(bar.props.children)
         .flatMap((group) =>
           isValidElement<{ children: ReactNode }>(group)
@@ -292,36 +306,15 @@ test("the Assistant entry opens its page from a click or a key at either width, 
       expect(assistant.type).toBe("button");
       expect(assistant.props.type).toBe("button");
       assistant.props.onClick({ ctrlKey: false, metaKey: false });
-      expect(commands.onChoose.mock.calls).toEqual([["Assistant"]]);
-      expect(commands.onOpen).not.toHaveBeenCalled();
+      expect(commands.onAssistant).toHaveBeenCalledTimes(1);
       assistant.props.onClick({ ctrlKey: true, metaKey: false });
-      expect(commands.onOpen.mock.calls).toEqual([["Assistant"]]);
-      expect(commands.onChoose.mock.calls).toEqual([["Assistant"]]);
+      expect(commands.onAssistant).toHaveBeenCalledTimes(2);
+      expect(commands.onChoose).not.toHaveBeenCalled();
+      expect(commands.onOpen).not.toHaveBeenCalled();
       return null;
     }
     renderToStaticMarkup(<Bar />);
   }
-});
-
-test("the Assistant page says that it comes later, without a form", () => {
-  expect(pageEntry("Assistant")).toEqual({
-    page: "Assistant",
-    icon: Bot,
-    name: "Assistant",
-  });
-  const assistant = renderToStaticMarkup(
-    <PageArea
-      page="Assistant"
-      active
-      tabs={[]}
-      change={vi.fn()}
-      pages={libraryPages()}
-    />,
-  );
-  expect(assistant).toMatch(
-    /<h1[^>]*>Assistant<\/h1><div[^>]*><p[^>]*>Assistant is coming later\. To write feedback, choose Feedback just above it in the sidebar\.<\/p><\/div><\/main>$/,
-  );
-  expect(assistant).not.toContain("<textarea");
 });
 
 test("the Feedback page opens on an empty feedback form under its own heading, and its tab and its entry name it", () => {
@@ -428,6 +421,20 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   expect(page).toMatch(
     /<div hidden=""><section [^>]*aria-label="Sidebar"><h2>Sidebar<\/h2>.*<input type="checkbox"\/>Open the sidebar when Zobrist starts<\/label>/,
   );
+});
+
+test("a window without move hints leaves out their switches", () => {
+  const form = (moveHints?: boolean) =>
+    renderToStaticMarkup(
+      <BoardSettingsProvider>
+        <BoardSettingsForm {...(moveHints !== undefined && { moveHints })} />
+      </BoardSettingsProvider>,
+    );
+  for (const name of ["Opening repertoire", "Live analysis"]) {
+    expect(form()).toContain(`${name}</legend>`);
+    expect(form(false)).not.toContain(name);
+  }
+  expect(form(false)).toContain("Show coordinates");
 });
 
 function savedProfile(saved: Record<string, string>) {

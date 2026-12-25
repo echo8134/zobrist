@@ -147,6 +147,13 @@ account and does not count towards the storage limit. An administrator reads all
 of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
 `PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
 
+To get each feedback by email too, an administrator enters an address and a key
+from [Resend](https://resend.com) under Administration, Email. A key with sending
+access is enough. The server keeps both in `preview.json.analyses/email.json` and
+sends from `no-reply@` the domain of the address, at most 50 emails a day. It needs
+outgoing HTTPS to `api.resend.com`, which the unit below does not allow. Treat
+backups of that folder like the key.
+
 ## Downloads for offline use
 
 The server can offer whole collections as files. They lie in a storage service that
