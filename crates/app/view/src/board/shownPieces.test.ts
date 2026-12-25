@@ -52,3 +52,18 @@ test("a promoted pawn leaves and the new piece appears", () => {
     leaving: ["0 a7"],
   });
 });
+
+test("the same position once more leaves the pieces on their way", () => {
+  const taken = "4k3/8/8/3P4/8/8/8/4K3";
+  const moved = followPieces(
+    showPlacement(readPlacement("4k3/8/8/3p4/4P3/8/8/4K3")),
+    readPlacement(taken),
+  );
+  const { pieces, leaving } = followPieces(moved, readPlacement(taken));
+  expect(pieces.map(({ square, came }) => [square, came])).toEqual([
+    ["e8", undefined],
+    ["d5", "gliding"],
+    ["e1", undefined],
+  ]);
+  expect(leaving.map(({ square }) => square)).toEqual(["d5"]);
+});

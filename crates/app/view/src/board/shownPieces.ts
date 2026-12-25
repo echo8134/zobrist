@@ -43,15 +43,20 @@ function distance(from: string, to: string) {
  * its square, so that it does not glide there again.
  */
 export function followPieces(
-  { placement: before, pieces, next }: ShownPosition,
+  shown: ShownPosition,
   placement: Placement,
   dropped?: number,
 ): ShownPosition {
+  const { placement: before, pieces } = shown;
+  let { next } = shown;
   const open = new Map(
     [...placement].filter(
       ([square, piece]) => !same(before.get(square), piece),
     ),
   );
+  // The answer to a move brings the position that the board shows already.
+  if (!open.size && placement.size === before.size)
+    return { ...shown, placement };
   const leaving: ShownPiece[] = [];
   const followed: ShownPiece[] = [];
   // The piece in the hand of the player chooses first.

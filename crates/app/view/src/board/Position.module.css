@@ -79,6 +79,11 @@
   opacity: 0.35;
 }
 
+/* Without animations a taken piece is gone at once. */
+.leaving {
+  opacity: 0;
+}
+
 .input {
   -webkit-touch-callout: none;
 
@@ -101,13 +106,13 @@
   }
 
   .leaving {
-    animation: leave var(--piece-glide-time) ease-in forwards;
+    animation: leave var(--piece-glide-time) ease-in;
   }
 }
 
 @keyframes leave {
-  to {
-    opacity: 0;
+  from {
+    opacity: 1;
   }
 }
 

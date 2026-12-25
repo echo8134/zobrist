@@ -62,7 +62,7 @@ async function expectPiece(square: string, piece: string) {
          const side = width / 8;
          const left = x + "abcdefgh".indexOf(arguments[1][0]) * side;
          const top = y + (8 - Number(arguments[1][1])) * side;
-         return [...arguments[0].querySelectorAll("[data-id]")].find((drawn) => {
+         return [...arguments[0].querySelectorAll("[data-id]:not([data-leaving])")].find((drawn) => {
            const place = drawn.getBoundingClientRect();
            return Math.abs(place.x - left) < 1 && Math.abs(place.y - top) < 1;
          })?.dataset.piece;`,
@@ -111,17 +111,30 @@ describe("the board that Zobrist draws itself", () => {
     await expectMoves("e4", "e5");
   });
 
+  it("shows no taken piece where the player wants no animations", async () => {
+    // The driver cannot ask for reduced motion, which leaves the board without animations too.
+    await browser.execute(
+      `const still = new CSSStyleSheet();
+       still.replaceSync("* { animation: none !important }");
+       document.adoptedStyleSheets = [still];`,
+    );
+    await drag("f2", "f4");
+    await drag("e5", "f4");
+    await expectMoves("e4", "e5", "f4", "exf4");
+    await expect(board().$("[data-leaving]")).toExist();
+    await expect(board().$("[data-leaving]")).not.toBeDisplayed();
+    await browser.execute(`document.adoptedStyleSheets = [];`);
+  });
+
   it("asks for the piece of a promotion, and Escape takes the move back", async () => {
     const line = [
-      ["f2", "f4", "f4"],
-      ["e5", "f4", "exf4"],
       ["g2", "g3", "g3"],
       ["f4", "g3", "fxg3"],
       ["b1", "c3", "Nc3"],
       ["g3", "h2", "gxh2"],
       ["e4", "e5", "e5"],
     ] as const;
-    const played = ["e4", "e5"];
+    const played = ["e4", "e5", "f4", "exf4"];
     for (const [from, to, move] of line) {
       await drag(from, to);
       played.push(move);
