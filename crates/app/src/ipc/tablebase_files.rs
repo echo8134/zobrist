@@ -91,6 +91,26 @@ impl TablebaseFilesAction {
     }
 }
 
+/// What the Assistant learns about the tablebase files.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) struct TablebaseSetup {
+    folder_chosen: bool,
+    files: usize,
+    most_pieces: usize,
+    warning: Option<String>,
+}
+
+pub(super) fn setup(directory: &Path) -> TablebaseSetup {
+    let files = inspect(directory);
+    TablebaseSetup {
+        folder_chosen: files.folder.is_some(),
+        files: files.files,
+        most_pieces: files.max_pieces,
+        warning: files.warning,
+    }
+}
+
 fn chosen(directory: &Path) -> io::Result<Option<PathBuf>> {
     read_list(
         &directory.join(FOLDER),

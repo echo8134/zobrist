@@ -91,26 +91,29 @@ pub enum AppearanceRequest {
     },
 }
 
+const FILE: &str = "settings.json";
+
+pub(super) fn read(directory: &Path) -> io::Result<BoardAppearance> {
+    let appearance: BoardAppearance = read_list(
+        &directory.join(FILE),
+        "the board settings",
+        "Restore the file from a backup or move it aside, then restart zobrist.",
+        |bytes| Ok(serde_json::from_slice(bytes)?),
+    )?;
+    Ok(appearance.with_valid_size())
+}
+
 impl AppearanceRequest {
     /// Answer from the desktop app's local data directory.
     pub fn answer(self, directory: &Path) -> io::Result<Response> {
-        let name = "settings.json";
         match self {
-            Self::GetBoardAppearance => {
-                let appearance: BoardAppearance = read_list(
-                    &directory.join(name),
-                    "the board settings",
-                    "Restore the file from a backup or move it aside, then restart zobrist.",
-                    |bytes| Ok(serde_json::from_slice(bytes)?),
-                )?;
-                Ok(Response::GetBoardAppearance {
-                    appearance: appearance.with_valid_size(),
-                })
-            }
+            Self::GetBoardAppearance => Ok(Response::GetBoardAppearance {
+                appearance: read(directory)?,
+            }),
             Self::SetBoardAppearance { appearance } => {
                 let appearance = appearance.with_valid_size();
                 let _lock = lock_collection(directory, "settings.lock")?;
-                publish_collection(&directory.join(name), &appearance)?;
+                publish_collection(&directory.join(FILE), &appearance)?;
                 Ok(Response::SetBoardAppearance { appearance })
             }
         }

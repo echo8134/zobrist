@@ -584,6 +584,38 @@ pub(in crate::ipc) fn publish(directory: &Path, cards: &Cards) -> io::Result<()>
     publish_collection(&directory.join("library.json"), &saved)
 }
 
+/// What the Assistant learns about a database in Files.
+#[derive(Serialize)]
+pub(in crate::ipc) struct DatabaseSetup {
+    file: String,
+    /// The name that the player gave it in Files. Empty without one.
+    title: String,
+    used_as: CollectionRole,
+    favourite: bool,
+    /// Absent when the file cannot be opened.
+    games: Option<u64>,
+}
+
+pub(in crate::ipc) fn setup(directory: &Path) -> io::Result<Vec<DatabaseSetup>> {
+    let mut cards = read(directory)?;
+    paths(&directory.join("databases.json"))?
+        .into_iter()
+        .map(|path| {
+            let (title, used_as, favourite) = match cards.remove(&path) {
+                Some(card) => (card.title, card.role, card.favorite),
+                None => (String::new(), CollectionRole::General, false),
+            };
+            Ok(DatabaseSetup {
+                file: file_name(&path)?.to_owned(),
+                title,
+                used_as,
+                favourite,
+                games: super::listed_games(&path),
+            })
+        })
+        .collect()
+}
+
 pub(super) fn list(directory: &Path) -> io::Result<Response> {
     Ok(Response::LibraryCards {
         cards: read(directory)?,

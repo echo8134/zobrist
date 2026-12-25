@@ -529,6 +529,27 @@ impl VariationAnswer {
 }
 
 impl SharedGames {
+    /// What the engine tiles of the open boards say about engines that failed.
+    pub(super) fn engine_failures(&self) -> Vec<String> {
+        let searches: Vec<_> = self
+            .games
+            .blocking_lock()
+            .open_games
+            .values()
+            .map(|open| open.analysis.clone())
+            .collect();
+        let mut failures: Vec<_> = searches
+            .iter()
+            .flat_map(|search| &search.tiles)
+            // A tile whose engine is just starting holds its lock and has not failed.
+            .filter_map(|tile| tile.try_lock().ok())
+            .filter_map(|tile| tile.run.as_ref()?.as_ref().err().cloned())
+            .collect();
+        failures.sort();
+        failures.dedup();
+        failures
+    }
+
     /// Stop and reap any active engines before the desktop event loop exits the process.
     pub fn stop_engines(&self) {
         let searches: Vec<_> = self

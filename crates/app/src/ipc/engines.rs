@@ -161,6 +161,60 @@ fn measure() -> Computer {
     }
 }
 
+/// What the Assistant learns about the computer.
+#[derive(Serialize)]
+pub(super) struct ComputerSetup {
+    system: &'static str,
+    processors: i32,
+    memory_in_gigabytes: i32,
+}
+
+pub(super) fn computer_setup() -> ComputerSetup {
+    let computer = this_computer();
+    ComputerSetup {
+        system: std::env::consts::OS,
+        processors: computer.processors,
+        // A quarter was taken off for the other programs.
+        memory_in_gigabytes: (computer.memory / 3 * 4 + 512) / 1024,
+    }
+}
+
+/// What the Assistant learns about a registered engine.
+#[derive(Serialize)]
+pub(super) struct EngineSetup {
+    name: String,
+    is_default: bool,
+    /// Why the program cannot start. Absent when its files are in order.
+    problem: Option<String>,
+    changed_settings: BTreeMap<String, String>,
+}
+
+pub(super) fn setup(directory: &Path) -> io::Result<Vec<EngineSetup>> {
+    let mut settings = read_settings(directory)?;
+    Ok(read(directory)?
+        .into_iter()
+        .map(|entry| EngineSetup {
+            problem: executable(&entry.path)
+                .and_then(|_| engine_catalog::check_launch(directory, &entry.path))
+                .err()
+                .map(|error| error.to_string()),
+            changed_settings: settings
+                .remove(&entry.path)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, value)| {
+                    // Free text can hold a folder or a password for a remote engine.
+                    let shown = value.parse::<i64>().is_ok() || value.parse::<bool>().is_ok();
+                    let value = if shown { value } else { "changed".to_owned() };
+                    (name, value)
+                })
+                .collect(),
+            name: entry.name,
+            is_default: entry.is_default,
+        })
+        .collect())
+}
+
 type Overrides = BTreeMap<String, String>;
 
 /// Read the chosen or default program and its overrides together only when starting an analysis.
