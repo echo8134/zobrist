@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -658,6 +658,67 @@ describe("the Cloud panel of a board", () => {
       await expect(panel(app)).not.toExist();
       await cloud.expectPositions(app, []);
     });
+  }).timeout(60000);
+
+  it("leads a signed-out player to the sign-in and notices when it is done", async () => {
+    const provider = createServer((_, response) => {
+      const claims = {
+        client_id: "client_fixture",
+        sub: "user_One",
+        sid: "session_One",
+        exp: Math.floor(Date.now() / 1000) + 300,
+      };
+      const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+      response.end(
+        JSON.stringify({
+          user: { id: "user_One", first_name: "Alice" },
+          authentication_method: "GoogleOAuth",
+          access_token: `header.${payload}.signature`,
+        }),
+      );
+    });
+    provider.listen(0, "127.0.0.1");
+    await once(provider, "listening");
+    const address = provider.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing test port");
+    try {
+      await withDesktopApp(
+        join(work, "data"),
+        async (app) => {
+          await app.setWindowSize(1280, 800);
+          await app.$("header").$("aria/New board").click();
+          await cloudButton(app).click();
+          await expect(panel(app).$('[role="status"] span')).toHaveText(
+            "Sign in to Zobrist to use the Cloud databases.",
+          );
+          await nativeClick(app, panel(app).$("button=Sign in"));
+          await app.$("button=Sign in with Google").click();
+          const opened = join(work, "browser-addresses");
+          await app.waitUntil(() => existsSync(opened));
+          // The tile notices the end of the sign-in although User is not shown.
+          await app.$("header [data-board-tab]").click();
+          await expect(panel(app).$("button=Sign in")).toBeDisplayed();
+          const { searchParams } = new URL(readFileSync(opened, "utf8").trim());
+          await fetch(
+            `${searchParams.get("redirect_uri")}?state=${searchParams.get("state")}&code=fixture`,
+          );
+          await expect(panel(app).$('[role="alert"]')).toHaveText(
+            "You are signed in, but Zobrist Cloud does not accept sign-ins from the app yet.",
+          );
+          await app.$("nav").$("aria/User").click();
+          await expect(
+            app.$('section[aria-labelledby="zobrist-account"] [role="status"]'),
+          ).toHaveText("Signed in as Alice");
+        },
+        {
+          ZOBRIST_TEST_WORKOS_PORT: String(address.port),
+          ZOBRIST_TEST_BROWSER_DIR: work,
+        },
+      );
+    } finally {
+      provider.close();
+    }
   }).timeout(60000);
 
   it("explains missing access and leaves the comparison usable", async () => {

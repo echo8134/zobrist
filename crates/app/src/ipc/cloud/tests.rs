@@ -54,7 +54,10 @@ impl Fixture {
     }
 
     fn cloud(&self) -> CloudState {
-        CloudState::new(CloudAccess::preview(&self.origin, CODE.as_bytes()))
+        CloudState::new(
+            CloudAccess::preview(&self.origin, CODE.as_bytes()),
+            ZobristAccount::sample(None),
+        )
     }
 
     fn targets(&self) -> Vec<String> {
@@ -433,7 +436,7 @@ fn nothing_is_sent_without_access_or_before_an_explicit_connection() {
     let games = SharedGames::default();
     let board = new_board(&games);
     let now = Instant::now();
-    let absent = CloudState::new(None);
+    let absent = CloudState::new(None, ZobristAccount::sample(None));
     assert_eq!(absent.connect(), no_connection(CloudRefusal::Unavailable));
     assert_eq!(
         search(&absent, &games, &board, "alpha", 1),
@@ -551,6 +554,58 @@ fn a_refused_or_malformed_account_connects_nothing() {
 }
 
 #[test]
+fn an_account_from_a_sign_in_service_connects() {
+    let account = json!({
+        "id": format!("workos:{}", "0a".repeat(32)),
+        "state": "active",
+        "collections": [{"id": "alpha", "name": "Alpha Games"}],
+    });
+    let fixture = Fixture::serve(move |_| reply(200, &account.to_string()));
+    assert_eq!(
+        serde_json::to_value(fixture.cloud().connect()).unwrap(),
+        json!({"type": "Connected", "collections": [{"id": "alpha", "name": "Alpha Games"}]})
+    );
+}
+
+#[test]
+fn an_account_that_waits_or_is_blocked_says_so_and_ends_its_session() {
+    for (state, refused) in [
+        ("waiting", CloudRefusal::Waiting),
+        ("blocked", CloudRefusal::Blocked),
+    ] {
+        let decided = AtomicUsize::new(0);
+        let fixture = Fixture::serve(move |target| {
+            if target == "/api/me" && decided.fetch_add(1, Ordering::SeqCst) == 1 {
+                let account = json!({"id": "user_synthetic-1", "state": state, "collections": []});
+                return reply(200, &account.to_string());
+            }
+            healthy(target)
+        });
+        let (cloud, games) = (fixture.cloud(), SharedGames::default());
+        let board = new_board(&games);
+        assert!(matches!(cloud.connect(), CloudConnection::Connected { .. }));
+        assert_eq!(cloud.connect(), no_connection(refused));
+        assert_eq!(
+            search(&cloud, &games, &board, "alpha", 1),
+            no_search(CloudRefusal::Expired)
+        );
+        assert_eq!(fixture.count("/position"), 0);
+    }
+}
+
+#[test]
+fn without_a_code_the_sign_in_decides_what_the_player_can_do() {
+    for (signed_in, refused) in [
+        (None, CloudRefusal::Unavailable),
+        (Some(false), CloudRefusal::SignedOut),
+        (Some(true), CloudRefusal::SignInUnused),
+    ] {
+        let cloud = CloudState::new(None, ZobristAccount::sample(signed_in));
+        assert_eq!(cloud.connect(), no_connection(refused));
+    }
+}
+
+#[test]
 fn a_redirect_is_an_error_and_its_target_hears_nothing() {
     let elsewhere = Fixture::serve(healthy);
     let location = format!("{}/api/me", elsewhere.origin);
@@ -572,7 +627,10 @@ fn an_unreachable_origin_is_offline() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
-    let cloud = CloudState::new(CloudAccess::preview(&origin, CODE.as_bytes()));
+    let cloud = CloudState::new(
+        CloudAccess::preview(&origin, CODE.as_bytes()),
+        ZobristAccount::sample(None),
+    );
     assert_eq!(cloud.connect(), no_connection(CloudRefusal::Offline));
 }
 
