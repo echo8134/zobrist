@@ -12,10 +12,20 @@ const kinds = {
     "blocked",
     "storageChanged",
     "tierChanged",
+    "limitsChanged",
   ],
   "Looks into accounts": ["looked"],
   Email: ["emailsOn", "emailsOff"],
+  Engine: ["engineTimeChanged", "engineLimitChanged"],
 } satisfies Record<string, LogEntry["kind"][]>;
+
+function hours(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  if (seconds > 0 && minutes === 0) return "less than a minute";
+  return minutes < 60
+    ? `${minutes} min`
+    : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+}
 
 const reasons = {
   support: "to help",
@@ -38,13 +48,21 @@ function described(entry: LogEntry, name: (id: string) => string) {
     case "blocked":
       return `blocked ${name(entry.account)}`;
     case "storageChanged":
-      return `changed the storage of ${name(entry.account)} to ${size(entry.storageBytes)}`;
+      return `changed the storage of ${name(entry.account)} to ${entry.byPlan ? "the limit of the plan, " : ""}${size(entry.storageBytes)}`;
     case "tierChanged":
       return `changed the plan of ${name(entry.account)} to ${tiers[entry.tier]}`;
+    case "limitsChanged":
+      return `changed the storage to ${size(entry.freeBytes)} for ${tiers.free}, ${size(entry.plusBytes)} for ${tiers.plus} and ${size(entry.totalBytes)} for all accounts`;
     case "emailsOn":
       return `turned on emails to ${entry.to}`;
     case "emailsOff":
       return "turned off emails";
+    case "engineTimeChanged":
+      return entry.to === 0
+        ? `took the engine away from ${name(entry.account)}, with ${hours(entry.from)} left`
+        : `changed the engine time of ${name(entry.account)} from ${hours(entry.from)} to ${hours(entry.to)}`;
+    case "engineLimitChanged":
+      return `changed the engine time of all accounts together to ${hours(entry.seconds)} a month`;
     case "looked":
       return `looked at what ${name(entry.account)} used, ${reasons[entry.reason]}`;
   }

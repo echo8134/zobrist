@@ -129,7 +129,7 @@ accounts start:
 | `administrator` in an entry of `users` | This account may use `/api/admin/accounts` | `false` |
 | `administrators` in `workos` | List of WorkOS user IDs with the same right | nobody |
 | `signUp` | `approval` lets a new Google or email account wait for an administrator. `open` starts it at once while the server has room | `approval` |
-| `storage` | `totalBytes` for all accounts together and `accountBytes` for a new one | 10 GiB and 1 GiB |
+| `storage` | `totalBytes` for all accounts together and `accountBytes` for each plan, until an administrator changes them | 10 GiB and 1 GiB |
 | `activity` | `true` lets players agree to share [what they use](#what-players-use) | `false` |
 
 Accounts in `users` and administrators start active. Every version of an
@@ -141,15 +141,28 @@ An administrator lists all accounts with `GET /api/admin/accounts` and decides
 with `PUT /api/admin/accounts/ID`. The body is
 `{"state":"active","storageBytes":1073741824}`, or the same with `blocked`. The
 answer is the new list. A block takes effect at the next request and deletes
-nothing. Changes need no restart.
+nothing. Without `storageBytes` the account follows its plan. Changes need no
+restart.
 
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
-changes with `{"tier":"plus"}`. It is only a label that the player sees.
+changes with `{"tier":"plus"}`. An administrator sets what the plans include, and
+the total for all accounts, on the page Accounts or with `PUT /api/admin/limits`:
+
+```json
+{"freeBytes":1073741824,"plusBytes":2147483648,"totalBytes":10737418240}
+```
+
+The server keeps the three numbers in `preview.json.analyses/limits.json`, which
+replaces `storage` in `preview.json` as a whole. Every account without a limit of
+its own changes with them at once and has `"byPlan":true` in the list. A limit
+entered for one account stays until an administrator takes it off again. The
+server refuses limits that would give all accounts together more than the total.
 
 `POST /api/admin/accounts` with `{"email":"new@example.org","storageBytes":1073741824}`
-creates an account for somebody who has not signed up yet. It is active as soon as
-they sign up with this address. Until then, `DELETE
-/api/admin/accounts/invited/new@example.org` removes it again.
+creates an account for somebody who has not signed up yet. Without `storageBytes`
+it follows the plan `free`. It is active as soon as they sign up with this
+address. Until then, `DELETE /api/admin/accounts/invited/new@example.org` removes
+it again.
 
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
@@ -327,16 +340,21 @@ and restart the server, which joins the group only at its start.
 
 An administrator reads the hours with `GET /api/admin/engine`.
 `{"sharedSeconds":36000}` sent to `PUT /api/admin/engine` sets what all accounts
-together may use in a month (UTC). `{"seconds":3600}` sent to
-`PUT /api/admin/engine/accounts/ID` sets it for one account, and `0` takes the
-engine away within 30 seconds. Both start at 0.
+together may use in a month (UTC). Each account also has a balance, which does not
+end with the month. `{"seconds":3600,"revision":1}` sent to
+`POST /api/admin/engine/accounts/ID` adds an hour to it, and `seconds` below zero
+takes time back. `revision` is the one last read, and it rises with every change by
+an administrator. If it is another one by now, the answer is 409 and nothing changes,
+so a request that arrives twice counts once. Taking back all of it takes the engine
+away within 30 seconds. Both start at 0, and the log names every change.
 
-The server keeps the granted and the used time in `preview.json.analyses/engine.json`.
+The server keeps the balances and the used time in `preview.json.analyses/engine.json`.
 If that file is damaged, nobody has the engine, and the server neither changes
 nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
-used before it, so check the hours after every restore. A deleted account
-leaves the file with the first change or start in the next month.
+used before it, so check the balances after every restore. Read them again first
+and do not repeat a change from before it, because its `revision` could match
+again. A deleted account leaves the file with the next change or start.
 
 ## Guest layout and startup
 

@@ -10,7 +10,7 @@ use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use tokio::task::spawn_blocking;
 
-use crate::storage::{Invited, Refusal, Register, Standing, Storage, Tier};
+use crate::storage::{Decision, PlanLimits, Refusal, Register, Storage, Tier};
 use crate::{ApiError, User};
 
 pub(super) const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Account not found.");
@@ -25,6 +25,7 @@ pub(super) fn routes(storage: Storage) -> Router {
         .route("/admin/accounts/invited/{email}", delete(uninvite))
         .route("/admin/accounts/{id}", put(decide))
         .route("/admin/accounts/{id}/tier", put(set_tier))
+        .route("/admin/limits", put(set_limits))
         .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
         .with_state(storage)
 }
@@ -50,15 +51,24 @@ async fn decide(
     State(storage): State<Storage>,
     Extension(user): Extension<User>,
     id: Result<Path<String>, PathRejection>,
-    standing: Result<Json<Standing>, JsonRejection>,
+    decision: Result<Json<Decision>, JsonRejection>,
 ) -> Result<Json<Register>, ApiError> {
     let Path(id) = id.map_err(|_| NOT_FOUND)?;
-    let Json(standing) =
-        standing.map_err(|error| ApiError(error.status(), "Invalid account state."))?;
+    let Json(decision) =
+        decision.map_err(|error| ApiError(error.status(), "Invalid account state."))?;
     change(storage, move |storage| {
-        storage.decide(&user.id, &id, standing)
+        storage.decide(&user.id, &id, decision)
     })
     .await
+}
+
+async fn set_limits(
+    State(storage): State<Storage>,
+    Extension(user): Extension<User>,
+    limits: Result<Json<PlanLimits>, JsonRejection>,
+) -> Result<Json<Register>, ApiError> {
+    let Json(limits) = limits.map_err(|error| ApiError(error.status(), "Invalid limits."))?;
+    change(storage, move |storage| storage.set_limits(&user.id, limits)).await
 }
 
 #[derive(Deserialize)]
@@ -82,16 +92,29 @@ async fn set_tier(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Invitation {
+    email: String,
+    storage_bytes: Option<u64>,
+}
+
 async fn invite(
     State(storage): State<Storage>,
     Extension(user): Extension<User>,
-    invited: Result<Json<Invited>, JsonRejection>,
+    invitation: Result<Json<Invitation>, JsonRejection>,
 ) -> Result<Json<Register>, ApiError> {
-    let Json(invited) = invited.map_err(|error| ApiError(error.status(), "Invalid account."))?;
-    if !is_address(&invited.email) {
+    let Json(Invitation {
+        email,
+        storage_bytes,
+    }) = invitation.map_err(|error| ApiError(error.status(), "Invalid account."))?;
+    if !is_address(&email) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Enter an email address."));
     }
-    change(storage, move |storage| storage.invite(&user.id, &invited)).await
+    change(storage, move |storage| {
+        storage.invite(&user.id, &email, storage_bytes)
+    })
+    .await
 }
 
 async fn uninvite(

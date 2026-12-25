@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import {
   type ReactNode,
+  use,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,7 @@ import {
 } from "react";
 import {
   type AnalysisControl,
+  Answered,
   type App,
   type Component,
   type DatabaseControls,
@@ -47,6 +49,7 @@ import { GameDataForm } from "./GameDataForm";
 import { GuessMoves } from "./GuessMoves";
 import { MiniSelection } from "./MiniSelection";
 import { placeToAskFor } from "./moveNavigation";
+import { PastedGames } from "./PastedGames";
 import { GameNavigation } from "./PlayerBoard";
 import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
@@ -153,6 +156,7 @@ export function BoardPage({
   focused: boolean;
 }) {
   const { change, now, app } = boards;
+  const answered = use(Answered);
   const { panel, picture } = tab;
   const guessing = panel?.type === "guess" ? panel.training : undefined;
   const { game, onMove, onShapes } = useMemo(() => {
@@ -272,9 +276,10 @@ export function BoardPage({
   const RepertoireHints = databases?.repertoireHints;
   const [repertoireMoves, setRepertoireMoves] = useState<MoveSquares[]>([]);
   const highlighted = useHighlightedRepertoire();
-  const showsRepertoire = tab.repertoireHints ?? highlighted;
-  // In a game against the engine the colors would tell the best moves.
+  // In a game against the engine the ratings would tell the best moves, and the repertoire shows
+  // only when the player asks for it there.
   const playing = tab.opponent && tab.opponent.state.type !== "over";
+  const showsRepertoire = tab.repertoireHints ?? (highlighted && !playing);
   const ratedMoves = useRatedMoves();
   const live = ratedMoves !== "none" && !panel && !playing;
   const LiveAnalysis = faces.find(({ beside }) => beside.liveAnalysis)?.beside
@@ -288,7 +293,7 @@ export function BoardPage({
     () =>
       live || (showsRepertoire && !panel)
         ? {
-            repertoire: repertoireMoves,
+            repertoire: showsRepertoire ? repertoireMoves : [],
             graded: live ? gradedMoves : [],
             rateRepertoire: ratedMoves === "all",
           }
@@ -516,19 +521,21 @@ export function BoardPage({
             DatabaseTools && (
               <>
                 <DatabaseTools {...tiles.databases} />
-                <IconButton
-                  name="Repertoire moves"
-                  icon={BookOpen}
-                  pressed={showsRepertoire}
-                  onClick={() =>
-                    change({
-                      type: "setRepertoireHints",
-                      game: tab.game,
-                      shown: !showsRepertoire,
-                    })
-                  }
-                />
-                {(showsRepertoire || live) && RepertoireHints && (
+                {RepertoireHints && (
+                  <IconButton
+                    name="Repertoire moves"
+                    icon={BookOpen}
+                    pressed={showsRepertoire}
+                    onClick={() =>
+                      change({
+                        type: "setRepertoireHints",
+                        game: tab.game,
+                        shown: !showsRepertoire,
+                      })
+                    }
+                  />
+                )}
+                {showsRepertoire && RepertoireHints && (
                   <RepertoireHints game={game} onMoves={setRepertoireMoves} />
                 )}
               </>
@@ -541,6 +548,15 @@ export function BoardPage({
             {tab.gameData === "closed" && saveMessage}
             {openingMessage}
             {liveMessage}
+            {tab.pasted && (
+              <PastedGames
+                tab={tab}
+                pasted={tab.pasted}
+                savesDatabases={answered("ImportPgnText")}
+                change={change}
+                app={app}
+              />
+            )}
             {tab.opponent && (
               <EnginePlayBar
                 tab={tab}

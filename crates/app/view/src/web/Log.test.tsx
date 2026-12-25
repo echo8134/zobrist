@@ -92,6 +92,30 @@ test("each entry says who did what to whom", () => {
   expect(html).toContain("11 of 11 shown");
 });
 
+test("changes of the engine time show hours and minutes", () => {
+  const by = "falk";
+  const kind = "engineTimeChanged";
+  const account = "workos:1";
+  const engine: LogPage = {
+    ...page,
+    entries: [
+      { time, by, kind, account, from: 5430, to: 59 },
+      { time, by, kind, account, from: 0, to: 36_000 },
+      { time, by, kind, account, from: 3600, to: 0 },
+      { time, by, kind: "engineLimitChanged", seconds: 90_000 },
+      { time, by, kind: "emailsOff" },
+    ],
+  };
+  const { html, texts } = lines({ kind: "Engine", term: "" }, engine);
+  expect(texts.map((text) => text.split(" | ")[1])).toEqual([
+    "changed the engine time of José from 1 h 30 min to less than a minute",
+    "changed the engine time of José from 0 min to 10 h",
+    "took the engine away from José, with 1 h left",
+    "changed the engine time of all accounts together to 25 h a month",
+  ]);
+  expect(html).toContain("4 of 5 shown");
+});
+
 test("the log is filtered by kind and by the people an entry names", () => {
   const status = (filter: LogFilter) =>
     lines(filter).html.match(/role="status">([^<]*)</)?.[1];
@@ -113,4 +137,35 @@ test("a long log says that older entries are missing", () => {
   expect(lines(undefined, { ...page, entries: [] }).html).toContain(
     "No entries yet.",
   );
+});
+
+test("the log says when the plans change and who follows them", () => {
+  const { texts } = lines(
+    { kind: "Accounts", term: "" },
+    {
+      ...page,
+      entries: [
+        {
+          time,
+          by: "falk",
+          kind: "storageChanged",
+          account: "workos:1",
+          storageBytes: 2 * 1024 ** 3,
+          byPlan: true,
+        },
+        {
+          time,
+          by: "falk",
+          kind: "limitsChanged",
+          freeBytes: 256 * 1024 ** 2,
+          plusBytes: 2 * 1024 ** 3,
+          totalBytes: 10 * 1024 ** 3,
+        },
+      ],
+    },
+  );
+  expect(texts.map((text) => text.replace(/ \| [^|]*$/, ""))).toEqual([
+    "Falk | changed the storage of José to the limit of the plan, 2 GB | falk",
+    "Falk | changed the storage to 256 MB for Free, 2 GB for Plus and 10 GB for all accounts | falk",
+  ]);
 });

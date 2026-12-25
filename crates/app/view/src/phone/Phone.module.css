@@ -22,6 +22,10 @@
   font-weight: var(--top-bar-name-weight);
 }
 
+.more {
+  position: relative;
+}
+
 /* As wide as the screen, with the two players and the move controls. A low screen makes it smaller,
    so that the engine and the notation keep their room. */
 .board {
@@ -36,6 +40,16 @@
   .board {
     margin-top: calc(-1 * var(--player-height));
   }
+}
+
+/* Over the row that the board leaves free, or that row takes the taps on the button. */
+.refusedSave {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--refusal-color);
 }
 
 .engine {
@@ -72,6 +86,60 @@
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--analysis-line);
+}
+
+/* In the place of the hint that the notation draws itself. */
+.hint {
+  margin: 0;
+  color: var(--analysis-muted);
+}
+
+/* Held sideways, a phone in a browser has the room beside the board. The players and the move
+   controls stand there too, as in BoardPage.module.css. */
+@media (min-aspect-ratio: 8 / 5) and (max-height: 500px) and (pointer: coarse) {
+  .sideways {
+    display: grid;
+    grid-template-columns:
+      calc(
+        100dvh -
+        var(--icon-button-height) +
+        3 *
+        var(--player-control-width) +
+        var(--tile-gap)
+      )
+      minmax(0, 1fr);
+    grid-template-rows: repeat(4, auto) minmax(0, 1fr);
+  }
+
+  .sideways > .bar,
+  .sideways > .refusedSave {
+    grid-column: 1 / -1;
+  }
+
+  .sideways > .board {
+    grid-area: 3 / 1 / -1;
+    height: auto;
+    min-height: 0;
+  }
+
+  .sideways > .engine,
+  .sideways > .choice,
+  .sideways > .notation {
+    grid-column: 2;
+    border-left: 1px solid var(--analysis-line);
+  }
+
+  .sideways > .engine {
+    grid-row: 3;
+  }
+
+  .sideways > .choice {
+    grid-row: 4;
+  }
+
+  .sideways > .notation {
+    grid-row: 5;
+  }
 }
 
 /* Lies over every page, because a page can close before its answer comes. */
@@ -115,10 +183,32 @@
   padding-left: 0;
 }
 
+.page .bar > :global(.actionButton) {
+  height: calc(var(--icon-button-height) - 8px);
+  margin: 4px 12px 4px 8px;
+}
+
 .page .bar h1 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The pages of the frame lay themselves out by this container and these spaces. */
+.account {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container: page / inline-size;
+  --page-row-height: 0px;
+  --page-row-padding: 4px;
+  --page-row-inset: 4px;
+  --page-content-gap: 0px;
+  --page-content-inset: 12px;
+}
+/* These pages bring the space around them that a category of Settings already has. */
+.flush {
+  margin-inline: calc(-1 * var(--page-content-inset));
 }
 
 .text {
@@ -145,6 +235,20 @@
   background: var(--background-color);
   color: inherit;
   font: inherit;
+}
+
+.paste {
+  flex: 1;
+  min-height: 0;
+  max-height: 480px;
+  margin: 8px 12px;
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+  font: inherit;
+  resize: none;
 }
 
 .rows {
@@ -205,6 +309,22 @@
 
 .found .rows {
   overflow: visible;
+}
+
+.found .search {
+  width: calc(100% - 24px);
+}
+
+.group {
+  margin: 0;
+  padding: 16px 12px 8px;
+  color: var(--analysis-muted);
+  font-size: var(--analysis-subtitle-size);
+  font-weight: var(--heading-weight);
+}
+
+.row[aria-current="true"] {
+  color: var(--analysis-accent);
 }
 
 .source {
