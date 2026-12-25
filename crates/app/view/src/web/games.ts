@@ -39,6 +39,10 @@ type Edit = Extract<
   }
 >;
 
+/** Reading a much larger text keeps the page from answering for a long time. */
+const pasteLimit = 5_000_000;
+const tooLarge =
+  "This text is too large. Zobrist in the browser opens up to 5 MB at once.";
 const crashed =
   "Zobrist could not finish your last change. The game is as it was before, but earlier changes can no longer be undone.";
 const stopped =
@@ -137,6 +141,7 @@ export async function openGames(tell: (reason: string) => void) {
       ...add(read(newGame, []), { held: null, copyOf: null }),
     }),
     OpenPgnText: ({ type, text }) => {
+      if (text.length > pasteLimit) throw tooLarge;
       const pasted = rust.BrowserGame.paste(text);
       if (!pasted) return { type, opened: null };
       const { problem = null } = pasted;
