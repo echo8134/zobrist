@@ -4,6 +4,7 @@ mod accounts;
 mod administration;
 mod analyses;
 mod diagnostics;
+mod downloads;
 mod editor;
 mod engine;
 mod feedback;
@@ -39,6 +40,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use accounts::{Accounts, Collection, User};
 use diagnostics::SaveDiagnostics;
+use downloads::Bucket;
 use engine::{SignIn, TimeLeft};
 use mail::Mail;
 use origin::Origin;
@@ -118,6 +120,7 @@ fn router(
     let api = Router::new()
         .route("/me", get(me))
         .merge(references::routes())
+        .merge(downloads::routes(Bucket::beside(&arguments.config)?))
         .merge(analyses::routes(
             storage.clone(),
             arguments.save_diagnostics.clone(),
