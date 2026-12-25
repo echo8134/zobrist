@@ -34,11 +34,6 @@
   /* A replay keeps room for this many move controls, the continuation picker among them. */
   --player-control-count: 6;
   --board-label-padding: 2px;
-  --board-top-room: calc(
-    48px +
-    var(--close-button-size) +
-    var(--tile-control-gap)
-  );
 
   --top-bar-height: 40px;
   --top-bar-background-color: #14181b;
@@ -333,7 +328,11 @@
   --tile-notation-padding: 12px var(--tile-text-margin) 8px;
   /* One line of text in the field. */
   --tile-comment-field-height: 36px;
-  --tile-close-inset: 8px;
+  --tile-control-size: 26px;
+  --tile-handle-width: 34px;
+  --tile-handle-height: 12px;
+  --tile-handle-touch-height: 20px;
+  --tile-handle-dot-step: 6px;
   --tile-control-gap: 2px;
   --tile-message-line-height: 18px;
   --tile-close-color: #9fadb4;

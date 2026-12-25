@@ -22,6 +22,7 @@ import {
   boardMenuTitles,
   choose,
   expectTiles,
+  handleOf,
   inWindow,
   listed,
   menu,
@@ -168,6 +169,15 @@ const square = () => rectangleOf('main section[aria-label="Board"] cg-board');
 const closeControl = (name: string) => tile(name).$(`aria/Close ${name}`);
 const opacity = async (name: string) =>
   Number((await closeControl(name).getCSSProperty("opacity")).value);
+/** How much the dots of the handle show. */
+const dots = async (name: string) =>
+  Number(
+    await inWindow<string>(
+      browser,
+      `return getComputedStyle(document.querySelector(arguments[0]).parentElement, "::before").opacity;`,
+      handleOf(name),
+    ),
+  );
 
 // The tile area of a window of 1280 by 800 pixels starts at 208, 80 and is 1072 by 720 pixels.
 const wholeArea = { x: 208, y: 80, width: 1072, height: 720 };
@@ -474,25 +484,63 @@ describe("a board tab as tiles", () => {
     await expect(menu()).not.toExist();
   });
 
-  it("shows the close control of the tile under the pointer and closes that tile", async () => {
+  it("shows the handle of the tile under the pointer, opens its buttons there and closes that tile", async () => {
     await hover("Board");
-    await browser.waitUntil(async () => (await opacity("Board")) === 1, {
-      timeoutMsg: "The close control of the board does not show",
+    await browser.waitUntil(async () => (await dots("Board")) === 1, {
+      timeoutMsg: "The handle of the board does not show",
     });
-    expect(await opacity("Endgame tablebase")).toBe(0);
+    expect(await opacity("Board")).toBe(0);
+    expect(await dots("Endgame tablebase")).toBe(0);
 
-    await hover("Endgame tablebase");
+    await point(handleOf("Endgame tablebase"), 0);
     await browser.waitUntil(
       async () => (await opacity("Endgame tablebase")) === 1,
       {
         timeoutMsg: "The close control of the tablebase does not show",
       },
     );
+    await browser.waitUntil(
+      async () => (await dots("Endgame tablebase")) === 0,
+      { timeoutMsg: "The dots show through the open buttons" },
+    );
     await closeControl("Endgame tablebase").click();
 
     await expect(tile("Endgame tablebase")).not.toExist();
     await expectFilledBy(9);
     expect(await layer()).toEqual(wholeArea);
+  });
+
+  it("opens the buttons on the first tap of a finger and does nothing else", async () => {
+    // The driver has no finger. The pointer 1 exists, so the handle can capture it.
+    const tap = (selector: string) =>
+      browser.execute(
+        `const target = document.querySelector(arguments[0]);
+        const finger = { bubbles: true, isPrimary: true, pointerId: 1, pointerType: "touch" };
+        target.dispatchEvent(new PointerEvent("pointerdown", finger));
+        target.dispatchEvent(new PointerEvent("pointerup", finger));
+        target.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));`,
+        selector,
+      );
+    await hover("Board");
+    const engine = handleOf("Engine");
+    await tap(engine);
+    await browser.waitUntil(async () => (await opacity("Engine")) === 1, {
+      timeoutMsg: "The buttons of the engine do not show",
+    });
+    await expect(browser.$('[role="menu"]')).not.toExist();
+
+    await tap('main section[aria-label="Notation"]');
+    await browser.waitUntil(async () => (await opacity("Engine")) === 0, {
+      timeoutMsg: "The buttons of the engine stay",
+    });
+
+    await tap(engine);
+    await tap(engine);
+    await expect(browser.$('[role="menu"][aria-label="Tile"]')).toBeDisplayed();
+    nativeKey("escape");
+    await expect(browser.$('[role="menu"]')).not.toExist();
+    await tap('main section[aria-label="Notation"]');
+    await expectFilledBy(9);
   });
 
   it("keeps every tile at its minimum size in a small window and scrolls", async () => {
@@ -1049,7 +1097,7 @@ describe("the board in its tile", () => {
       tile("Board").$('nav[aria-label="Move navigation"] > button:first-child'),
     ).toHaveAttribute("aria-label", "Turn the board");
 
-    await hover("Board");
+    await point(handleOf("Board"), 0);
 
     await browser.waitUntil(
       async () => (await shows(closeControl("Board"))) === 1,
@@ -1065,7 +1113,7 @@ describe("the board in its tile", () => {
     expect(flip.x + flip.width).toBeLessThanOrEqual(bottom.x + bottom.width);
     expect(
       await rectangleOf(`${boardTile} button[aria-label="Close Board"]`),
-    ).toEqual({ x: 384, y: 94, width: 20, height: 20 });
+    ).toEqual({ x: 280, y: 86, width: 26, height: 26 });
     await browser.saveScreenshot(`${screenshots}/tiles-board.png`);
 
     await turn.click();
@@ -1188,7 +1236,7 @@ describe("the board in its tile", () => {
   });
 
   it("keeps the game while the tile Board is closed, and the keys still walk it", async () => {
-    await hover("Board");
+    await point(handleOf("Board"), 0);
     await browser.waitUntil(
       async () => (await shows(closeControl("Board"))) === 1,
       { timeoutMsg: "The close control of the board does not show" },
