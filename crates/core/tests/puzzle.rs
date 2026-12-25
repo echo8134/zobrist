@@ -113,3 +113,17 @@ fn the_tries_of_two_devices_count_in_the_order_of_their_times() {
         Some((true, Some(due + 3 * DAY - 4 * 60 * 60)))
     );
 }
+
+#[test]
+fn a_try_with_a_damaged_time_stays_at_the_end_of_time() {
+    let known_until = |solved| {
+        let tries = [Try {
+            id: "a",
+            at: u64::MAX,
+            solved,
+        }];
+        Standing::after(tries).map(|standing| standing.known_until)
+    };
+    assert_eq!(known_until(true), Some(Some(u64::MAX)));
+    assert_eq!(known_until(false), Some(None));
+}

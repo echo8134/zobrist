@@ -23,7 +23,7 @@ impl Recall {
         if !right {
             return Self {
                 streak: 0,
-                due: now + MISSED_AGAIN,
+                due: now.saturating_add(MISSED_AGAIN),
             };
         }
         let longest = DAYS[DAYS.len() - 1];
@@ -33,7 +33,7 @@ impl Recall {
             .unwrap_or(&longest);
         Self {
             streak: streak.saturating_add(1),
-            due: now + days * DAY - EARLIER,
+            due: now.saturating_add(days * DAY - EARLIER),
         }
     }
 }
