@@ -7,7 +7,15 @@ export type ZobristRow = { "state": "Disabled" } | { "state": "SignedOut",
 /**
  * An optional reason the last session or attempt ended.
  */
-message: string | null, } | { "state": "Waiting" } | { "state": "Finishing" } | { "state": "SigningOut" } | { "state": "SignedIn", 
+message: string | null, } | { "state": "Waiting" } | { "state": "Finishing" } | { "state": "SigningOut" } | { "state": "CodeNeeded", 
+/**
+ * Why the last code did not finish the sign-in.
+ */
+message: string | null, } | { "state": "SetUpNeeded", 
+/**
+ * Why the last check or visit failed.
+ */
+message: string | null, } | { "state": "SignedIn", 
 /**
  * Display only, never used for identity.
  */

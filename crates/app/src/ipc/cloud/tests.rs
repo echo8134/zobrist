@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use shakmaty::{EnPassantMode, fen::Fen};
 
+use super::super::workos::ZobristAction;
 use super::super::{DesktopRequest, Request, SharedGames};
 use super::*;
 
@@ -657,6 +658,31 @@ fn a_refused_session_signs_the_player_out() {
     account.sign_in_with(TOKEN);
     assert_eq!(cloud.connect(), no_connection(CloudRefusal::SignedOut));
     assert_eq!(fixture.targets().len(), 3);
+}
+
+#[test]
+fn a_sign_in_without_its_second_step_opens_nothing() {
+    let asked = AtomicUsize::new(0);
+    let fixture = Fixture::serve(move |target| {
+        if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            reply(
+                200,
+                r#"{"id":"workos:0a1b","collections":[],"secondStep":"code"}"#,
+            )
+        } else {
+            healthy(target)
+        }
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    let cloud = CloudState::new(None, account.clone());
+    let row = || {
+        let row = account.apply(ZobristAction::State, |_| Ok(()), || {});
+        serde_json::to_value(row).unwrap()["state"].clone()
+    };
+    assert_eq!(cloud.connect(), no_connection(CloudRefusal::SecondStep));
+    assert_eq!(row(), "CodeNeeded");
+    assert!(matches!(cloud.connect(), CloudConnection::Connected { .. }));
+    assert_eq!(row(), "SignedIn");
 }
 
 #[test]

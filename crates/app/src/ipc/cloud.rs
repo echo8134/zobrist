@@ -23,7 +23,7 @@ use zobrist_core::pgn::{self, Entry};
 
 use super::database_games::Continuation;
 use super::explorer::{ExplorerCounts, ExplorerMove};
-use super::workos::ZobristAccount;
+use super::workos::{SecondStep, ZobristAccount};
 use super::{GamePicture, GameSource, Games, OpenGame, Response, SharedGames};
 
 /// How long a prepared game waits for the view to accept it, counted from the request.
@@ -258,6 +258,8 @@ pub enum CloudRefusal {
     Unavailable,
     /// The player can sign in first.
     SignedOut,
+    /// The player has signed in, and the account asks for one more step.
+    SecondStep,
     /// An administrator has not approved the account yet.
     Waiting,
     /// An administrator has blocked the account.
@@ -387,6 +389,7 @@ struct Account {
     state: Standing,
     /// The end of the session in seconds since 1970, from a server that moves it with each visit.
     expires_at: Option<u64>,
+    second_step: Option<SecondStep>,
     collections: Vec<CloudCollection>,
 }
 
@@ -693,10 +696,14 @@ impl CloudState {
         if desk.epoch != epoch {
             return Err(CloudRefusal::Expired);
         }
-        let refusal = match account.state {
-            Standing::Active => None,
-            Standing::Waiting => Some(CloudRefusal::Waiting),
-            Standing::Blocked => Some(CloudRefusal::Blocked),
+        if self.preview.is_none() {
+            self.account.settle(&access.code, account.second_step);
+        }
+        let refusal = match (account.state, account.second_step) {
+            (Standing::Blocked, _) => Some(CloudRefusal::Blocked),
+            (_, Some(_)) => Some(CloudRefusal::SecondStep),
+            (Standing::Waiting, None) => Some(CloudRefusal::Waiting),
+            (Standing::Active, None) => None,
         };
         if let Some(refusal) = refusal {
             desk.expire(epoch);

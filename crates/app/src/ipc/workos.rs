@@ -29,9 +29,12 @@ const NOT_ENDED: &str = "Signed out on this device. Zobrist Cloud could not be r
 const LOCAL_ONLY: &str =
     "Signed out on this device. WorkOS sign-out could not be confirmed in the browser.";
 const TIMEOUT: &str = "Sign-in timed out. Try again.";
+const NO_BROWSER: &str = "Could not open your browser. Try again.";
+const WRONG_CODE: &str = "This code is not right. Try again.";
+const PAUSED: &str = "Too many wrong codes. Try again in 15 minutes.";
 
 /// Actions available on the Zobrist row.
-#[derive(Clone, Copy, Deserialize, TS)]
+#[derive(Deserialize, TS)]
 pub enum ZobristAction {
     /// Read the current session.
     State,
@@ -41,6 +44,15 @@ pub enum ZobristAction {
     Cancel,
     /// Forget the local session before visiting `WorkOS`.
     SignOut,
+    /// Finish a sign-in with a code of the player's authenticator app or a recovery code.
+    EnterCode {
+        /// As the player typed it. It goes to the server only.
+        code: String,
+    },
+    /// Ask the server again whether the sign-in still lacks something.
+    Check,
+    /// Open the website of the account in the browser.
+    OpenWebsite,
 }
 
 /// Only presentation data crosses IPC.
@@ -60,7 +72,17 @@ pub enum ZobristRow {
     Finishing,
     /// This device has already forgotten the session.
     SigningOut,
-    /// A valid session in this process only.
+    /// The server waits for a code before it opens anything to the session.
+    CodeNeeded {
+        /// Why the last code did not finish the sign-in.
+        message: Option<String>,
+    },
+    /// The player has to set up the second step on the website first.
+    SetUpNeeded {
+        /// Why the last check or visit failed.
+        message: Option<String>,
+    },
+    /// The server opens the databases of the account to the session.
     SignedIn {
         /// Display only, never used for identity.
         name: String,
@@ -95,6 +117,30 @@ struct Session {
     name: String,
     sid: String,
     expires: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    second_step: Option<SecondStep>,
+    /// Why the last try to finish the sign-in failed.
+    #[serde(skip)]
+    message: Option<&'static str>,
+}
+
+/// What a sign-in still lacks before the server opens anything to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "String")]
+pub(super) enum SecondStep {
+    Code,
+    SetUp,
+}
+
+impl From<String> for SecondStep {
+    /// The website knows every step, also one that this version of the app does not.
+    fn from(step: String) -> Self {
+        if step == "code" {
+            Self::Code
+        } else {
+            Self::SetUp
+        }
+    }
 }
 
 /// A session as accounts.json keeps it. It opens no other server than its own.
@@ -131,12 +177,19 @@ impl Status {
                 signing_out: true, ..
             } => ZobristRow::SigningOut,
             Self::Finishing => ZobristRow::Finishing,
-            Self::SignedIn(session) => ZobristRow::SignedIn {
-                name: session.name.clone(),
-                check_after: u32::try_from(session.expires.saturating_sub(now))
-                    .unwrap_or(60)
-                    .min(60),
-            },
+            Self::SignedIn(session) => {
+                let message = session.message.map(str::to_owned);
+                match session.second_step {
+                    Some(SecondStep::Code) => ZobristRow::CodeNeeded { message },
+                    Some(SecondStep::SetUp) => ZobristRow::SetUpNeeded { message },
+                    None => ZobristRow::SignedIn {
+                        name: session.name.clone(),
+                        check_after: u32::try_from(session.expires.saturating_sub(now))
+                            .unwrap_or(60)
+                            .min(60),
+                    },
+                }
+            }
         }
     }
 }
@@ -209,7 +262,7 @@ impl ZobristAccount {
     /// Whether the player is signed in, or nothing when this copy cannot sign in.
     pub(super) fn signed_in(&self) -> Option<bool> {
         self.provider.as_ref()?;
-        Some(matches!(*self.status(), Status::SignedIn(_)))
+        Some(matches!(&*self.status(), Status::SignedIn(session) if session.second_step.is_none()))
     }
 
     /// How the session opens the Cloud databases, or why it does not.
@@ -246,6 +299,42 @@ impl ZobristAccount {
         {
             session.expires = expires;
             self.keep(Some(session));
+        }
+    }
+
+    /// Notes what the server said this token still lacks. A newer session stays as it is.
+    pub(super) fn settle(&self, token: &str, second_step: Option<SecondStep>) {
+        if let Status::SignedIn(session) = &mut *self.status()
+            && session.token == token
+            && session.second_step != second_step
+        {
+            session.second_step = second_step;
+            session.message = None;
+            self.keep(Some(session));
+        }
+    }
+
+    /// Says why a try to finish the sign-in failed.
+    fn explain(&self, token: &str, message: &'static str) {
+        if let Status::SignedIn(session) = &mut *self.status()
+            && session.token == token
+        {
+            session.message = Some(message);
+        }
+    }
+
+    /// The token of a sign-in that still lacks its second step. A new try drops the reason why
+    /// the last one failed.
+    fn unfinished(&self) -> Option<String> {
+        match &mut *self.status() {
+            Status::SignedIn(session) if session.second_step.is_some() => {
+                session.message = None;
+                Some(session.token.clone())
+            }
+            Status::SignedOut(_)
+            | Status::Waiting { .. }
+            | Status::Finishing
+            | Status::SignedIn(_) => None,
         }
     }
 
@@ -293,6 +382,33 @@ impl ZobristAccount {
                     }
                 }
             }
+            ZobristAction::EnterCode { code } => {
+                if let Some(token) = self.unfinished() {
+                    match provider.enter_code(&token, &code) {
+                        Ok((200 | 204, _)) => self.settle(&token, None),
+                        Ok((401, _)) => self.refused(&token),
+                        Ok((422, _)) => self.explain(&token, WRONG_CODE),
+                        Ok((429, _)) => self.explain(&token, PAUSED),
+                        _ => self.explain(&token, UNREACHABLE),
+                    }
+                }
+            }
+            ZobristAction::Check => {
+                if let Some(token) = self.unfinished() {
+                    match provider.second_step(&token) {
+                        Ok(second_step) => self.settle(&token, second_step),
+                        Err(CloudRefusal::SignedOut) => self.refused(&token),
+                        Err(_) => self.explain(&token, UNREACHABLE),
+                    }
+                }
+            }
+            ZobristAction::OpenWebsite => {
+                if let Some(token) = self.unfinished()
+                    && open(provider.origin.as_str()).is_err()
+                {
+                    self.explain(&token, NO_BROWSER);
+                }
+            }
             ZobristAction::SignOut => {
                 let mut status = self.status();
                 if let Status::SignedIn(session) = &*status {
@@ -328,11 +444,7 @@ impl ZobristAccount {
             return Status::SignedOut(Some(failure));
         };
         if open(attempt.address.as_str()).is_err() {
-            return Status::SignedOut(Some(if signing_out {
-                LOCAL_ONLY
-            } else {
-                "Could not open your browser. Try again."
-            }));
+            return Status::SignedOut(Some(if signing_out { LOCAL_ONLY } else { NO_BROWSER }));
         }
         // Only this waiting state owns the ticket. Cancelling also invalidates late callbacks
         // that are already inside accept or read when a new attempt starts.
@@ -623,6 +735,8 @@ impl Session {
                 name,
                 sid,
                 expires,
+                second_step: None,
+                message: None,
             },
         )
     }
@@ -681,14 +795,53 @@ impl Provider {
                 .send(request.as_bytes())
         })?;
         match answer {
-            (200, body) => serde_json::from_slice(&body)
-                .ok()
-                .and_then(Session::new)
-                .ok_or(FAILED),
+            (200, body) => {
+                let mut session = serde_json::from_slice(&body)
+                    .ok()
+                    .and_then(Session::new)
+                    .ok_or(FAILED)?;
+                // The next visit to the Cloud databases asks again if this fails.
+                session.second_step = self.second_step(&session.token).unwrap_or_default();
+                Ok(session)
+            }
             (403, _) => Err(DENIED),
             (404, _) => Err(NOT_OFFERED),
             _ => Err(UNREACHABLE),
         }
+    }
+
+    /// Asks what a sign-in still lacks.
+    fn second_step(&self, token: &str) -> Result<Option<SecondStep>, CloudRefusal> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Account {
+            second_step: Option<SecondStep>,
+        }
+        let answer = self.ask("/api/me", |agent, address| {
+            agent
+                .get(address)
+                .header("Authorization", format!("Bearer {token}"))
+                .call()
+        });
+        match answer {
+            Ok((200, body)) => serde_json::from_slice::<Account>(&body)
+                .map(|account| account.second_step)
+                .map_err(|_| CloudRefusal::Failed),
+            Ok((401, _)) => Err(CloudRefusal::SignedOut),
+            _ => Err(CloudRefusal::Offline),
+        }
+    }
+
+    fn enter_code(&self, token: &str, code: &str) -> Result<(u16, Vec<u8>), &'static str> {
+        let request = serde_json::json!({ "code": code }).to_string();
+        self.ask("/api/second-step", |agent, address| {
+            agent
+                .post(address)
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Content-Type", "application/json")
+                .header("Origin", self.origin.origin().ascii_serialization())
+                .send(request.as_bytes())
+        })
     }
 
     /// Whether the server no longer knows the session.
@@ -729,6 +882,8 @@ impl ZobristAccount {
             name: "Alice".to_owned(),
             sid: "session_Example".to_owned(),
             expires: u64::MAX,
+            second_step: None,
+            message: None,
         });
     }
 }
@@ -922,6 +1077,8 @@ mod tests {
             name: "Alice".to_owned(),
             sid: "session_Example".to_owned(),
             expires: first,
+            second_step: None,
+            message: None,
         };
         let account = open();
         account.keep(Some(&session));
@@ -941,6 +1098,104 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn a_code_finishes_the_sign_in_and_a_wrong_one_keeps_it() {
+        let (origin, requests) = server(vec![
+            (200, opened()),
+            (
+                200,
+                json!({"id": "workos:0a1b", "collections": [], "secondStep": "code"}),
+            ),
+            (422, json!({"error": "private"})),
+            (429, json!({"error": "private"})),
+            (502, json!({"error": "private"})),
+            (204, json!({})),
+        ]);
+        let session = provider(&origin).redeem("example", "verifier").unwrap();
+        let account = ZobristAccount::with(Some(provider(&origin)), None);
+        *account.status() = Status::SignedIn(session);
+        let enter = |code: &str| {
+            account.apply(
+                ZobristAction::EnterCode {
+                    code: code.to_owned(),
+                },
+                |_| Err(io::Error::other("a browser opened")),
+                || {},
+            )
+        };
+        let needed = |message: Option<&str>| ZobristRow::CodeNeeded {
+            message: message.map(str::to_owned),
+        };
+        assert_eq!(account.status().row(now()), needed(None));
+        assert_eq!(
+            enter("000000"),
+            needed(Some("This code is not right. Try again."))
+        );
+        assert_eq!(
+            enter("000000"),
+            needed(Some("Too many wrong codes. Try again in 15 minutes."))
+        );
+        assert_eq!(
+            enter("000000"),
+            needed(Some(
+                "Zobrist Cloud could not be reached. Check your connection and try again."
+            ))
+        );
+        // The Cloud tile can ask the server at any time and hears the same again.
+        account.settle(TOKEN, Some(SecondStep::Code));
+        assert_eq!(
+            account.status().row(now()),
+            needed(Some(
+                "Zobrist Cloud could not be reached. Check your connection and try again."
+            ))
+        );
+        assert!(matches!(
+            enter("abcdefgh-ABCD2345"),
+            ZobristRow::SignedIn { .. }
+        ));
+        let request = requests.join().unwrap().remove(5);
+        assert!(request.starts_with("POST /api/second-step HTTP/1.1\r\n"));
+        assert!(request.ends_with(r#"{"code":"abcdefgh-ABCD2345"}"#));
+        let headers = request.to_lowercase();
+        assert!(headers.contains(&format!("\r\norigin: {origin}\r\n")));
+        assert!(headers.contains(&format!("\r\nauthorization: bearer {TOKEN}\r\n")));
+    }
+
+    #[test]
+    fn any_other_step_leads_to_the_website_until_the_server_is_content() {
+        let step = |step: &str| (200, json!({"secondStep": step}));
+        let (origin, _requests) = server(vec![
+            step("setUp"),
+            step("fingerprint"),
+            (200, json!({})),
+            (401, json!({})),
+        ]);
+        let account = ZobristAccount::sample(&origin, Some(TOKEN));
+        let check = || account.apply(ZobristAction::Check, |_| Ok(()), || {});
+        account.settle(TOKEN, Some(SecondStep::Code));
+        assert_eq!(check(), ZobristRow::SetUpNeeded { message: None });
+        assert_eq!(check(), ZobristRow::SetUpNeeded { message: None });
+        let mut opened = None;
+        account.apply(
+            ZobristAction::OpenWebsite,
+            |address| {
+                opened = Some(address.to_owned());
+                Ok(())
+            },
+            || {},
+        );
+        assert_eq!(opened, Some(format!("{origin}/")));
+        assert!(matches!(check(), ZobristRow::SignedIn { .. }));
+
+        account.settle(TOKEN, Some(SecondStep::Code));
+        assert_eq!(
+            check(),
+            ZobristRow::SignedOut {
+                message: Some("Your session expired. Sign in again.".to_owned())
+            }
+        );
     }
 
     #[test]

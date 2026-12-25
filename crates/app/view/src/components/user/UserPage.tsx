@@ -35,6 +35,8 @@ const {
   methods,
   google: googleArtwork,
   badge,
+  step,
+  codeField,
 } = styles;
 
 // On returning to User, the first read must follow the player's last action.
@@ -195,7 +197,12 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
   const signedOut = account
     ? account.state === "SignedOut" || account.state === "Disabled"
     : error !== "";
-  const message = error || (account?.state === "SignedOut" && account.message);
+  const unfinished =
+    account?.state === "CodeNeeded" || account?.state === "SetUpNeeded";
+  const message =
+    error ||
+    ((account?.state === "SignedOut" || unfinished) && account.message);
+  const [code, setCode] = useState("");
   return (
     <section aria-labelledby="zobrist-account">
       <h2 className={title} id="zobrist-account">
@@ -240,7 +247,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                 {account.state === "Waiting" ? "Cancel" : "Stop waiting"}
               </button>
             ) : (
-              account?.state === "SignedIn" && (
+              (account?.state === "SignedIn" || unfinished) && (
                 <button
                   type="button"
                   className={action}
@@ -264,10 +271,67 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
               "Finishing sign-in…"
             ) : account?.state === "SigningOut" ? (
               "Signed out here. Waiting for WorkOS…"
+            ) : unfinished ? (
+              "One more step to sign in"
             ) : (
               account && "Signed out"
             )}
           </p>
+          {account?.state === "CodeNeeded" && (
+            <form
+              className={step}
+              aria-label="Second step"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void change({ EnterCode: { code } });
+                setCode("");
+              }}
+            >
+              <label className={codeField}>
+                Code from your authenticator app, or a recovery code
+                <input
+                  autoComplete="one-time-code"
+                  maxLength={64}
+                  spellCheck={false}
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                />
+              </label>
+              <button
+                type="submit"
+                className={action}
+                disabled={busy || !code.trim()}
+              >
+                Continue
+              </button>
+            </form>
+          )}
+          {account?.state === "SetUpNeeded" && (
+            <>
+              <p className={description}>
+                This account needs a second step to sign in. Set it up on the
+                website and come back.
+              </p>
+              <div className={step}>
+                <button
+                  type="button"
+                  className={action}
+                  disabled={busy}
+                  onClick={() => void change("OpenWebsite")}
+                >
+                  Open zobrist.app
+                </button>
+                <button
+                  type="button"
+                  className={action}
+                  disabled={busy}
+                  onClick={() => void change("Check")}
+                >
+                  Check again
+                </button>
+              </div>
+            </>
+          )}
           <p className={description}>
             {signedOut && (
               <>

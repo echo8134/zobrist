@@ -287,4 +287,51 @@ describe("optional Zobrist account", () => {
       removeFolder(work);
     }
   });
+
+  it("sends the player to the website to set up a second step and checks again", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-second-step-"));
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    let origin = "";
+    const account = accountServer(() => origin, "setUp");
+    const provider = createServer(async (request, response) => {
+      if (!(await account.handle(request, response)))
+        response.end('{"id":"workos:0a1b","collections":[]}');
+    });
+    try {
+      provider.listen(0, "127.0.0.1");
+      await once(provider, "listening");
+      const address = provider.address();
+      if (!address || typeof address === "string")
+        throw Error("Expected a port");
+      origin = `http://127.0.0.1:${address.port}`;
+      await visitPage(
+        work,
+        "User",
+        async (app) => {
+          const { searchParams } = await browserAddress(app, profile, () =>
+            zobrist(app).$("button=Sign in with Google").click(),
+          );
+          account.expectChallenge(searchParams.get("code_challenge") ?? "");
+          await fetch(
+            `${searchParams.get("redirect_uri")}?state=${searchParams.get("state")}&code=fixture`,
+          );
+          const status = () => zobrist(app).$('[role="status"]');
+          await expect(status()).toHaveText("One more step to sign in");
+          const website = await browserAddress(app, profile, () =>
+            zobrist(app).$("button=Open zobrist.app").click(),
+          );
+          expect(website.href).toBe(`${origin}/`);
+          await zobrist(app).$("button=Check again").click();
+          await expect(status()).toHaveText("One more step to sign in");
+          account.finish();
+          await zobrist(app).$("button=Check again").click();
+          await expect(status()).toHaveText("Signed in as Alice");
+        },
+        { ZOBRIST_TEST_ACCOUNT_PORT: String(address.port) },
+      );
+    } finally {
+      provider.close();
+      removeFolder(work);
+    }
+  });
 });

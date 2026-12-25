@@ -111,6 +111,7 @@ export function cloudAt(key: string) {
 export const cloudMessages: Record<CloudRefusal, string> = {
   Unavailable: "Zobrist Cloud is not set up on this device.",
   SignedOut: "Sign in to Zobrist to use the Cloud databases.",
+  SecondStep: "Finish your sign-in to use the Cloud databases.",
   Waiting: "Your Zobrist account is waiting for approval.",
   Blocked: "Your Zobrist account is blocked.",
   Offline:
@@ -192,8 +193,10 @@ export const cloudSession = {
 
 const connecting = () =>
   session.type === "Idle" || session.type === "Connecting";
-const signedOut = () =>
-  session.type === "Refused" && session.refusal === "SignedOut";
+/** Whether the player can still open the databases on the page User. */
+const signingIn = () =>
+  session.type === "Refused" &&
+  (session.refusal === "SignedOut" || session.refusal === "SecondStep");
 
 // The collection that each board searched last. It counts only on the connection it was chosen on.
 const picks = new WeakMap<object, { collection: string; epoch: number }>();
@@ -460,7 +463,7 @@ function newSearch() {
       waiting = click;
       const leave = cloudSession.subscribe(() => {
         // A sign-in continues the click that asked for it.
-        if (connecting() || signedOut()) return;
+        if (connecting() || signingIn()) return;
         leave();
         if (waiting !== click || cloud !== click) return;
         const found = cloudDestination(board);
@@ -595,7 +598,7 @@ function newSearch() {
         listeners.delete(notify);
         leave();
         // The sign-in is on another page. Choosing a collection sends nothing while the board is hidden.
-        if (!listeners.size && !signedOut()) waiting = undefined;
+        if (!listeners.size && !signingIn()) waiting = undefined;
       };
     },
   };

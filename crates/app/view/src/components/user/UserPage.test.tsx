@@ -99,6 +99,26 @@ test("a waiting sign-in can be cancelled and a session can be ended", () => {
   expect(signedIn).not.toContain("Sign in with");
 });
 
+test("a sign-in that needs a code asks for it and can be ended", () => {
+  const markup = page({
+    zobrist: { state: "CodeNeeded", message: "This code is not right." },
+  });
+  expect(markup).toContain("One more step to sign in");
+  expect(markup).toMatch(/<input[^>]*autoComplete="one-time-code"/);
+  expect(button(markup, "Continue")).toContain('disabled=""');
+  expect(button(markup, "Sign out")).toBeDefined();
+  expect(markup).toMatch(/<p role="alert"[^>]*>This code is not right\.<\/p>/);
+  expect(markup).not.toContain("Sign in with");
+});
+
+test("a second step that is not set up leads to the website", () => {
+  const markup = page({ zobrist: { state: "SetUpNeeded", message: null } });
+  expect(button(markup, "Open zobrist.app")).not.toContain("disabled");
+  expect(button(markup, "Check again")).not.toContain("disabled");
+  expect(button(markup, "Sign out")).toBeDefined();
+  expect(markup).not.toContain("<input");
+});
+
 test("a connected Lichess account can be disconnected and leaves its games to My games", () => {
   const markup = page({ lichess: { state: "Connected", name: "RookExample" } });
   expect(markup).toContain("Connected as RookExample");
