@@ -208,7 +208,14 @@ async function open() {
     },
     /** Touches a field and types into it. */
     type: async (name: string, text: string) => {
-      const { x, y, width, height } = await box(`input[aria-label="${name}"]`);
+      const { x, y, width, height } = await until(`the field ${name}`, () =>
+        read<{ x: number; y: number; width: number; height: number }>(
+          `[...document.querySelectorAll("input")].find((input) =>
+            input.ariaLabel === ${JSON.stringify(name)} ||
+            input.labels[0]?.innerText.trim() === ${JSON.stringify(name)}
+          )?.getBoundingClientRect().toJSON()`,
+        ),
+      );
       await touch(x + width / 2, y + height / 2);
       await send("Input.insertText", { text });
     },
@@ -484,6 +491,69 @@ await until(
 await page.press("Databases");
 await says("four databases", list, /club 4/);
 assert.doesNotMatch(await page.text(list), /Imported|Importing|club 5/);
+await page.press("Back");
+
+const form = 'section[aria-label="Save game"]';
+const own = 'section[aria-label="My games"]';
+const unchanged = async () =>
+  (await page.count('button[aria-label="Save"]:disabled')) === 1;
+const pressSave = async () => {
+  await until("a change to save", async () => !(await unchanged()));
+  await page.press("Save");
+};
+const emptyBoard = () => says("an empty notation", notation, /Play a move/);
+await page.press("New game");
+// The move 3...a6 is not saved, so the app asks first.
+await page.pressText("New game");
+await emptyBoard();
+await page.play("e2", "e4");
+await pressSave();
+await page.type("White", "Ada");
+await page.type("New database", "My games");
+await page.pressText("Create and save");
+await says("the game in a new database", form, /Saved in My games\./);
+photograph("15-saved-game");
+await page.press("Back");
+assert.ok(await unchanged());
+// The name of the player is the last change, and the move is the one before.
+await page.press("Undo");
+await page.press("Undo");
+await emptyBoard();
+await pressSave();
+await until("the game saved without its move", unchanged);
+await page.press("Redo");
+await page.press("Redo");
+await pressSave();
+await until("the game saved with its move", unchanged);
+await page.press("Databases");
+await page.pressText("My games");
+await says("the saved game", own, /Ada/);
+await page.pressText("Ada");
+await says("the saved game on the board", notation, /e4/);
+// A game opens before its first move.
+await page.pressText("e4");
+await says("the board after the move", notation, /King's Pawn/);
+await page.play("c7", "c5");
+await pressSave();
+await until("the game saved in its place", unchanged);
+page.close();
+
+adb("shell", "am", "force-stop", app);
+page = await open();
+await page.press("New game");
+await emptyBoard();
+await page.press("Databases");
+await says("one game", list, /My games\s+1 game(?!s)/);
+await page.pressText("My games");
+await page.pressText("Ada");
+await says("both moves", notation, /e4.*c5/s);
+await page.press("New game");
+await emptyBoard();
+await page.play("d2", "d4");
+await pressSave();
+await page.pressText("My games");
+await says("the second game", form, /Saved in My games\./);
+await says("two games", form, /My games\s+2 games/);
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(
@@ -492,6 +562,7 @@ assert.deepEqual(
     .filter((path) => /\.zobrist$|\.pgn$/.test(path))
     .sort(),
   [
+    "./Zobrist/Databases/My games.zobrist",
     "./Zobrist/Databases/club 2.zobrist",
     "./Zobrist/Databases/club 3.zobrist",
     "./Zobrist/Databases/club 4.zobrist",

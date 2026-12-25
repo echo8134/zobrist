@@ -274,7 +274,8 @@
   color: var(--refusal-color);
 }
 
-.search {
+.search,
+.form input {
   flex: none;
   height: var(--button-height);
   margin: 8px 12px;
@@ -284,6 +285,23 @@
   background: var(--background-color);
   color: inherit;
   font: inherit;
+}
+
+.form {
+  flex: none;
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px 16px;
+}
+
+.form label {
+  display: grid;
+  grid-template-columns: 8em minmax(0, 1fr);
+  align-items: center;
+}
+
+.form input {
+  margin: 0;
 }
 
 .paste {
@@ -323,6 +341,10 @@
   color: inherit;
   font: inherit;
   text-align: left;
+}
+
+.row:disabled {
+  color: var(--analysis-muted);
 }
 
 .row span {

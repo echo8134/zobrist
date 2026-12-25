@@ -28,10 +28,10 @@ import {
   canSave,
   gameOf,
   openTab,
-  refusedSaveLine,
   type SaveTool,
   type Shown,
   save,
+  savesInPlace,
   setTag,
   type Tab,
 } from "../board/tabs";
@@ -60,11 +60,12 @@ import { CloudSearch, cloudRefusals, useCloud } from "./CloudSearch";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
 import { EarlierStates } from "./EarlierStates";
 import { FileList } from "./Files";
-import { phoneGames, wouldLose } from "./games";
+import { isUntouched, phoneGames, wouldLose } from "./games";
 import { PastePgn } from "./PastePgn";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
 import { pageStack } from "./pages";
+import { SaveGame, saveMessage } from "./SaveGame";
 import { TacticsPage, TacticsView } from "./Tactics";
 
 const {
@@ -102,6 +103,7 @@ type Page =
   | "Account"
   | "Paste PGN"
   | "Tactics"
+  | "Save game"
   | { statesOf: string }
   | DatabaseEntry;
 
@@ -230,9 +232,11 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       setAsked({ question, answer, run, cancel });
     else run();
   };
-  /** Only the changes are lost of a game that has a file. */
+  /** Only the changes are lost of a game that has its place. */
   const lost = (deleted: string) =>
-    tab?.picture.file ? "Your unsaved changes are deleted." : deleted;
+    tab && savesInPlace(tab.picture)
+      ? "Your unsaved changes are deleted."
+      : deleted;
   const startAgain = () =>
     unlessLost(
       `Start a new game? ${lost("The moves and comments of this one are deleted.")}`,
@@ -260,6 +264,18 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
         toBoard();
       }, "Cannot open the game.");
     askToOpen(run);
+  };
+  const tabNow = (game: number) =>
+    newest.current.tabs.find((open) => open.game === game);
+  /** A game without a place in a database gets one on its own page. */
+  const saveInDatabase = async ({ game, picture }: Tab) => {
+    setProblem(undefined);
+    try {
+      await save(game, "Save", undefined, tabNow, change);
+      if (!savesInPlace(picture)) openPage("Save game");
+    } catch (error) {
+      setProblem(errorText(error));
+    }
   };
   const latestCloudGame = useRef(0);
   const openCloudGame = (target: CloudGameTarget) =>
@@ -380,7 +396,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     ? [
         {
           name: "New game",
-          disabled: tab.picture.notation.length === 0 && !file,
+          disabled: isUntouched(tab.picture),
           run: startAgain,
         },
         {
@@ -452,22 +468,26 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
             saveGame={
               saves
                 ? (tool, fields) =>
-                    save(
-                      tab.game,
-                      tool,
-                      saveTarget?.(),
-                      (game) =>
-                        newest.current.tabs.find((open) => open.game === game),
-                      change,
-                      fields,
-                    )
+                    save(tab.game, tool, saveTarget?.(), tabNow, change, fields)
                 : undefined
+            }
+            saveInDatabase={
+              inBrowser ? undefined : () => void saveInDatabase(tab)
             }
           />
         )}
       </main>
       {shownPage === "Databases" && (
         <DatabaseList state={databases} back={back} open={openPage} />
+      )}
+      {shownPage === "Save game" && tab && (
+        <SaveGame
+          tab={tab}
+          tabNow={tabNow}
+          change={change}
+          state={databases}
+          back={back}
+        />
       )}
       {shownPage === "Files" && (
         <FileList
@@ -618,6 +638,7 @@ function PhoneBoard({
   openFiles,
   openAccount,
   saveGame,
+  saveInDatabase,
 }: {
   tab: Tab;
   identity: object;
@@ -641,6 +662,8 @@ function PhoneBoard({
         fields?: Partial<Record<EditableTag, string>>,
       ) => Promise<boolean>)
     | undefined;
+  /** Saves in place of `saveGame` where the player has no files. */
+  saveInDatabase: (() => void) | undefined;
 }) {
   const { picture } = tab;
   const answered = use(Answered);
@@ -661,10 +684,11 @@ function PhoneBoard({
     name: "Turn the board",
     run: () => setBottomSide(bottomSide === "white" ? "black" : "white"),
   };
-  const refused = tab.refusedSave && (
+  const savedMessage = saveMessage(tab);
+  const refused = savedMessage && (
     <p className={refusedSave} role="alert">
-      {refusedSaveLine(tab.refusedSave)}{" "}
-      {saveGame && tab.gameData === "closed" && (
+      {savedMessage}{" "}
+      {saveGame && tab.refusedSave && tab.gameData === "closed" && (
         <button
           type="button"
           className="actionButton"
@@ -687,6 +711,14 @@ function PhoneBoard({
             name="Databases"
             icon={Database}
             onClick={openDatabases}
+          />
+        )}
+        {saveInDatabase && (
+          <IconButton
+            name="Save"
+            icon={Save}
+            disabled={!canSave(picture, "Save") || isUntouched(picture)}
+            onClick={saveInDatabase}
           />
         )}
         {saveGame && (
@@ -715,7 +747,7 @@ function PhoneBoard({
           <IconButton
             name="New game"
             icon={Plus}
-            disabled={picture.notation.length === 0}
+            disabled={isUntouched(picture)}
             onClick={startAgain}
           />
         )}
