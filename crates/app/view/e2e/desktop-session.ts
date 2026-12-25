@@ -78,6 +78,7 @@ export async function withDesktopApp(
   visit: Visit,
   env: Record<string, string> = {},
   exit: "close window" | "wait for exit" | "terminate process" = "close window",
+  startArguments: string[] = [],
 ) {
   const port = await freePort();
   const application = join(target, "debug", "zobrist-app");
@@ -92,7 +93,7 @@ export async function withDesktopApp(
           : application,
       },
       "wdio:tauriServiceOptions": {
-        appArgs: stopSocket ? [stopSocket, application] : [],
+        appArgs: stopSocket ? [stopSocket, application] : startArguments,
       },
     },
     {

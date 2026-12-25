@@ -1080,6 +1080,11 @@ pub enum Response {
         /// The outcome of the fetch.
         answer: OpenGameLinkAnswer,
     },
+    /// A link for [`Request::OpenGameLink`]. Each one is handed out once.
+    TakeGameLink {
+        /// Absent when no link is left.
+        link: Option<String>,
+    },
     /// The new board tab, or the reason the collection game could not open.
     OpenDatabaseGame {
         /// Opening a native game never attaches a PGN save target.
@@ -2191,6 +2196,7 @@ pub struct SharedGames {
     restored_selection: OnceLock<Option<usize>>,
     file_rows: RwLock<()>,
     history: SaveHistory,
+    game_links: session::GameLinks,
 }
 
 impl SharedGames {

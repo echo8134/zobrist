@@ -52,6 +52,7 @@ vi.mock("../ipc", () => ({
     type: "RestoreBoards",
     boards: [],
     selected: null,
+    link: null,
   }),
   prepareToClose: vi.fn(),
   finishRequests: vi.fn(),
