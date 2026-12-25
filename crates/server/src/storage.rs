@@ -649,6 +649,13 @@ impl Storage {
         }
         let event = Event::LimitsChanged(limits);
         self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        // An account from the configuration without a record only gets what is left at the next start.
+        // With one, it keeps what it has although more is given than the total.
+        for Account { record, .. } in accounts.values() {
+            if given > limits.total && !self.folder(&record.id).join(RECORD).exists() {
+                self.write(record).map_err(|_| Refusal::Failed)?;
+            }
+        }
         self.write_shared(LIMITS, &limits)
             .map_err(|_| Refusal::Failed)?;
         *self.limits_mut() = limits;

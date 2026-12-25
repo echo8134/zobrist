@@ -223,6 +223,22 @@ async fn plans_never_promise_more_than_the_total_and_can_always_be_lowered() {
 }
 
 #[tokio::test]
+async fn an_account_from_the_configuration_keeps_its_limit_when_the_total_is_lowered() {
+    let mut preview = preview();
+    preview
+        .set_limits(&limits(8192, 8192, 8192), StatusCode::OK)
+        .await;
+    for _ in 0..2 {
+        assert_eq!(preview.storage().await, storage((8192, true), (8192, true)));
+        restart(&mut preview);
+    }
+    preview
+        .set_limits(&limits(4096, 4096, 8192), StatusCode::OK)
+        .await;
+    assert_eq!(preview.storage().await, storage((4096, true), (4096, true)));
+}
+
+#[tokio::test]
 async fn new_accounts_follow_the_plan_unless_their_limit_is_given() {
     let mut preview = preview();
     let invitation = |email: &str| json!({"email":email});
