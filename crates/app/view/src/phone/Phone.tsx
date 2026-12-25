@@ -52,6 +52,7 @@ import type { CloudGameTarget } from "../generated/CloudGameTarget";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseGameTarget } from "../generated/DatabaseGameTarget";
 import type { EditableTag } from "../generated/EditableTag";
+import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
 import { answersOnTheirWay, ask, errorText } from "../ipc";
 import { AccountPage } from "./Account";
@@ -64,6 +65,7 @@ import { PastePgn } from "./PastePgn";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
 import { pageStack } from "./pages";
+import { TacticsPage, TacticsView } from "./Tactics";
 
 const {
   phone,
@@ -99,6 +101,7 @@ type Page =
   | "Files"
   | "Account"
   | "Paste PGN"
+  | "Tactics"
   | { statesOf: string }
   | DatabaseEntry;
 
@@ -117,7 +120,12 @@ function usePages() {
 /** What the player can put under the board. */
 const belowBoard = ["Notation", "Position search", "Cloud"] as const;
 
-type Asked = { question: string; answer: string; run: () => void };
+type Asked = {
+  question: string;
+  answer: string;
+  run: () => void;
+  cancel?: () => void;
+};
 
 /** Where a game without a file goes, as the frame of the desktop asks for it. */
 const saveTarget = listed.find((component) => component.saveTarget)?.saveTarget;
@@ -212,9 +220,14 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     }
   };
   /** Asks before it deletes what the player entered. */
-  const unlessLost = (question: string, answer: string, run: () => void) => {
+  const unlessLost = (
+    question: string,
+    answer: string,
+    run: () => void,
+    cancel = () => {},
+  ) => {
     if (tab && wouldLose(tab.picture, identity))
-      setAsked({ question, answer, run });
+      setAsked({ question, answer, run, cancel });
     else run();
   };
   /** Only the changes are lost of a game that has a file. */
@@ -226,11 +239,12 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       "New game",
       () => void replace(() => openTab(change), "Cannot start a new game."),
     );
-  const askToOpen = (run: () => void) =>
+  const askToOpen = (run: () => void, cancel?: () => void) =>
     unlessLost(
       `Open this game? ${lost("The moves and comments of the game on the board are deleted.")}`,
       "Open game",
       run,
+      cancel,
     );
   /** A game takes the place of the one on the board, because a phone has one board. */
   const openGame = (databaseTarget: DatabaseGameTarget) => {
@@ -289,6 +303,15 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
         }, "Cannot open the game."),
     );
   };
+  const openPuzzle = (opened: { game: number; picture: GamePicture }) =>
+    askToOpen(
+      () =>
+        void replace(async () => {
+          change({ type: "openTab", ...opened });
+          toBoard();
+        }, "Cannot open the puzzle."),
+      () => void ask({ type: "CloseGame", game: opened.game }),
+    );
   const openPgn = (text: string) =>
     askToOpen(
       () =>
@@ -351,6 +374,8 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     }
   };
   const file = tab?.picture.file?.path;
+  /** Whether the player has opened Tactics, which then keeps its puzzle behind the board. */
+  const [solving, setSolving] = useState(false);
   const moreActions: MenuAction[] = tab
     ? [
         {
@@ -374,6 +399,18 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
                 name: "Earlier states…",
                 disabled: !file,
                 run: () => file && openPage({ statesOf: file }),
+              },
+            ]
+          : []),
+        ...(TacticsView && answered("ListPuzzlePackages")
+          ? [
+              {
+                name: "Tactics",
+                disabled: false,
+                run: () => {
+                  setSolving(true);
+                  openPage("Tactics");
+                },
               },
             ]
           : []),
@@ -444,6 +481,14 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       {shownPage === "Account" && site && (
         <AccountPage site={site} back={back} />
       )}
+      {solving && (
+        <TacticsPage
+          active={shownPage === "Tactics"}
+          show={() => openPage("Tactics")}
+          back={back}
+          openGame={openPuzzle}
+        />
+      )}
       {shownPage === "Paste PGN" && <PastePgn back={back} open={openPgn} />}
       {tab && typeof shownPage === "object" && "statesOf" in shownPage && (
         <EarlierStates
@@ -489,8 +534,13 @@ function Question({
   question: text,
   answer,
   run,
+  cancel,
   close,
 }: Asked & { close: () => void }) {
+  const refuse = () => {
+    close();
+    cancel?.();
+  };
   return (
     <dialog
       className={question}
@@ -498,11 +548,11 @@ function Question({
       ref={(dialog) => {
         if (dialog && !dialog.open) dialog.showModal();
       }}
-      onCancel={close}
+      onCancel={refuse}
     >
       <p id="question">{text}</p>
       <div>
-        <button type="button" className="actionButton" onClick={close}>
+        <button type="button" className="actionButton" onClick={refuse}>
           Cancel
         </button>
         <button

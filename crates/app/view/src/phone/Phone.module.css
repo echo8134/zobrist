@@ -195,7 +195,7 @@
 }
 
 /* The pages of the frame lay themselves out by this container and these spaces. */
-.account {
+.framePage {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -206,6 +206,55 @@
   --page-content-gap: 0px;
   --page-content-inset: 12px;
 }
+/* The menus of the page get the size for a finger. */
+.tactics {
+  --page-row-control-inset: 6px;
+  --exercise-surroundings: 132px;
+}
+.tactics [role="toolbar"] {
+  font-size: inherit;
+}
+.tactics [role="toolbar"] button {
+  min-height: var(--button-height);
+}
+
+/* Under a board as wide as the screen the verdict and the buttons come before the details, so that
+   the player sees them without scrolling. The name of the package gives its room to the menus. */
+@media (max-width: 575px) {
+  .tactics {
+    --page-row-control-inset: 5px;
+    --exercise-surroundings: 270px;
+  }
+  .tactics [role="toolbar"] {
+    gap: 0;
+  }
+  .tactics [role="toolbar"] h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    clip-path: inset(50%);
+  }
+  .tactics section[aria-label="Puzzle"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 8px;
+  }
+  .tactics section[aria-label="Puzzle"] > :not(h2, h2 + p) {
+    flex: 1 0 100%;
+  }
+  .tactics section[aria-label="Puzzle"] > h2 + p {
+    margin: 0;
+  }
+  .tactics section[aria-label="Puzzle"] > p:not([role], h2 + p) {
+    order: 1;
+  }
+  .tactics section[aria-label="Puzzle"] > [role="status"] {
+    margin-top: 4px;
+  }
+}
+
 /* These pages bring the space around them that a category of Settings already has. */
 .flush {
   margin-inline: calc(-1 * var(--page-content-inset));
