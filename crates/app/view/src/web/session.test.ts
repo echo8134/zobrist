@@ -837,6 +837,33 @@ test("an account that may not open its games still hears how many are unsaved", 
   expect(records.size).toBe(0);
 });
 
+test("a comment that no game could take counts before a sign-out, also for an account without access", async () => {
+  const text = "Better is {5. d4}";
+  const { page } = browser();
+  const first = await page("one");
+  await first.keeper.signIn(api, "ann");
+  const { game } = first.games.open({
+    ...fresh("1. e4"),
+    held: analysis(1, "1. e4"),
+  });
+  writeComment({}, game, text);
+  await first.keeper.leave(api);
+  expect(await first.keeper.unsavedBeforeSignOut("ann")).toBe(1);
+  first.close();
+  const blocked = await page("one");
+  expect(await blocked.keeper.unsavedBeforeSignOut("ann")).toBe(1);
+  blocked.close();
+
+  const other = await page("two");
+  await other.keeper.signIn(api, "ann");
+  expect(await other.keeper.unsavedBeforeSignOut("ann")).toBe(1);
+  expect(await other.keeper.saveAll()).toBe(
+    `This comment could not be added to its game: “${text}”`,
+  );
+  expect(await other.keeper.unsavedBeforeSignOut("ann")).toBe(0);
+  expect(await other.keeper.saveAll()).toBeUndefined();
+});
+
 test("a tab that takes over a closing one gets its last change", async () => {
   const { page, records, last } = browser();
   const one = await page("one");
