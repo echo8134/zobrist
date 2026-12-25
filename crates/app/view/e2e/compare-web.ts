@@ -500,6 +500,10 @@ const intended: {
       / control: (Engine analysis › Show Lichess line|menu Engine options › (Lichess Engine|ChessDB))$/,
     why: "The app itself asks the engines of Lichess and ChessDB. Nothing on the website does that yet, see #899.",
   },
+  {
+    difference: / control: menu Engine options › (Add|Install) engine…$/,
+    why: "A browser can neither start nor install programs of the computer.",
+  },
 ];
 
 /**
