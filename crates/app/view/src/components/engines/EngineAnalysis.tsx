@@ -841,7 +841,7 @@ export function EngineAnalysis({
               : [
                   {
                     name: "Analyse threat",
-                    ...(!inRow && { shortcut: "X" }),
+                    shortcut: "X",
                     checked: threat,
                     disabled: !mayShowThreat,
                     run: toggleThreat,
