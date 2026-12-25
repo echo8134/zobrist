@@ -69,6 +69,9 @@ pub(super) enum Event {
         account: String,
     },
     LimitsChanged(PlanLimits),
+    FeedbackDeleted {
+        case: u32,
+    },
     EmailsOn {
         to: String,
     },
@@ -98,6 +101,7 @@ impl Entry {
             Event::SignedUp
             | Event::SignedIn
             | Event::LimitsChanged(_)
+            | Event::FeedbackDeleted { .. }
             | Event::EmailsOn { .. }
             | Event::EmailsOff => None,
         };

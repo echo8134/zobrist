@@ -148,6 +148,27 @@ async fn messages_about_the_same_thing_share_one_case_and_can_leave_it_again() {
 }
 
 #[tokio::test]
+async fn a_move_that_stopped_halfway_does_not_repeat_the_notes() {
+    // The server stopped after it had joined the notes and before it moved the message.
+    for joined in ["Firefox!", "Safari?\n\nFirefox!"] {
+        let preview = Preview::administered(&json!({}));
+        preview.send_feedback(&preview.bob, "It flips.").await;
+        preview.send_feedback(&preview.alice, "Mine too.").await;
+        for (path, notes) in [("/1", joined), ("/2", "Firefox!")] {
+            let case = json!({"state":"inProgress","notes":notes});
+            preview.on_cases("PUT", path, &case, StatusCode::OK).await;
+        }
+        let path = format!("/1/messages/{}", preview.id_of("Mine too.").await);
+        preview
+            .on_cases("PUT", &path, &Value::Null, StatusCode::OK)
+            .await;
+        let texts = preview.outline().await;
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0][2], joined);
+    }
+}
+
+#[tokio::test]
 async fn messages_from_before_the_cases_get_a_case_in_their_order() {
     let mut preview = Preview::administered(&json!({}));
     for (account, id, text, done) in [

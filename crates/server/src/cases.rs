@@ -13,14 +13,15 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::routing::{get, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 
-use crate::ApiError;
 use crate::administration::authorize;
 use crate::feedback::{App, BODY_BYTES, Feedback, Message, TEXT_CHARS, write};
+use crate::log::Event;
 use crate::storage::Person;
+use crate::{ApiError, User};
 
 const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Case not found.");
 const NO_MESSAGE: ApiError = ApiError(StatusCode::NOT_FOUND, "Feedback not found.");
@@ -263,16 +264,32 @@ impl Feedback {
         // The last message takes the notes along. Its old case then has nothing that shows them.
         if alone && !left.notes.is_empty() {
             let mut case = read(number)?;
-            if !case.notes.is_empty() {
-                case.notes.push_str("\n\n");
+            let joined = format!("\n\n{}", left.notes);
+            // They are there already if the server stopped before it moved the message.
+            if case.notes.is_empty() {
+                case.notes = left.notes;
+            } else if case.notes != left.notes && !case.notes.ends_with(&joined) {
+                case.notes.push_str(&joined);
             }
-            case.notes.push_str(&left.notes);
             if case.notes.chars().count() > TEXT_CHARS {
                 return Err(TOO_LONG);
             }
             self.cases.write(number, &case).map_err(|_| FAILED)?;
         }
         message.store_in(number).map_err(|_| FAILED)
+    }
+
+    /// Deletes a message without a name. One with a name goes with its account.
+    fn delete(&self, by: &str, number: u32, id: &str) -> Result<(), ApiError> {
+        let _writing = self.writing();
+        let (messages, _) = self.messages().map_err(|_| FAILED)?;
+        let message = messages
+            .iter()
+            .find(|message| message.id == id && message.case == number && message.account.is_none())
+            .ok_or(NO_MESSAGE)?;
+        let event = Event::FeedbackDeleted { case: number };
+        self.storage.log().add(by, event).map_err(|_| FAILED)?;
+        message.delete().map_err(|_| FAILED)
     }
 }
 
@@ -283,7 +300,10 @@ pub(super) fn routes(feedback: Feedback) -> Router {
             "/admin/cases/{number}",
             put(change).layer(DefaultBodyLimit::max(BODY_BYTES)),
         )
-        .route("/admin/cases/{number}/messages/{id}", put(join))
+        .route(
+            "/admin/cases/{number}/messages/{id}",
+            put(join).delete(delete),
+        )
         .route_layer(middleware::from_fn_with_state(
             feedback.storage.clone(),
             authorize,
@@ -314,6 +334,18 @@ async fn join(
 ) -> Result<Json<Page>, ApiError> {
     let Path((number, id)) = path.map_err(|_| NOT_FOUND)?;
     answer(feedback, move |feedback| feedback.assign(&id, Some(number))).await
+}
+
+async fn delete(
+    State(feedback): State<Feedback>,
+    Extension(user): Extension<User>,
+    path: Result<Path<(u32, String)>, PathRejection>,
+) -> Result<Json<Page>, ApiError> {
+    let Path((number, id)) = path.map_err(|_| NO_MESSAGE)?;
+    answer(feedback, move |feedback| {
+        feedback.delete(&user.id, number, &id)
+    })
+    .await
 }
 
 #[derive(Deserialize)]

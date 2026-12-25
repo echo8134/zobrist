@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::StatusCode;
@@ -81,6 +81,16 @@ async fn a_message_without_a_name_keeps_only_its_day_and_arrives_on_the_next_one
     assert!(messages.next().is_none());
     assert_eq!(path.parent().unwrap(), preview.data().join("anonymous"));
     assert_eq!(path.file_stem().unwrap().len(), 16);
+    let start = UNIX_EPOCH + Duration::from_secs(day * DAY);
+    assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), start);
+    #[cfg(unix)]
+    assert_eq!(
+        fs::metadata(path.parent().unwrap())
+            .unwrap()
+            .modified()
+            .unwrap(),
+        start
+    );
     assert_eq!(
         serde_json::from_str::<Value>(message).unwrap(),
         json!({"text":"I would rather not say.","app":"web","version":"0.6.0",
@@ -157,6 +167,68 @@ async fn the_messages_of_a_day_arrive_in_the_order_of_their_random_ids() {
         .map(|(n, id)| (json!(n), json!(id)))
         .collect();
     assert_eq!(arrived, expected);
+}
+
+#[tokio::test]
+async fn an_administrator_deletes_a_message_without_a_name_and_only_such_a_message() {
+    let mut preview = Preview::administered(&json!({}));
+    let named = json!({"text":"It flips.","app":"web"});
+    let request = Preview::with_body("POST", "/api/feedback", &preview.bob, &named);
+    preview.api(request, StatusCode::OK).await;
+    preview
+        .bob_sends_unnamed("I am Bob from the club.", StatusCode::OK)
+        .await;
+    let id = &preview.yesterday()[0];
+    preview.configure(&json!({}));
+    for _ in 0..100 {
+        if preview.cases().await["cases"].as_array().unwrap().len() == 2 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let before = preview.cases().await;
+    let with_name = before["cases"][0]["messages"][0]["id"].as_str().unwrap();
+    let notes = json!({"state":"new","notes":"Bob?"});
+    let request = Preview::with_body("PUT", "/api/admin/cases/2", &preview.alice, &notes);
+    let before = preview.api(request, StatusCode::OK).await;
+
+    let delete = |code: &str, number: u32, id: &str| {
+        let path = format!("/api/admin/cases/{number}/messages/{id}");
+        Preview::with_body("DELETE", &path, code, &Value::Null)
+    };
+    let refused = delete(&preview.bob, 2, id);
+    preview.api(refused, StatusCode::FORBIDDEN).await;
+    for (number, id) in [(1, with_name), (1, id), (2, "0123456789abcdef")] {
+        let refused = delete(&preview.alice, number, id);
+        assert_eq!(
+            preview.api(refused, StatusCode::NOT_FOUND).await,
+            json!({"error":"Feedback not found."})
+        );
+    }
+    assert_eq!(preview.cases().await, before);
+
+    let after = preview
+        .api(delete(&preview.alice, 2, id), StatusCode::OK)
+        .await;
+    assert_eq!(after, json!({"cases":[before["cases"][0]]}));
+    assert_eq!(
+        fs::read_to_string(preview.data().join("cases/2.json")).unwrap(),
+        r#"{"state":"done","notes":""}"#
+    );
+    assert!(
+        preview
+            .files()
+            .iter()
+            .all(|(_, text)| !text.contains("the club"))
+    );
+    let log = preview
+        .get("/api/admin/log", &preview.alice, StatusCode::OK)
+        .await;
+    let time = &log["entries"][0]["time"];
+    assert_eq!(
+        log["entries"],
+        json!([{"time":time,"by":"alice","kind":"feedbackDeleted","case":2}])
+    );
 }
 
 #[tokio::test]

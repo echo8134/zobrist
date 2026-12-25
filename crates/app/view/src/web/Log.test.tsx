@@ -158,3 +158,13 @@ test("the log says when the plans change and who follows them", () => {
     "Falk | changed the storage to 256 MB for Free, 2 GB for Plus and 10 GB for all accounts | falk",
   ]);
 });
+
+test("the log names the case of a deleted message", () => {
+  const entries: LogPage["entries"] = [
+    { time, by: "falk", kind: "feedbackDeleted", case: 12 },
+  ];
+  const { texts } = lines({ kind: "Feedback", term: "" }, { ...page, entries });
+  expect(texts[0]).toContain(
+    "Falk | deleted a message without a name from case 12 | falk",
+  );
+});

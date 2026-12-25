@@ -46,7 +46,13 @@ const thanks: Case = { ...engine, number: 1, state: "done" };
 const cases = [flips, engine, thanks];
 const list = (cases: Case[]) =>
   renderToStaticMarkup(
-    <CaseList cases={cases} busy={false} save={vi.fn()} move={vi.fn()} />,
+    <CaseList
+      cases={cases}
+      busy={false}
+      save={vi.fn()}
+      move={vi.fn()}
+      remove={vi.fn()}
+    />,
   );
 
 test("an administrator first sees the open cases with their messages and notes", () => {
@@ -89,6 +95,9 @@ test("a message without a name shows only its day", () => {
   const page = list([unnamed]);
   expect(page).toContain(">Without a name</strong>");
   expect(page).toContain(">Dec 25, 2025</time>");
+  // Nothing else deletes it, while the others go with their account.
+  expect(page).toContain(">Delete</button>");
+  expect(list(cases)).not.toContain(">Delete</button>");
   const filter: Filter = { state: "all", app: "all", term: "hello" };
   expect(filtered([unnamed], filter)).toEqual([unnamed]);
   expect(filtered([unnamed], { ...filter, sender: ada })).toEqual([]);
@@ -130,6 +139,7 @@ test("a change names its case, and a message goes into a case or gets its own", 
     await api.changeCase(12, { state: "done", notes: "Fixed" });
     await api.moveMessage("1766671000-0123abcd", 12);
     await api.moveMessage("1766671000-0123abcd");
+    await api.deleteMessage(12, "0123456789abcdef");
     const calls = request.mock.calls.map(([url, options]) => [
       url,
       options?.method,
@@ -139,6 +149,7 @@ test("a change names its case, and a message goes into a case or gets its own", 
       ["/api/admin/cases/12", "PUT", '{"state":"done","notes":"Fixed"}'],
       ["/api/admin/cases/12/messages/1766671000-0123abcd", "PUT", undefined],
       ["/api/admin/cases", "POST", '{"message":"1766671000-0123abcd"}'],
+      ["/api/admin/cases/12/messages/0123456789abcdef", "DELETE", undefined],
     ]);
   } finally {
     request.mockRestore();

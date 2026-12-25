@@ -61,6 +61,14 @@ export function Cases({ api }: { api: Client }) {
             change(api.changeCase(number, { state, notes }))
           }
           move={(id, number) => void change(api.moveMessage(id, number))}
+          remove={(number, id) => {
+            if (
+              window.confirm(
+                "Delete this message? There is no button to undo it. If it is the last one of its case, the notes go too. An email about it stays in the mailbox.",
+              )
+            )
+              void change(api.deleteMessage(number, id));
+          }}
         />
       )}
     </>
@@ -121,18 +129,23 @@ type Save = (
 ) => Promise<boolean>;
 /** Moves a message into the case, or into a new one without a number. */
 type Move = (id: string, number?: number) => void;
+type Remove = (number: number, id: string) => void;
 
 export function CaseList({
   cases,
   busy,
   save,
   move,
+  remove,
 }: {
   cases: Case[];
   busy: boolean;
   save: Save;
   move: Move;
+  remove: Remove;
 }) {
+  // Kept here, because a filter or a search can hide a case while its notes are not saved.
+  const [drafts, setDrafts] = useState<Record<number, string | undefined>>({});
   const [filter, setFilter] = useState<Filter>({
     state: "open",
     app: "all",
@@ -202,9 +215,14 @@ export function CaseList({
           <CaseEntry
             key={item.number}
             item={item}
+            draft={drafts[item.number]}
+            write={(draft) =>
+              setDrafts((drafts) => ({ ...drafts, [item.number]: draft }))
+            }
             busy={busy}
             save={save}
             move={move}
+            remove={remove}
             show={(sender) =>
               setFilter({ state: "all", app: "all", term: "", sender })
             }
@@ -217,19 +235,24 @@ export function CaseList({
 
 function CaseEntry({
   item: { number, state, notes, messages },
+  draft,
+  write,
   busy,
   save,
   move,
+  remove,
   show,
 }: {
   item: Case;
+  /** Nothing until somebody writes, so that notes from a joined case appear here too. */
+  draft: string | undefined;
+  write: (draft?: string) => void;
   busy: boolean;
   save: Save;
   move: Move;
+  remove: Remove;
   show: (sender: Person) => void;
 }) {
-  // Nothing until somebody writes, so that notes from a joined case appear here too.
-  const [draft, setDraft] = useState<string>();
   const written = draft ?? notes;
   const tooLong = [...written].length > NOTES_LIMIT;
   const name = useId();
@@ -241,9 +264,10 @@ function CaseEntry({
           aria-label={`Status of case ${number}`}
           value={state}
           disabled={busy}
-          onChange={(event) =>
-            void save(number, event.target.value as CaseState, notes)
-          }
+          onChange={async (event) => {
+            const state = event.target.value as CaseState;
+            if (await save(number, state, written)) write();
+          }}
         >
           {stateNames.map(([state, name]) => (
             <option key={state} value={state}>
@@ -280,7 +304,9 @@ function CaseEntry({
           </div>
           <p>{text}</p>
           <details>
-            <summary>Move this message</summary>
+            <summary>
+              {account ? "Move this message" : "Move or delete this message"}
+            </summary>
             <form
               className="filters"
               onSubmit={(event) => {
@@ -312,6 +338,16 @@ function CaseEntry({
                   To a new case
                 </button>
               )}
+              {!account && (
+                <button
+                  type="button"
+                  className="actionButton"
+                  disabled={busy}
+                  onClick={() => remove(number, id)}
+                >
+                  Delete
+                </button>
+              )}
             </form>
           </details>
         </article>
@@ -320,7 +356,7 @@ function CaseEntry({
         className="notes"
         onSubmit={async (event) => {
           event.preventDefault();
-          if (await save(number, state, written)) setDraft(undefined);
+          if (await save(number, state, written)) write();
         }}
       >
         <label>
@@ -330,7 +366,7 @@ function CaseEntry({
             autoComplete="off"
             value={written}
             readOnly={busy}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => write(event.target.value)}
           />
         </label>
         {tooLong && (

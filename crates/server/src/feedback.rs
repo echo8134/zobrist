@@ -6,13 +6,13 @@
 //! day and gets its case on the next one.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, FileTimes, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::ops::Not;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, State};
@@ -279,8 +279,25 @@ fn store_unnamed(feedback: &Feedback, sender: &str, mut record: Record) -> Resul
         ));
     }
     record.day = Some(today);
-    write(&feedback.unnamed_folder(), &random::<8>()?, &record).map_err(|_| NOT_SAVED)?;
+    let folder = feedback.unnamed_folder();
+    let id = random::<8>()?;
+    write(&folder, &id, &record)
+        .and_then(|()| keep_only_the_day(&folder, &id, today))
+        .map_err(|_| NOT_SAVED)?;
     *sent += 1;
+    Ok(())
+}
+
+/// The message says only its day, so its file must not say more.
+fn keep_only_the_day(folder: &Path, id: &str, day: u64) -> io::Result<()> {
+    let start = UNIX_EPOCH + Duration::from_secs(day * DAY);
+    let times = FileTimes::new().set_accessed(start).set_modified(start);
+    OpenOptions::new()
+        .write(true)
+        .open(folder.join(format!("{id}.json")))?
+        .set_times(times)?;
+    #[cfg(unix)]
+    fs::File::open(folder)?.set_times(times)?;
     Ok(())
 }
 
@@ -395,6 +412,10 @@ impl Message {
             ..self.record.clone()
         };
         write(&self.folder, &self.id, &record)
+    }
+
+    pub(super) fn delete(&self) -> io::Result<()> {
+        fs::remove_file(self.folder.join(format!("{}.json", self.id)))
     }
 }
 

@@ -15,6 +15,7 @@ const kinds = {
     "limitsChanged",
     "deleted",
   ],
+  Feedback: ["feedbackDeleted"],
   Email: ["emailsOn", "emailsOff"],
 } satisfies Record<string, LogEntry["kind"][]>;
 
@@ -40,6 +41,8 @@ function described(entry: LogEntry, name: (id: string) => string) {
       return `changed the storage to ${size(entry.freeBytes)} for ${tiers.free}, ${size(entry.plusBytes)} for ${tiers.plus} and ${size(entry.totalBytes)} for all accounts`;
     case "deleted":
       return `deleted the account ${name(entry.account)}`;
+    case "feedbackDeleted":
+      return `deleted a message without a name from case ${entry.case}`;
     case "emailsOn":
       return `turned on emails to ${entry.to}`;
     case "emailsOff":
