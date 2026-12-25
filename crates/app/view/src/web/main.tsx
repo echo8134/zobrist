@@ -41,10 +41,10 @@ import { startWebTheme } from "./theme";
 
 const address = new URLSearchParams(location.search);
 const codeRequested = address.has("access-code");
-/** The frame of the desktop app, until it can take the place of this page. */
-const frameRequested = address.has("frame");
+/** The page with one game, from before the web app had the frame of the desktop app. */
+const oldPageRequested = address.has("old");
 const AppFrame = lazy(() => import("./AppFrame"));
-if (frameRequested) void openBoards().catch(() => {});
+if (!oldPageRequested) void openBoards().catch(() => {});
 const initialError = loginMessage(address.get("login"));
 keepSentGame();
 if (initialError) history.replaceState(null, "", location.pathname);
@@ -223,7 +223,7 @@ function Workspace({
   const dirty = hasChanges(editor);
   useEffect(() => {
     // The frame opens the game on a board of its own.
-    if (frameRequested) return;
+    if (!oldPageRequested) return;
     // Unsaved edits from before a new sign-in come first.
     const game = editor ? undefined : takeSentGame();
     if (game) edit(game);
@@ -315,7 +315,7 @@ function Workspace({
       forget={activity.forget}
     />
   );
-  if (frameRequested)
+  if (!oldPageRequested)
     return (
       <RecordActivity value={activity.record}>
         {question}
