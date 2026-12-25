@@ -268,7 +268,7 @@ impl ChessPosition {
     }
 
     /// The first legal move that is wanted, from some squares to some squares.
-    fn find_move(
+    pub(super) fn find_move(
         &self,
         from: Squares,
         to: Squares,
