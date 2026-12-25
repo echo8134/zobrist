@@ -3,13 +3,17 @@ mod analyses;
 mod diagnostics;
 mod downloads;
 mod editor;
+#[cfg(unix)]
+mod engine;
 mod feedback;
+mod invitations;
 mod log;
 mod mail;
 mod puzzles;
 mod reports;
 mod storage;
 mod tiers;
+mod training;
 mod workos;
 
 use std::fs;

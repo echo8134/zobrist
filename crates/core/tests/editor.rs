@@ -229,7 +229,7 @@ fn game(tags: &str, moves: &str) -> io::Result<Game> {
 #[test]
 fn an_inserted_game_shares_known_moves_and_ends_with_its_citation() -> io::Result<()> {
     let before = "1. e4 c5 2. Nf3 *\n";
-    let after = "1. e4 c5 (1... e5 2. Nf3 {Ada – Ben, Harbor Open 1990, 1-0}) 2. Nf3 *\n";
+    let after = "1. e4 c5 (1... e5 2. Nf3 {Ada – Ben, Harbor Open, 1990.05.01, 1-0}) 2. Nf3 *\n";
     let inserted = game(
         "[Event \"Harbor Open\"]\n[Date \"1990.05.01\"]\n[White \"Ada\"]\n[Black \"Ben\"]\n[Result \"1-0\"]",
         "1. e4 $1 {Best} e5 (1... c5) 2. Nf3 1-0",

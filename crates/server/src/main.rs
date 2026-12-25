@@ -7,6 +7,7 @@ mod analyses;
 mod diagnostics;
 mod downloads;
 mod editor;
+mod engine;
 mod feedback;
 mod log;
 mod mail;
@@ -15,6 +16,7 @@ mod puzzles;
 mod references;
 mod reports;
 mod storage;
+mod training;
 mod web;
 mod workos;
 
@@ -42,6 +44,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use accounts::{Accounts, Collection, User};
 use diagnostics::SaveDiagnostics;
 use downloads::Bucket;
+use engine::{SignIn, TimeLeft};
 use mail::Mail;
 use origin::Origin;
 use reports::Reports;
@@ -62,6 +65,9 @@ struct Arguments {
     /// TCP port to listen on.
     #[arg(long)]
     port: u16,
+    /// Unix socket of the program that runs an engine for the players.
+    #[arg(long, default_value = "/run/zobrist-engine/socket")]
+    engine_socket: PathBuf,
     /// Directory containing the built web client.
     #[arg(long)]
     web: Option<PathBuf>,
@@ -104,19 +110,21 @@ fn router(
         storage.log().clone(),
     );
     let web_errors = reports.web.is_some();
+    let engine = engine::Remote::open(storage.clone(), arguments.engine_socket.clone());
+    let hours = engine.clone();
+    let me = move |Extension(user): Extension<User>, Extension(profile): Extension<Profile>| async move {
+        let active = matches!(profile.account.standing(), Standing::Active { .. });
+        let engine = active.then(|| hours.time_left(&user.id)).flatten();
+        let mut response = Json(Me { profile, engine }).into_response();
+        if web_errors {
+            response
+                .headers_mut()
+                .insert("x-zobrist-web-errors", HeaderValue::from_static("1"));
+        }
+        response
+    };
     let api = Router::new()
-        .route(
-            "/me",
-            get(move |Extension(profile): Extension<Profile>| async move {
-                let mut response = Json(profile).into_response();
-                if web_errors {
-                    response
-                        .headers_mut()
-                        .insert("x-zobrist-web-errors", HeaderValue::from_static("1"));
-                }
-                response
-            }),
-        )
+        .route("/me", get(me))
         .merge(references::routes())
         .merge(downloads::routes(Bucket::beside(&arguments.config)?))
         .merge(analyses::routes(
@@ -124,9 +132,11 @@ fn router(
             arguments.save_diagnostics.clone(),
         ))
         .merge(editor::routes())
+        .merge(training::routes(storage.clone()))
         .merge(feedback::routes(storage.clone(), mail.clone()))
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
+        .merge(engine::routes(engine.clone(), storage.clone()))
         .merge(if accounts.activity {
             activity::routes(storage.clone())
         } else {
@@ -144,7 +154,9 @@ fn router(
             ApiError(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.")
         })
         .layer(middleware::from_fn_with_state(accounts, authenticate));
-    let mut app = auth.nest_service("/api", api);
+    let mut app = auth
+        .nest_service("/api", api)
+        .merge(engine::connection(engine));
     if let Some(directory) = &arguments.web {
         app = app.merge(web::routes(directory)?);
     }
@@ -154,7 +166,17 @@ fn router(
     Ok(app)
 }
 
-/// The answer of `/me`. Only an active account learns which collections it may read.
+/// The answer of `/me`.
+#[derive(Serialize)]
+struct Me {
+    #[serde(flatten)]
+    profile: Profile,
+    /// Only for an active account that has the engine on the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine: Option<TimeLeft>,
+}
+
+/// Only an active account learns which collections it may read.
 #[derive(Clone, Serialize)]
 struct Profile {
     #[serde(flatten)]
@@ -188,6 +210,8 @@ async fn authenticate(
                 Vec::new()
             },
         });
+        let sign_in = SignIn::new(accounts.clone(), request.headers().clone());
+        request.extensions_mut().insert(sign_in);
         request.headers_mut().remove(header::AUTHORIZATION);
         request.headers_mut().remove(header::COOKIE);
         request.headers_mut().remove(workos::NONCE);
