@@ -76,13 +76,11 @@ function Matches({
 }) {
   const {
     id,
-    picture: { revision, fen },
+    picture: { revision },
   } = game;
-  const [page, setPage] = useState(1);
-  /** Only the games that go on with this move. */
-  const [san, setSan] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<DatabasePositionAnswer>();
-  const [problem, setProblem] = useState<string>();
+  const [wanted, setWanted] = useState<Selection>({ san: null, page: 1 });
+  const [found, setFound] = useState<Found>();
+  const { san, page } = wanted;
   useEffect(() => {
     let current = true;
     const query = { game: id, revision, path, san, page };
@@ -95,18 +93,52 @@ function Matches({
         }),
       )
       .then((next) => {
-        if (current) setAnswer(next);
+        if (current) setFound({ san, page, answer: next });
       });
     return () => {
       current = false;
     };
   }, [id, revision, path, san, page]);
-  if (!answer)
+  return (
+    <SearchResult
+      game={game}
+      path={path}
+      wanted={wanted}
+      found={found}
+      select={setWanted}
+      open={open}
+    />
+  );
+}
+
+/** What the player wants to see: a page of all games, or only of those that go on with a move. */
+type Selection = { san: string | null; page: number };
+type Found = Selection & { answer: DatabasePositionAnswer };
+
+export function SearchResult({
+  game,
+  path,
+  wanted: { san, page },
+  found,
+  select,
+  open,
+}: {
+  game: Game;
+  path: string;
+  wanted: Selection;
+  /** The last answer, which can belong to an earlier selection. */
+  found: Found | undefined;
+  select: (selection: Selection) => void;
+  open: (target: DatabaseGameTarget) => void;
+}) {
+  const [problem, setProblem] = useState<string>();
+  if (!found)
     return (
       <p className={text} role="status">
         Searching…
       </p>
     );
+  const { answer } = found;
   if (answer.type === "Refused")
     return (
       <p className={`${text} ${refusal}`} role="alert">
@@ -119,10 +151,7 @@ function Matches({
         No game reaches this position.
       </p>
     );
-  const only = (move: string | null) => {
-    setSan(move);
-    setPage(1);
-  };
+  const only = (move: string | null) => select({ san: move, page: 1 });
   return (
     <>
       {problem && (
@@ -157,13 +186,25 @@ function Matches({
           </button>
         </p>
       )}
-      <GameRows
-        rows={answer.rows}
-        open={({ number, ply }) =>
-          open({ path, number, ply, expectedFen: fen })
-        }
-      />
-      <PageTurner page={page} total={answer.total} turn={setPage} />
+      {found.san === san && found.page === page ? (
+        <>
+          <GameRows
+            rows={answer.rows}
+            open={({ number, ply }) =>
+              open({ path, number, ply, expectedFen: game.picture.fen })
+            }
+          />
+          <PageTurner
+            page={page}
+            total={answer.total}
+            turn={(page) => select({ san, page })}
+          />
+        </>
+      ) : (
+        <p className={text} role="status">
+          Searching…
+        </p>
+      )}
     </>
   );
 }
