@@ -94,11 +94,22 @@ test("a waiting sign-in can be cancelled and a session can be ended", () => {
   expect(button(waiting, "Cancel")).toBeDefined();
   expect(waiting).not.toContain("Sign in with");
   const signedIn = page({
-    zobrist: { state: "SignedIn", name: "Alice", checkAfter: 60 },
+    zobrist: { state: "SignedIn", name: "Alice", tier: null, checkAfter: 60 },
   });
+  expect(signedIn).not.toContain("Plan:");
   expect(signedIn).toContain("Signed in as <bdi>Alice</bdi>");
   expect(button(signedIn, "Sign out")).toBeDefined();
   expect(signedIn).not.toContain("Sign in with");
+});
+
+test.each([
+  ["free", "Plan: Free"],
+  ["plus", "Plan: Plus"],
+] as const)("an account shows its plan %s", (tier, plan) => {
+  const markup = page({
+    zobrist: { state: "SignedIn", name: "Alice", tier, checkAfter: 60 },
+  });
+  expect(markup.replaceAll("<!-- -->", "")).toContain(plan);
 });
 
 test("a sign-in that needs a code asks for it and can be ended", () => {

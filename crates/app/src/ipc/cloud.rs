@@ -23,7 +23,7 @@ use zobrist_core::pgn::{self, Entry};
 
 use super::database_games::Continuation;
 use super::explorer::{ExplorerCounts, ExplorerMove};
-use super::workos::{SecondStep, ZobristAccount};
+use super::workos::{Details, ZobristAccount};
 use super::{GamePicture, GameSource, Games, OpenGame, Response, SharedGames};
 
 /// How long a prepared game waits for the view to accept it, counted from the request.
@@ -386,8 +386,8 @@ struct Account {
     id: String,
     #[serde(default)]
     state: Standing,
-    #[serde(rename = "secondStep")]
-    second_step: Option<SecondStep>,
+    #[serde(flatten)]
+    details: Details,
     collections: Vec<CloudCollection>,
 }
 
@@ -687,9 +687,9 @@ impl CloudState {
             return Err(CloudRefusal::Expired);
         }
         if self.preview.is_none() {
-            self.account.settle(&access.code, account.second_step);
+            self.account.settle(&access.code, account.details);
         }
-        let refusal = match (account.state, account.second_step) {
+        let refusal = match (account.state, account.details.second_step) {
             (Standing::Blocked, _) => Some(CloudRefusal::Blocked),
             (_, Some(_)) => Some(CloudRefusal::SecondStep),
             (Standing::Waiting, None) => Some(CloudRefusal::Waiting),
