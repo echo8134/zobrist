@@ -90,6 +90,8 @@ fn check(bytes: &[u8], sound: &Sound) {
     collection.indexes.push(bytes.to_vec());
     write(&sound.path, &collection.file());
     let mut database = Database::open(&sound.path).expect("a sound database");
+    let checked = database.verify_index();
+    assert!(matches!(checked, Ok(()) | Err(OpenError::Damaged)));
     let page = NonZeroUsize::MIN;
     let sorted = GameQuery {
         players: vec!["a".to_owned()],

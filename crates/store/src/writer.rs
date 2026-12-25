@@ -10,6 +10,7 @@ use std::slice;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use tempfile::TempPath;
 use zobrist_core::game::Game;
 
 use crate::codec::{Decoder, Encoder, damaged};
@@ -23,7 +24,7 @@ use crate::{Database, MAGIC, PendingWrite, StagingDirectory, VERSION, open_direc
 /// Games wait in memory until they have this many bytes, and larger segments stay as they are.
 const SEGMENT: u64 = 64 * 1024 * 1024;
 /// A search replays this many games without a noticeable wait.
-const UNINDEXED: u64 = 128;
+pub(super) const UNINDEXED: u64 = 128;
 /// An index of more games is not written again with the games that follow them.
 const LARGE_INDEX: u64 = 100_000;
 /// Superseded bytes that a file may hold whatever its size.
@@ -549,7 +550,7 @@ impl DatabaseWriter {
         task.check()?;
         let prepared = before_publication();
         task.begin_publication()?;
-        fs::hard_link(path, &self.target)?;
+        publish_new(&path, &self.target)?;
         drop(self.staging);
         directory.sync_all()?;
         Ok(prepared)
@@ -562,6 +563,19 @@ impl DatabaseWriter {
         written.publish()?;
         written.source.file.sync_all()?;
         Ok(self.staging.0.join(STAGED))
+    }
+}
+
+/// Gives a finished file its name in one step. A file that already has the name is kept.
+pub(super) fn publish_new(prepared: &Path, target: &Path) -> io::Result<()> {
+    match fs::hard_link(prepared, target) {
+        // Android refuses every hard link, and some drives have none. The link comes first because
+        // other drives have no rename that keeps an existing file.
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+            let prepared = TempPath::try_from_path(prepared)?;
+            Ok(prepared.persist_noclobber(target)?)
+        }
+        result => result,
     }
 }
 

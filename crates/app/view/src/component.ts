@@ -343,7 +343,7 @@ export type Notices = {
   /** The player wants to train this repertoire. */
   trainRepertoire: { path: string };
   /** The player needs the accounts in User to go on. */
-  connectAccount: { service: "Lichess" };
+  connectAccount: { service: "Lichess" | "Zobrist" };
   /** A game of a file moved in its file or left it. */
   gameFileChanged: ChangedGameFile;
   deletedGame: GameFile;

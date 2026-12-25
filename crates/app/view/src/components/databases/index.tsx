@@ -9,7 +9,12 @@ import {
   openDatabase,
   trainRepertoire,
 } from "./DatabasesPage";
-import { cloudAt, explorerAt, positionSearch } from "./positionSearch";
+import {
+  cloudAt,
+  cloudSession,
+  explorerAt,
+  positionSearch,
+} from "./positionSearch";
 import { TrainingToday } from "./TrainingToday";
 
 export const databases = {
@@ -57,6 +62,7 @@ export const databases = {
   },
   today: TrainingToday,
   hears: {
+    accountsChanged: () => cloudSession.accountsChanged(),
     trainRepertoire: ({ path }) => trainRepertoire(path),
     convertPgn: ({ path }, app) => convertPgn(path, app),
     databaseWritten: ({ path }) => databaseWritten(path),

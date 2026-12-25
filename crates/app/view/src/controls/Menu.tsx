@@ -115,6 +115,19 @@ export function Menu({
     };
   }, [point, submenu?.name]);
 
+  // A button near the edge of its page leaves its menu too little room on one side.
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (point || !element) return;
+    element.style.translate = "";
+    const { left, right } = element.getBoundingClientRect();
+    const page = element.closest("main")?.getBoundingClientRect();
+    const first = page?.left ?? 0;
+    const last = page?.right ?? innerWidth;
+    const shift = Math.max(first - left, Math.min(0, last - right));
+    if (shift) element.style.translate = `${shift}px`;
+  });
+
   useLayoutEffect(() => {
     if (submenu)
       second.current

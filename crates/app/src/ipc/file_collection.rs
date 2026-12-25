@@ -633,12 +633,14 @@ fn pick_conversion(
 }
 
 /// The file name for a database that the player named. It is not taken in the folder.
-fn new_database_name(folder: Option<&Path>, name: &str) -> String {
+pub(super) fn new_database_name(folder: Option<&Path>, name: &str) -> String {
     // Windows refuses these characters, and a slash would lead into another folder.
-    let name = name.replace(
+    let name = name.replace(": ", " - ").replace(
         |letter: char| letter.is_control() || r#"<>:"/\|?*"#.contains(letter),
         "-",
     );
+    // Most systems refuse a file name of more than 255 bytes, which 100 emoji exceed.
+    let name = name[..name.floor_char_boundary(200)].trim();
     let taken = |name: &str| folder.is_some_and(|folder| folder.join(name).exists());
     let mut suggestion = format!("{name}.zobrist");
     let mut number = 2;
@@ -1145,7 +1147,11 @@ mod tests {
         assert_eq!(suggest("Lines copy"), "Lines copy 3.zobrist");
         assert_eq!(
             new_database_name(None, "1.e4 / 1.d4: main? copy"),
-            "1.e4 - 1.d4- main- copy.zobrist"
+            "1.e4 - 1.d4 - main- copy.zobrist"
+        );
+        assert_eq!(
+            new_database_name(None, &"♞".repeat(100)),
+            format!("{}.zobrist", "♞".repeat(66))
         );
         fs::remove_dir_all(folder)
     }

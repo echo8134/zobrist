@@ -18,6 +18,7 @@ use zobrist_store::{
 };
 
 use crate::ipc::drawing::BoardShapes;
+use crate::ipc::file_collection::new_database_name;
 use crate::ipc::local_library::{self, LibraryFolder, plain};
 use crate::ipc::{DatabaseGame, MoveSquares};
 
@@ -429,6 +430,23 @@ pub(in crate::ipc) fn import_chess_com_games(
     })
 }
 
+/// Where a database goes when the player is not asked for a place.
+fn own_folder(directory: &Path) -> io::Result<PathBuf> {
+    if let Some(folder) = LibraryFolder::Databases.destination(directory) {
+        return Ok(folder);
+    }
+    let folder = directory.join("Databases");
+    fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
+pub(super) fn place(directory: &Path, name: &str) -> io::Result<Response> {
+    let folder = own_folder(directory)?;
+    Ok(Response::PlaceNewDatabase {
+        path: folder.join(new_database_name(Some(&folder), name)),
+    })
+}
+
 /// The first game creates the collection and lists it in Files as My games. A later import
 /// requires the same games in the same order. Only an interrupted first registration
 /// can be completed without a matching entry in Files.
@@ -463,7 +481,7 @@ fn add_online_games(
     {
         (entry.path.clone(), entry.registering)
     } else {
-        let folder = new_databases(directory)?;
+        let folder = own_folder(directory)?;
         let free = (1..100)
             .map(|number| match number {
                 1 => folder.join(format!("{provider} {username}.zobrist")),
@@ -521,16 +539,6 @@ fn add_online_games(
     Ok((collection, report))
 }
 
-/// The folder for a collection that the app creates by itself.
-fn new_databases(directory: &Path) -> io::Result<PathBuf> {
-    if let Some(folder) = LibraryFolder::Databases.destination(directory) {
-        return Ok(folder);
-    }
-    let folder = directory.join("Databases");
-    fs::create_dir_all(&folder)?;
-    Ok(folder)
-}
-
 /// Copies a cited game into the player's collection Reference Games, unless it has the game.
 /// The first game creates the collection. Returns its path.
 pub(in crate::ipc) fn keep_reference(directory: &Path, game: Game) -> io::Result<PathBuf> {
@@ -541,7 +549,7 @@ pub(in crate::ipc) fn keep_reference(directory: &Path, game: Game) -> io::Result
         .find(|path| path.file_name() == Some(NAME.as_ref()) && path.is_file());
     let path = match listed {
         Some(path) => path,
-        None => new_databases(directory)?.join(NAME),
+        None => own_folder(directory)?.join(NAME),
     };
     if !path.try_exists()? {
         let card = Some(CollectionCard::reference());

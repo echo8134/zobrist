@@ -9,6 +9,9 @@ const tileSections = "main:not([hidden]) > div > div > section[aria-label]";
 
 export const tile = (name: string, app: WebdriverIO.Browser = browser) =>
   app.$(`main:not([hidden]) > div > div > section[aria-label="${name}"]`);
+/** The first button of a tile. It is the handle at the top edge until the pointer is on it. */
+export const handleOf = (name: string) =>
+  `main:not([hidden]) > div > div > section[aria-label="${name}"] > div:last-child > button:first-child`;
 export const title = (name: string, app: WebdriverIO.Browser = browser) =>
   app.$(
     `main:not([hidden]) button[aria-haspopup="menu"][aria-label="${name}"]`,

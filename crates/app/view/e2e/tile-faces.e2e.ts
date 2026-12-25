@@ -177,7 +177,7 @@ describe("the faces in their tiles", function () {
   /**
    * What is cut off in a tile: a control or a text that comes closer than 8 pixels to a side
    * of the tile, that lies outside the tile or outside the control around it, or that a box
-   * clips at a side, or that lies under the close control of the tile. What scrolls inside
+   * clips at a side, or a control whose middle lies under the handle. What scrolls inside
    * the tile may lie above or below the part that shows, as long as that part is high enough
    * to show it whole.
    */
@@ -187,8 +187,8 @@ describe("the faces in their tiles", function () {
       `const tile = document.querySelector('main section[aria-label="' + arguments[0] + '"]');
       const box = tile.getBoundingClientRect();
       const found = new Set();
-      const close = tile.querySelector('[aria-label="Close ' + arguments[0] + '"]');
-      const corner = close.getBoundingClientRect();
+      const buttons = tile.querySelector('[aria-label="Close ' + arguments[0] + '"]').parentElement;
+      const handle = buttons.firstElementChild.getBoundingClientRect();
       const scrollerOf = (element) => {
         for (let each = element; each && each !== tile; each = each.parentElement)
           if (["auto", "scroll"].includes(getComputedStyle(each).overflowY) && each.localName !== "textarea") return each;
@@ -204,11 +204,11 @@ describe("the faces in their tiles", function () {
           found.add(what + " lies outside the tile");
         if (scroller && scroller.clientHeight < Math.floor(rect.height))
           found.add(what + " is higher than the part that scrolls");
-        const shown = scroller ? scroller.getBoundingClientRect() : box;
-        if (element !== close && !close.contains(element) &&
-            rect.left < corner.right && rect.right > corner.left &&
-            Math.max(rect.top, shown.top) < corner.bottom && Math.min(rect.bottom, shown.bottom) > corner.top)
-          found.add(what + " lies under the close control of the tile");
+        const middle = { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
+        if (!buttons.contains(element) &&
+            middle.x > handle.left && middle.x < handle.right &&
+            middle.y > handle.top && middle.y < handle.bottom)
+          found.add(what + " lies under the handle of the tile");
       };
       for (const control of tile.querySelectorAll("button, textarea, input, select, output, table"))
         check(control.getAttribute("aria-label") ?? control.textContent, control.getBoundingClientRect(), control);
@@ -288,7 +288,6 @@ describe("the faces in their tiles", function () {
     await expect(
       app.$("main:not([hidden]) li").$("span=Default"),
     ).toBeDisplayed();
-    await app.$("header").$("aria/Collapse the icon bar").click();
     await app.$("header").$("aria/New board").click();
   });
 

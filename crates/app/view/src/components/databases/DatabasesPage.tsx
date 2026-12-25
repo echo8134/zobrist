@@ -22,6 +22,7 @@ import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuer
 import type { DatabaseVariation } from "../../generated/DatabaseVariation";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { GameOrigin } from "../../generated/GameOrigin";
+import type { LichessStudy } from "../../generated/LichessStudy";
 import type { OpeningLine } from "../../generated/OpeningLine";
 import type { Side } from "../../generated/Side";
 import type { TagEdit } from "../../generated/TagEdit";
@@ -43,7 +44,7 @@ import {
   isRepertoireFor,
   Library,
 } from "./Library";
-import { useLichessStudies } from "./LichessStudies";
+import { type StudyImport, useLichessStudies } from "./LichessStudies";
 import { PgnProgress } from "./PgnProgress";
 import { RepertoireTraining } from "./RepertoireTraining";
 
@@ -90,6 +91,8 @@ type Kept = {
   selected: Selection | null;
   error: { source: "Import" | "Page"; message: string } | null;
   activity: "Ready" | "Busy" | { source: string; destination: string };
+  /** The latest study that was saved without asking for a place. */
+  study: StudyImport | null;
   /** The repertoire that another page asked to train, until its page takes it. */
   toTrain: string | null;
 };
@@ -105,6 +108,7 @@ let kept: Kept = {
   selected: null,
   error: null,
   activity: "Ready",
+  study: null,
   toTrain: null,
 };
 const listeners = new Set<() => void>();
@@ -192,7 +196,7 @@ export function convertPgn(path: string, app: PageApp) {
   app.showPage();
   if (kept.activity !== "Ready") return;
   run(() =>
-    save({ type: "ImportDatabase", source: path }, app, undefined, path),
+    save({ type: "ImportDatabase", source: path }, app, { source: path }),
   );
 }
 
@@ -439,8 +443,13 @@ export function DatabasesPage({
   const online = useLichessStudies({
     active: active && !repertoire,
     busy,
-    onImport: (name, id) =>
-      run(() => save({ type: "ImportLichessStudy", name, id }, app)),
+    latest: state.study,
+    onImport: (account, study) => run(() => importStudy(account, study)),
+    onChoosePlace: (name, { id, name: title }) =>
+      run(() =>
+        save({ type: "ImportLichessStudy", name, id }, app, { name: title }),
+      ),
+    onOpen: (path) => openCollection(app, path),
   });
   const [chessBase, setChessBase] = useState<Choice>();
   const [archive, setArchive] = useState<Archive | null>(null);
@@ -570,6 +579,7 @@ export function DatabasesPage({
             save(
               { type: "ImportDatabase", source: archive.source, member },
               app,
+              {},
               () => setArchive(null),
             ),
           );
@@ -756,15 +766,34 @@ type ImportSource =
       "destination"
     >;
 
+/** Saves a study in the library under its own name and leaves the player on Files. */
+async function importStudy(account: string, { id, name }: LichessStudy) {
+  keep({ study: { kind: "Importing", name }, error: null });
+  try {
+    const { path: destination } = await ask({ type: "PlaceNewDatabase", name });
+    keep({ activity: { source: "Lichess", destination } });
+    const { entries, path, games } = await ask({
+      type: "ImportLichessStudy",
+      name: account,
+      id,
+      destination,
+    });
+    keep({ entries, study: { kind: "Saved", name, path, games } });
+  } catch (cause) {
+    keep({ study: { kind: "Failed", name, message: errorText(cause) } });
+  }
+}
+
 async function save(
   request: ImportSource,
   app: PageApp,
+  /** What names the suggested database: a PGN file or a title. */
+  suggestion: { source?: string; name?: string } = {},
   onStart?: () => void,
-  namesake?: string,
 ) {
   const { path: destination } = await ask({
     type: "PickNewDatabasePath",
-    ...(namesake !== undefined && { source: namesake }),
+    ...suggestion,
   });
   if (!destination) return;
   onStart?.();

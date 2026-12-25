@@ -164,6 +164,7 @@ function draw() {
         return view.shown ? "Cloud listens" : "Cloud rests";
       },
       account: <button type="submit">Sign out</button>,
+      feedback: null,
       theme: "System",
       setTheme,
     });

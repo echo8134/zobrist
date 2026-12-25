@@ -49,6 +49,7 @@ import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type Listed, PageArea } from "./PageArea";
 import { usePaneChanges } from "./PaneChanges";
+import { sidebarOpensAtStart } from "./SidebarSettings";
 import { SplitPicker } from "./SplitPicker";
 import { copyTiles, useTiles } from "./TileLayer";
 import { type DropTarget, TopBar } from "./TopBar";
@@ -163,7 +164,7 @@ export function Frame() {
     game: number;
     discard: () => void;
   }>();
-  const [iconBarOpen, setIconBarOpen] = useState(true);
+  const [iconBarOpen, setIconBarOpen] = useState(sidebarOpensAtStart);
   const [recording, setRecording] = useState(noSteps);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
