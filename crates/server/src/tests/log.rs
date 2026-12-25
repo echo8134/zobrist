@@ -25,7 +25,7 @@ impl Preview {
     }
 
     /// The entries without their times, newest first.
-    async fn logged(&self) -> Vec<Value> {
+    pub(super) async fn logged(&self) -> Vec<Value> {
         let mut entries = self.log().await["entries"].as_array().unwrap().clone();
         for entry in &mut entries {
             entry.as_object_mut().unwrap().remove("time").unwrap();
@@ -42,7 +42,7 @@ impl Preview {
         self.api(request, status).await;
     }
 
-    fn log_folder(&self) -> PathBuf {
+    pub(super) fn log_folder(&self) -> PathBuf {
         self.directory
             .path()
             .join("config.json.analyses")

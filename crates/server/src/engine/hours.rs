@@ -1,4 +1,5 @@
-//! How long each account may use the engine in a month, and how long all of them together.
+//! The time that each account has left for the engine, and how long all of them together may use it
+//! in a month.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,6 +15,8 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Duration, Instant, sleep_until, timeout, timeout_at};
 use zobrist_engine::remote::Reason;
 
+use super::TimeLeft;
+use crate::log::Event;
 use crate::storage::Storage;
 
 /// Lies beside the folders of the accounts. An older version of the server leaves it alone.
@@ -31,7 +34,6 @@ struct Stored {
     book: Book,
 }
 
-/// What an administrator allowed, and what was used of it.
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Book {
@@ -40,15 +42,8 @@ pub(super) struct Book {
     /// What they used. An account that is deleted gives nothing of it back.
     used_seconds: u64,
     month: Month,
-    accounts: BTreeMap<String, Allowance>,
-}
-
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Allowance {
-    /// What the account may use in a month. Without any it does not have the engine.
-    seconds: u64,
-    used_seconds: u64,
+    /// The balance of each account that has the engine. It stays here when it is used up.
+    accounts: BTreeMap<String, TimeLeft>,
 }
 
 /// The month that the used time belongs to, such as `2026-12`.
@@ -91,30 +86,14 @@ impl TryFrom<String> for Month {
 }
 
 impl Book {
-    /// Begins a new month. A clock that goes back gives no used time back. An account that no
-    /// longer exists keeps its entry until then, so that it cannot come back for its hours.
+    /// Begins a new month and forgets the accounts that no longer exist. A clock that goes back
+    /// gives no used time back.
     fn turn(&mut self, month: Month, storage: &Storage) {
         if month > self.month {
             self.month = month;
             self.used_seconds = 0;
-            self.accounts.retain(|id, _| storage.account(id).is_some());
-            for account in self.accounts.values_mut() {
-                account.used_seconds = 0;
-            }
         }
-        self.accounts
-            .retain(|_, account| account.seconds > 0 || account.used_seconds > 0);
-    }
-
-    fn left(&self, account: &str) -> Result<u64, Reason> {
-        let own = self.accounts.get(account).copied().unwrap_or_default();
-        let own = own.seconds.saturating_sub(own.used_seconds);
-        let shared = self.shared_seconds.saturating_sub(self.used_seconds);
-        match (own, shared) {
-            (0, _) => Err(Reason::Hours),
-            (_, 0) => Err(Reason::SharedHours),
-            _ => Ok(own.min(shared)),
-        }
+        self.accounts.retain(|id, _| storage.account(id).is_some());
     }
 }
 
@@ -146,15 +125,18 @@ impl Hours {
             }),
             Err(_) => None,
         };
-        let last_month = book.as_ref().is_some_and(|book| book.month < Month::now());
+        let forget = book.as_ref().is_some_and(|book| {
+            let mut accounts = book.accounts.keys();
+            accounts.any(|id| storage.account(id).is_none())
+        });
         let hours = Self(Arc::new(Shared {
             path,
             storage,
             file: Mutex::default(),
             book: Mutex::new(book),
         }));
-        if last_month {
-            // Forgets deleted accounts. If that fails, the next analysis does it.
+        if forget {
+            // If this fails, the next analysis does it.
             hours.change(|_| Ok(())).ok();
         }
         hours
@@ -200,33 +182,55 @@ impl Hours {
         Ok(())
     }
 
-    pub(super) fn share(&self, seconds: u64) -> Result<(), Reason> {
+    pub(super) fn share(&self, by: &str, seconds: u64) -> Result<(), Reason> {
         self.change(|book| {
+            if seconds != book.shared_seconds {
+                self.log(by, Event::EngineLimitChanged { seconds })?;
+            }
             book.shared_seconds = seconds;
             Ok(())
         })
     }
 
-    pub(super) fn allow(&self, account: String, seconds: u64) -> Result<(), Reason> {
+    /// Adds time to the balance of an account, or takes some back. Taking back all of it takes the
+    /// engine away too.
+    pub(super) fn credit(&self, by: &str, account: String, seconds: i64) -> Result<(), Reason> {
         self.change(|book| {
-            book.accounts.entry(account).or_default().seconds = seconds;
+            let before = book.accounts.remove(&account);
+            let from = before.map_or(0, |balance| balance.seconds_left);
+            let to = from.saturating_add_signed(seconds);
+            let after = (to > 0).then_some(TimeLeft { seconds_left: to });
+            if before != after {
+                let account = account.clone();
+                self.log(by, Event::EngineTimeChanged { account, from, to })?;
+            }
+            book.accounts
+                .extend(after.map(|balance| (account, balance)));
             Ok(())
         })
     }
 
-    /// The seconds that an account has left, if it has the engine at all.
-    pub(super) fn left(&self, account: &str) -> Option<u64> {
-        let book = self.book()?;
-        let has_engine = book.accounts.get(account)?.seconds > 0;
-        has_engine.then(|| book.left(account).unwrap_or(0))
+    fn log(&self, by: &str, event: Event) -> Result<(), Reason> {
+        let log = self.0.storage.log();
+        log.add(by, event).map_err(|_| Reason::Unavailable)
+    }
+
+    /// The balance of an account, if it has the engine.
+    pub(super) fn left(&self, account: &str) -> Option<TimeLeft> {
+        self.stored().as_ref()?.accounts.get(account).copied()
     }
 
     /// Writes down the next minute as used, or less if there is not that much left.
     fn take(&self, account: &str) -> Result<u64, Reason> {
         self.change(|book| {
-            let seconds = book.left(account)?.min(PIECE);
-            let account = book.accounts.get_mut(account).ok_or(Reason::Hours)?;
-            account.used_seconds += seconds;
+            let balance = book.accounts.get_mut(account).ok_or(Reason::Hours)?;
+            let shared = book.shared_seconds.saturating_sub(book.used_seconds);
+            let seconds = match (balance.seconds_left, shared) {
+                (0, _) => return Err(Reason::Hours),
+                (_, 0) => return Err(Reason::SharedHours),
+                (own, shared) => own.min(shared).min(PIECE),
+            };
+            balance.seconds_left -= seconds;
             book.used_seconds += seconds;
             Ok(seconds)
         })
@@ -235,11 +239,14 @@ impl Hours {
     /// Replaces the time that was taken for an analysis by the time that it used.
     fn settle(&self, account: &str, taken: u64, used: u64) -> Result<(), Reason> {
         self.change(|book| {
-            let account = book.accounts.get_mut(account).ok_or(Reason::Hours)?;
-            // A new month has forgotten what was taken before it.
-            let rest = taken.saturating_sub(used).min(account.used_seconds);
+            let rest = taken.saturating_sub(used);
             let more = used.saturating_sub(taken);
-            account.used_seconds = account.used_seconds - rest + more;
+            // An account that lost the engine meanwhile gets nothing back.
+            if let Some(balance) = book.accounts.get_mut(account) {
+                let left = balance.seconds_left.saturating_add(rest);
+                balance.seconds_left = left.saturating_sub(more);
+            }
+            // A new month has forgotten what was taken before it.
             book.used_seconds = book.used_seconds.saturating_sub(rest) + more;
             Ok(())
         })
@@ -286,10 +293,11 @@ impl Meter {
         }
     }
 
-    /// The seconds that the account has for this analysis, if nothing else ends it before.
+    /// What the account had left at the start.
     pub(super) fn seconds(&self) -> u64 {
-        let left = self.hours.left(&self.account).unwrap_or(0);
-        self.taken.saturating_add(left)
+        let left = self.hours.left(&self.account);
+        self.taken
+            .saturating_add(left.map_or(0, |balance| balance.seconds_left))
     }
 
     /// When the time that was taken so far is over.

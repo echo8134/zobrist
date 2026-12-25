@@ -15,7 +15,7 @@ use axum::extract::{Path as RoutePath, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post, put};
+use axum::routing::{any, get, post};
 use axum::{Extension, Json, Router};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -83,7 +83,8 @@ impl SignIn {
     }
 }
 
-#[derive(Serialize)]
+/// The balance of an account.
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TimeLeft {
     seconds_left: u64,
@@ -158,10 +159,9 @@ impl Remote {
         self.0.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What an account has left this month, if it has the engine.
+    /// What an account has left, if it has the engine.
     pub(super) fn time_left(&self, account: &str) -> Option<TimeLeft> {
-        let seconds_left = self.0.hours.left(account)?;
-        Some(TimeLeft { seconds_left })
+        self.0.hours.left(account)
     }
 
     fn issue(&self, account: String, sign_in: SignIn) -> Option<String> {
@@ -385,7 +385,7 @@ async fn send(socket: &mut WebSocket, answer: &Answer) -> Option<()> {
 pub(super) fn routes(remote: Remote, storage: Storage) -> Router {
     Router::new()
         .route("/admin/engine", get(overview).put(share))
-        .route("/admin/engine/accounts/{id}", put(allow))
+        .route("/admin/engine/accounts/{id}", post(credit))
         .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
         .route("/engine", post(ticket))
         .with_state(remote)
@@ -442,8 +442,9 @@ struct Share {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Allow {
-    seconds: u64,
+struct Credit {
+    /// Below zero to take time back.
+    seconds: i64,
 }
 
 async fn overview(State(remote): State<Remote>) -> Result<Json<Book>, ApiError> {
@@ -452,27 +453,29 @@ async fn overview(State(remote): State<Remote>) -> Result<Json<Book>, ApiError> 
 
 async fn share(
     State(remote): State<Remote>,
+    Extension(user): Extension<User>,
     share: Result<Json<Share>, JsonRejection>,
 ) -> Result<Json<Book>, ApiError> {
     let Json(share) = share.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
-        .change(move |hours| hours.share(share.shared_seconds))
+        .change(move |hours| hours.share(&user.id, share.shared_seconds))
         .await
 }
 
-async fn allow(
+async fn credit(
     State(remote): State<Remote>,
     Extension(storage): Extension<Storage>,
+    Extension(user): Extension<User>,
     id: Result<RoutePath<String>, PathRejection>,
-    allow: Result<Json<Allow>, JsonRejection>,
+    credit: Result<Json<Credit>, JsonRejection>,
 ) -> Result<Json<Book>, ApiError> {
     let account = id
         .ok()
         .and_then(|RoutePath(id)| storage.account(&id).map(|_| id))
         .ok_or(ApiError(StatusCode::NOT_FOUND, "Account not found."))?;
-    let Json(allow) = allow.map_err(|error| ApiError(error.status(), INVALID))?;
+    let Json(credit) = credit.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
-        .change(move |hours| hours.allow(account, allow.seconds))
+        .change(move |hours| hours.credit(&user.id, account, credit.seconds))
         .await
 }
 

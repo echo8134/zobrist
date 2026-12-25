@@ -63,6 +63,16 @@ pub(super) enum Event {
         to: String,
     },
     EmailsOff,
+    /// In seconds. An account whose time was taken back to zero no longer has the engine.
+    EngineTimeChanged {
+        account: String,
+        from: u64,
+        to: u64,
+    },
+    /// What all accounts together may use in a month.
+    EngineLimitChanged {
+        seconds: u64,
+    },
 }
 
 /// Names its accounts by ID only, so the log always shows their current name and address.
@@ -81,13 +91,15 @@ impl Entry {
             Event::Activated { account, .. }
             | Event::Blocked { account }
             | Event::StorageChanged { account, .. }
-            | Event::TierChanged { account, .. } => Some(account.as_str()),
+            | Event::TierChanged { account, .. }
+            | Event::EngineTimeChanged { account, .. } => Some(account.as_str()),
             Event::SignedUp
             | Event::SignedIn
             | Event::Invited { .. }
             | Event::Uninvited { .. }
             | Event::EmailsOn { .. }
-            | Event::EmailsOff => None,
+            | Event::EmailsOff
+            | Event::EngineLimitChanged { .. } => None,
         };
         about.into_iter().chain([self.by.as_str()])
     }

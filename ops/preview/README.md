@@ -290,16 +290,18 @@ and restart the server, which joins the group only at its start.
 
 An administrator reads the hours with `GET /api/admin/engine`.
 `{"sharedSeconds":36000}` sent to `PUT /api/admin/engine` sets what all accounts
-together may use in a month (UTC). `{"seconds":3600}` sent to
-`PUT /api/admin/engine/accounts/ID` sets it for one account, and `0` takes the
-engine away within 30 seconds. Both start at 0.
+together may use in a month (UTC). Each account also has a balance, which does not
+end with the month. `{"seconds":3600}` sent to `POST /api/admin/engine/accounts/ID`
+adds an hour to it, and a number below zero takes time back. Taking back all of it
+takes the engine away within 30 seconds. Both start at 0, and the log names every
+change.
 
-The server keeps the granted and the used time in `preview.json.analyses/engine.json`.
+The server keeps the balances and the used time in `preview.json.analyses/engine.json`.
 If that file is damaged, nobody has the engine, and the server neither changes
 nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
-used before it, so check the hours after every restore. A deleted account
-leaves the file with the first change or start in the next month.
+used before it, so check the balances after every restore. A deleted account
+leaves the file with the next change or start.
 
 ## Guest layout and startup
 
