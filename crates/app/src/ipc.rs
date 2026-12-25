@@ -1099,6 +1099,8 @@ pub enum Response {
     OpenPgnText {
         /// Absent when the text contains no game.
         opened: Option<OpenedGame>,
+        /// How many games the text holds after the opened one.
+        further: usize,
     },
     /// The fetched game or the reason it could not be opened.
     OpenGameLink {
@@ -1391,6 +1393,8 @@ pub enum Response {
     },
     /// The published and registered PGN import.
     ImportDatabase(DatabaseImport),
+    /// The published and registered games of a pasted text.
+    ImportPgnText(DatabaseImport),
     /// A verified CBH or 2CBH import and its audit report.
     ImportChessBase {
         /// The registered collections after the import.
@@ -1999,29 +2003,39 @@ impl Games {
         number
     }
 
-    fn open_pgn(&mut self, text: &str) -> Option<OpenedGame> {
+    fn open_pgn_text(&mut self, text: &str) -> Response {
+        let (opened, further) = self.open_pgn(text);
+        Response::OpenPgnText { opened, further }
+    }
+
+    /// Opens the first game of the text and counts the games after it.
+    fn open_pgn(&mut self, text: &str) -> (Option<OpenedGame>, usize) {
         let mut first = None;
-        pgn::read_games(text.as_bytes(), |entry| {
-            if first.is_none()
-                && let Entry::Game { game, problem, .. } = entry
-            {
-                first = Some((game, problem));
+        let mut further = 0;
+        let read = pgn::read_games(text.as_bytes(), |entry| {
+            if let Entry::Game { game, problem, .. } = entry {
+                if first.is_none() {
+                    first = Some((game, problem));
+                } else {
+                    further += 1;
+                }
             }
-        })
-        .ok()?;
-        let (game, problem) = first?;
-        let problem = problem.map(|problem| {
-            let moves = game.counts().main_line_moves;
-            let noun = if moves == 1 { "move" } else { "moves" };
-            format!("{}, {moves} {noun} kept", problem.reason)
         });
-        let source = GameSource::copy_of(&game);
-        let (game, picture) = self.open(*game, source);
-        Some(OpenedGame {
-            game,
-            picture,
-            problem,
-        })
+        let opened = first.filter(|_| read.is_ok()).map(|(game, problem)| {
+            let problem = problem.map(|problem| {
+                let moves = game.counts().main_line_moves;
+                let noun = if moves == 1 { "move" } else { "moves" };
+                format!("{}, {moves} {noun} kept", problem.reason)
+            });
+            let source = GameSource::copy_of(&game);
+            let (game, picture) = self.open(*game, source);
+            OpenedGame {
+                game,
+                picture,
+                problem,
+            }
+        });
+        (opened, further)
     }
 
     fn edit<T>(
@@ -2099,9 +2113,7 @@ impl Games {
                 draft: input.describe(),
             },
             Request::SetStartPosition { game, fen } => self.set_start_position(game, fen),
-            Request::OpenPgnText { text } => Response::OpenPgnText {
-                opened: self.open_pgn(&text),
-            },
+            Request::OpenPgnText { text } => self.open_pgn_text(&text),
             Request::OpenGameLink { link } => return open_game_link(link),
             Request::OpenDatabaseGame(target) => return target.open(),
             Request::AddDatabaseVariation(line) => return line.insert(self),

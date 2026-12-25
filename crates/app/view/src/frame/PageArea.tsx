@@ -14,6 +14,7 @@ import { openSetup } from "../board/positionSetup";
 import {
   type Change,
   openTab,
+  pastedText,
   type Tab,
   type TabKey,
   tabName,
@@ -192,13 +193,14 @@ function PasteForm({ change, close, visible }: FormProps) {
   const foreground = useForeground(visible);
   const [refused, submit, pending] = useActionState(async () => {
     foreground.current = true;
-    const { opened } = await ask({ type: "OpenPgnText", text });
+    const { opened, further } = await ask({ type: "OpenPgnText", text });
     if (opened === null) return true;
     change({
       type: "openTab",
       game: opened.game,
       picture: opened.picture,
       openingProblem: opened.problem,
+      pasted: pastedText(text, further),
       background: !foreground.current,
     });
     if (foreground.current) close();

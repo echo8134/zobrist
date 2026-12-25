@@ -47,6 +47,7 @@ import { GameDataForm } from "./GameDataForm";
 import { GuessMoves } from "./GuessMoves";
 import { MiniSelection } from "./MiniSelection";
 import { placeToAskFor } from "./moveNavigation";
+import { PastedGames } from "./PastedGames";
 import { GameNavigation } from "./PlayerBoard";
 import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
@@ -541,6 +542,14 @@ export function BoardPage({
             {tab.gameData === "closed" && saveMessage}
             {openingMessage}
             {liveMessage}
+            {tab.pasted && (
+              <PastedGames
+                tab={tab}
+                pasted={tab.pasted}
+                change={change}
+                app={app}
+              />
+            )}
             {tab.opponent && (
               <EnginePlayBar
                 tab={tab}

@@ -24,7 +24,10 @@ enum Task {
 impl Task {
     fn started_by(request: &DesktopRequest) -> Option<Self> {
         Some(match request {
-            DesktopRequest::Databases(DatabaseRequest::ImportDatabase { destination, .. })
+            DesktopRequest::Databases(
+                DatabaseRequest::ImportDatabase { destination, .. }
+                | DatabaseRequest::ImportPgnText { destination, .. },
+            )
             | DesktopRequest::Account(AccountRequest::ImportLichessStudy { destination, .. }) => {
                 Self::Pgn(destination.clone())
             }

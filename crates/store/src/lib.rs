@@ -106,7 +106,7 @@ pub use annotations::{AnnotationKind, AnnotationQuery};
 pub use game_set::GameSet;
 pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
-    import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
+    import_pgn_for_task, import_pgn_text_for_task, problem_line, read_pgn_entries, zip_pgns,
 };
 pub use material::{BishopSquares, MaterialQuery, SideMaterial};
 pub use names::{NameColumn, NameKind, NameList, NameQuery, NameRow};
