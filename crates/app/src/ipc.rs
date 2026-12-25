@@ -5,6 +5,7 @@
 
 mod accounts;
 mod analysis;
+mod assistant;
 mod board_appearance;
 mod broadcasts;
 mod database_collection;
@@ -15,6 +16,7 @@ mod engines;
 mod explorer;
 mod file_collection;
 mod game_file;
+mod key_store;
 mod local_library;
 mod long_tasks;
 mod pgn_file;
@@ -31,6 +33,10 @@ pub use analysis::{
     AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, EngineGameAction,
     EngineGameAnswer, GameReview, GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest,
     GuessStep, GuessVerdict, LiveAnalysis, LiveQuery, NewEngineGame, ReviewAction, VariationAnswer,
+};
+pub use assistant::{
+    AnswerState, AssistantAction, AssistantConnection, AssistantExchange, AssistantModel,
+    AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -122,6 +128,8 @@ pub enum DesktopRequest {
     Databases(DatabaseRequest),
     /// Requests about the player's Zobrist Cloud collections.
     Cloud(CloudRequest),
+    /// Requests about the player's own language model.
+    Assistant(AssistantRequest),
 }
 
 /// What the view can ask for.
@@ -680,6 +688,11 @@ wire_symbols! {
 #[serde(tag = "type")]
 #[ts(export)]
 pub enum Response {
+    /// The Assistant after an action.
+    Assistant {
+        /// Everything its window shows.
+        assistant: AssistantSnapshot,
+    },
     /// Available events in broadcast order.
     ListBroadcasts {
         /// Live or recent tournaments.

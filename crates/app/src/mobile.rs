@@ -5,7 +5,7 @@
 use tauri::{Manager as _, WebviewWindowBuilder};
 
 use crate::answer_requests;
-use crate::ipc::{AccountConnection, CloudState, SharedGames, ZobristAccount};
+use crate::ipc::{AccountConnection, AssistantState, CloudState, SharedGames, ZobristAccount};
 
 #[tauri::mobile_entry_point]
 #[expect(
@@ -17,6 +17,7 @@ fn start() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AccountConnection::default())
         .manage(ZobristAccount::from_environment())
+        .manage(AssistantState::default())
         .manage(CloudState::new(None))
         .setup(|app| {
             let directory = app.path().app_local_data_dir()?;
