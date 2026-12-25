@@ -1168,7 +1168,7 @@ mod tests {
         else {
             unreachable!()
         };
-        assert!(before.can_undo && before.can_redo);
+        assert!(before.editor.can_undo && before.editor.can_redo);
         let start = ask(
             json!({"type":"Analysis","game":game,"generation":1,"action":"Start","line_count":2}),
         )?;
@@ -1199,7 +1199,7 @@ mod tests {
         else {
             unreachable!()
         };
-        assert_eq!(redone.start_comments, ["Redo me"]);
+        assert_eq!(redone.editor.start_comments, ["Redo me"]);
         edit(Request::CloseGame { game })?;
         fs::remove_dir_all(directory)
     }

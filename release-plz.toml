@@ -43,6 +43,10 @@ name = "zobrist-browser"
 git_only = false
 
 [[package]]
+name = "zobrist-board"
+git_only = false
+
+[[package]]
 name = "zobrist-stockfish"
 git_only = false
 
