@@ -38,7 +38,10 @@ async function until<T>(
   read: () => Promise<T | undefined | false>,
 ): Promise<T> {
   let problem: unknown;
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  // Reading the screen of the system takes seconds. The whole check has ten minutes, and without
+  // this end it would stop before it can say what it waited for.
+  const end = Date.now() + 2 * 60_000;
+  for (let attempt = 0; attempt < 120 && Date.now() < end; attempt += 1) {
     try {
       const value = await read();
       if (value) return value;
