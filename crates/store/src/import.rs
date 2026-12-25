@@ -234,6 +234,20 @@ pub fn import_pgn_for_task<T>(
     import.finish(before_publication)
 }
 
+/// Imports PGN text under the same rules as [`import_pgn_for_task`] imports a file.
+pub fn import_pgn_text_for_task<T>(
+    text: &str,
+    destination: &Path,
+    task: &PendingWrite,
+    before_publication: impl FnOnce() -> T,
+) -> Result<(PgnReport, T), ImportError> {
+    let mut import = StagedPgn::new(destination, task, |_| Ok(()))?;
+    read_pgn_entries(text.as_bytes(), ImportError::Read, |entry| {
+        import.push(&entry)
+    })?;
+    import.finish(before_publication)
+}
+
 /// Imports an in-memory PGN export. Leaves out a complete game whose start position is not legal
 /// or whose variant is not supported, and tells `diagnostics` like [`import_pgn`]. Refuses the
 /// whole export if a game is damaged or cut off, or if no game remains.

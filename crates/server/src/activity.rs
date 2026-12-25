@@ -183,6 +183,7 @@ enum Page {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum Button {
+    AnalyseGame,
     EngineAnalysis,
     FewerLines,
     FlipBoard,
