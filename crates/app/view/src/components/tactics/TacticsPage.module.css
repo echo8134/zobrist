@@ -45,9 +45,13 @@
   border-bottom: 1px solid var(--list-line-color);
 }
 .packages strong {
-  flex: 0 0 110px;
+  flex: 0 0 140px;
   font-weight: var(--top-bar-name-weight);
   font-variant-numeric: tabular-nums;
+}
+.packages [role="status"] {
+  flex: 1 1 210px;
+  white-space: nowrap;
 }
 .size {
   flex: 1 1 150px;
