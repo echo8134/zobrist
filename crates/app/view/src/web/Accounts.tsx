@@ -3,14 +3,16 @@ import {
   type Account,
   type AccountDecision,
   type Client,
-  type Invited,
+  type Invitation,
   message,
+  type PlanLimits,
   type Register,
   type Tier,
 } from "./api";
 import { SignUps } from "./SignUps";
 
 const KILOBYTE = 1024;
+const MEGABYTE = KILOBYTE ** 2;
 const GIGABYTE = KILOBYTE ** 3;
 const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 
@@ -150,6 +152,13 @@ export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
             invite={(invited) => void change(api.invite(invited))}
             uninvite={(email) => void change(api.uninvite(email))}
           />
+          <StorageByPlan
+            // A new answer of the server replaces what was typed.
+            key={`${register.freeBytes} ${register.plusBytes} ${register.totalBytes}`}
+            limits={register}
+            busy={busy}
+            save={(limits) => void change(api.setLimits(limits))}
+          />
           <AccountList register={register} busy={busy} decide={decide} />
         </>
       )}
@@ -216,8 +225,9 @@ export function AccountList({
         {accounts.slice(0, SHOWN).map((account) => (
           <AccountRow
             // A new answer of the server replaces what was typed.
-            key={`${account.id} ${account.state} ${account.storageBytes}`}
+            key={`${account.id} ${account.state} ${account.storageBytes} ${account.byPlan}`}
             account={account}
+            plan={register[`${account.tier}Bytes`]}
             busy={busy}
             decide={(decision) => decide(account, decision)}
           />
@@ -231,13 +241,16 @@ const states = { active: "Active", blocked: "Blocked" };
 
 function AccountRow({
   account,
+  plan,
   busy,
   decide,
 }: {
   account: Decided;
+  plan: number;
   busy: boolean;
   decide: (decision: AccountDecision | { tier: Tier }) => void;
 }) {
+  const own = account.byPlan ? undefined : account.storageBytes;
   return (
     <li>
       <Person account={account} />
@@ -262,11 +275,14 @@ function AccountRow({
           event.preventDefault();
           decide({
             state: account.state,
-            storageBytes: enteredLimit(event.currentTarget),
+            storageBytes: enteredSize(
+              new FormData(event.currentTarget),
+              "limit",
+            ),
           });
         }}
       >
-        <Limit bytes={account.storageBytes} busy={busy} />
+        <Limit own={own} plan={plan} busy={busy} />
         <button type="submit" className="actionButton decision" disabled={busy}>
           Save limit
         </button>
@@ -278,7 +294,7 @@ function AccountRow({
             onClick={() =>
               decide({
                 state: account.state === "blocked" ? "active" : "blocked",
-                storageBytes: account.storageBytes,
+                storageBytes: own,
               })
             }
           >
@@ -299,32 +315,106 @@ export function Person({ account }: { account: Account }) {
   );
 }
 
-export function Limit({ bytes, busy }: { bytes: number; busy: boolean }) {
+/** The limit of one account. An empty field means the limit of its plan. */
+export function Limit({
+  own,
+  plan,
+  busy,
+}: {
+  own: number | undefined;
+  plan: number;
+  busy: boolean;
+}) {
   return (
     <label>
-      Limit in GB
+      Limit
       <input
+        {...sizeField}
         name="limit"
-        className="limit"
-        type="number"
-        min="0"
-        step="any"
-        required
-        // Nine digits bring the entry back: storing whole bytes moved it by
-        // less than half of the ninth.
-        defaultValue={Number((bytes / GIGABYTE).toFixed(9))}
+        title={`${sizeField.title}. Leave it empty for the limit of the plan.`}
+        placeholder={`${sizeEntry(plan)} by plan`}
+        defaultValue={own === undefined ? "" : sizeEntry(own)}
         disabled={busy}
       />
     </label>
   );
 }
 
-export const enteredLimit = (form: HTMLFormElement) =>
-  Math.round(Number(new FormData(form).get("limit")) * GIGABYTE);
+const sizeField = {
+  className: "limit",
+  autoComplete: "off",
+  pattern: "\\s*[0-9]+(\\.[0-9]+)?\\s*[MGmg][Bb]\\s*",
+  title: "A size like 100 MB or 1.5 GB",
+};
+
+/** Enough digits to bring an entry back: storing whole bytes moved it by less than half of the last. */
+const sizeEntry = (bytes: number) =>
+  bytes < GIGABYTE
+    ? `${Number((bytes / MEGABYTE).toFixed(6))} MB`
+    : `${Number((bytes / GIGABYTE).toFixed(9))} GB`;
+
+/** The bytes in a field that takes sizes, or nothing when it is empty. */
+export function enteredSize(form: FormData, name: string) {
+  const entry = String(form.get(name)).trim();
+  if (!entry) return undefined;
+  const unit = /gb$/i.test(entry) ? GIGABYTE : MEGABYTE;
+  return Math.round(Number.parseFloat(entry) * unit);
+}
+
+/** Changes every account that has no limit of its own. */
+export function StorageByPlan({
+  limits,
+  busy,
+  save,
+}: {
+  limits: PlanLimits;
+  busy: boolean;
+  save: (limits: PlanLimits) => void;
+}) {
+  return (
+    <form
+      className="storageByPlan"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        const entered = (name: keyof PlanLimits) =>
+          enteredSize(form, name) ?? 0;
+        save({
+          freeBytes: entered("freeBytes"),
+          plusBytes: entered("plusBytes"),
+          totalBytes: entered("totalBytes"),
+        });
+      }}
+    >
+      <strong>Storage by plan</strong>
+      {(
+        [
+          ["freeBytes", tiers.free],
+          ["plusBytes", tiers.plus],
+          ["totalBytes", "All accounts"],
+        ] as const
+      ).map(([name, label]) => (
+        <label key={name}>
+          {label}
+          <input
+            {...sizeField}
+            name={name}
+            required
+            defaultValue={sizeEntry(limits[name])}
+            disabled={busy}
+          />
+        </label>
+      ))}
+      <button type="submit" className="actionButton" disabled={busy}>
+        Save
+      </button>
+    </form>
+  );
+}
 
 /** Accounts that an administrator creates by address, before anybody has signed up with it. */
 export function NewAccounts({
-  register: { invited, accountBytes },
+  register: { invited, freeBytes },
   site,
   busy,
   invite,
@@ -333,7 +423,7 @@ export function NewAccounts({
   register: Register;
   site: string;
   busy: boolean;
-  invite: (invited: Invited) => void;
+  invite: (invitation: Invitation) => void;
   uninvite: (email: string) => void;
 }) {
   return (
@@ -346,7 +436,7 @@ export function NewAccounts({
           const entered = new FormData(event.currentTarget);
           invite({
             email: String(entered.get("email")).trim(),
-            storageBytes: enteredLimit(event.currentTarget),
+            storageBytes: enteredSize(entered, "limit"),
           });
         }}
       >
@@ -360,7 +450,7 @@ export function NewAccounts({
             disabled={busy}
           />
         </label>
-        <Limit bytes={accountBytes} busy={busy} />
+        <Limit own={undefined} plan={freeBytes} busy={busy} />
         <button type="submit" className="primary" disabled={busy}>
           Create account
         </button>

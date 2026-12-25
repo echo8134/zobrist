@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { searchText } from "../controls/searchText";
-import { clock, enteredLimit, Limit, Person, SHOWN } from "./Accounts";
+import { clock, enteredSize, Limit, Person, SHOWN } from "./Accounts";
 import type { Account, AccountDecision, Register } from "./api";
 
 const states = { waiting: "Waiting", active: "Approved", blocked: "Blocked" };
@@ -78,7 +78,7 @@ export function SignUps({
             // A new answer of the server replaces what was typed.
             key={`${account.id} ${account.state}`}
             account={account}
-            suggestion={register.accountBytes}
+            plan={register[`${account.tier}Bytes`]}
             busy={busy}
             decide={(decision) => decide(account, decision)}
           />
@@ -90,12 +90,12 @@ export function SignUps({
 
 function SignUp({
   account,
-  suggestion,
+  plan,
   busy,
   decide,
 }: {
   account: Account;
-  suggestion: number;
+  plan: number;
   busy: boolean;
   decide: (decision: AccountDecision) => void;
 }) {
@@ -124,13 +124,21 @@ function SignUp({
             event.preventDefault();
             decide({
               state: "active",
-              storageBytes: enteredLimit(event.currentTarget),
+              storageBytes: enteredSize(
+                new FormData(event.currentTarget),
+                "limit",
+              ),
             });
           }}
         >
           <Limit
             // A declined account has no storage of its own yet.
-            bytes={(state === "blocked" && account.storageBytes) || suggestion}
+            own={
+              state === "blocked" && !account.byPlan && account.storageBytes
+                ? account.storageBytes
+                : undefined
+            }
+            plan={plan}
             busy={busy}
           />
           <button type="submit" className="primary decision" disabled={busy}>
