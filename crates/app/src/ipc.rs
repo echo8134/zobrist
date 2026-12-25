@@ -18,6 +18,7 @@ mod game_file;
 mod local_library;
 mod long_tasks;
 mod pgn_file;
+mod preparation;
 mod printing;
 mod session;
 mod tablebase;
@@ -63,6 +64,7 @@ use game_file::{GameSource, OpenGame, SaveHistory, SavedState, save_as};
 pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
+pub use preparation::{PreparationQuery, PreparedSide};
 pub use printing::{DatabaseGame, Diagram, Paper};
 pub use session::{BoardPicture, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
@@ -1288,6 +1290,13 @@ pub enum Response {
         rows: Vec<DatabaseNameRow>,
         /// Number of names across all pages.
         total: usize,
+    },
+    /// The openings of one player in the selected collection.
+    PreparePlayer {
+        /// What the player does with White.
+        white: PreparedSide,
+        /// What the player does with Black.
+        black: PreparedSide,
     },
     /// The updated list and count from the selected database.
     AddDatabase {

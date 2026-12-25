@@ -3,9 +3,17 @@ import {
   ChevronRight,
   ListFilter,
   PanelRight,
+  Swords,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AnalyseGames } from "../../controls/AnalyseGames";
 import files from "../../controls/CollectionPage.module.css";
 import styles from "../../controls/DocumentPage.module.css";
@@ -30,6 +38,8 @@ import { PrintGames } from "../../controls/PrintGames";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameColumn } from "../../generated/DatabaseGameColumn";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
+import type { OpeningLine } from "../../generated/OpeningLine";
+import type { Side } from "../../generated/Side";
 import { errorText } from "../../ipc";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
 import {
@@ -40,6 +50,7 @@ import {
 } from "./FilterGames";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
 import { isRepertoireFor } from "./Library";
+import { type Prepared, PreparePlayer, withoutNames } from "./PreparePlayer";
 import { useRepertoireColors } from "./repertoireColors";
 
 const { table: stylesTable, tableWidth } = styles;
@@ -90,9 +101,12 @@ type Props = {
     number: number,
     query: DatabaseGameQuery,
     position: number,
-    total: number,
+    /** Counted when the game opens if it is not known. */
+    total: number | undefined,
     background?: boolean,
   ) => void;
+  /** Puts these moves on a new board with this side at the bottom. */
+  openLine: (line: OpeningLine, bottomSide: Side) => void;
 };
 
 /** The bar of a database. It holds only the heading until the games can be listed. */
@@ -104,12 +118,26 @@ export function DatabaseBar({ children }: { children: ReactNode }) {
   );
 }
 
+/** Gives the focus back to the button that opened a window. */
+function useReturnedFocus(
+  open: boolean,
+  button: RefObject<HTMLButtonElement | null>,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const opener = button.current;
+    // Nothing behind the window takes the focus before it is gone.
+    return () => opener?.focus();
+  }, [open, button]);
+}
+
 export function DatabaseGames({
   selectBeforeOpen = false,
   heading,
   children,
   path,
   open,
+  openLine,
   card,
   saveCard,
   busy,
@@ -119,12 +147,11 @@ export function DatabaseGames({
 }: Props) {
   const [filtering, setFiltering] = useState(false);
   const filterButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!filtering) return;
-    const opener = filterButton.current;
-    // Nothing behind the window takes the focus before it is gone.
-    return () => opener?.focus();
-  }, [filtering]);
+  useReturnedFocus(filtering, filterButton);
+  const [preparing, setPreparing] = useState(false);
+  const [prepared, prepare] = useState<Prepared>();
+  const prepareButton = useRef<HTMLButtonElement>(null);
+  useReturnedFocus(preparing, prepareButton);
   const columns = useGameColumns();
   const { visible } = columns;
   const [picked, setPicked] = useState<{
@@ -334,6 +361,23 @@ export function DatabaseGames({
             <X aria-hidden="true" />
           </button>
         )}
+        <button
+          type="button"
+          ref={prepareButton}
+          className={trigger}
+          aria-haspopup="dialog"
+          aria-expanded={preparing}
+          title="Prepare against a player"
+          onClick={() => {
+            const [player, ...others] = query.extra.players;
+            if (player && others.length === 0 && player !== prepared?.player)
+              prepare({ player, side: "black" });
+            setPreparing(true);
+          }}
+        >
+          <Swords aria-hidden="true" />
+          Prepare
+        </button>
         {nameQuery ? (
           <input
             key={view}
@@ -454,6 +498,33 @@ export function DatabaseGames({
             setFiltering(false);
           }}
           onClose={() => setFiltering(false)}
+        />
+      )}
+      {preparing && (
+        <PreparePlayer
+          path={path}
+          query={query}
+          refresh={refresh}
+          prepared={prepared}
+          prepare={prepare}
+          showGames={(player, side) => {
+            const games = withoutNames(query);
+            filter({
+              ...games,
+              extra: { ...games.extra, players: [player], [side]: player },
+            });
+            setView("Games");
+            setPreparing(false);
+          }}
+          openGame={(number) => {
+            setPreparing(false);
+            open(number, firstPage, number, undefined);
+          }}
+          openLine={(line, bottomSide) => {
+            setPreparing(false);
+            openLine(line, bottomSide);
+          }}
+          onClose={() => setPreparing(false)}
         />
       )}
       {nameQuery ? (

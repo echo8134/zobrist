@@ -63,6 +63,20 @@ function tabState(atStart: Shown) {
   };
 }
 
+test("a line to prepare opens with the asked side at the bottom", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture, bottomSide: "black" });
+  change({ type: "openTab", game: 2, picture });
+  expect(shown().tabs.map(({ bottomSide }) => bottomSide)).toEqual([
+    "black",
+    "white",
+  ]);
+});
+
 test("repertoire hints stay on their board when switching tabs and browsing games", () => {
   const { change, shown } = tabState({
     tabs: [],

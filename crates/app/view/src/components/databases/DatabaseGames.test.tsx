@@ -5,6 +5,7 @@ import type { GameRow } from "../../generated/GameRow";
 import { ask } from "../../ipc";
 import { DatabaseGames, firstPage } from "./DatabaseGames";
 import { activeFilters } from "./FilterGames";
+import { withoutNames } from "./PreparePlayer";
 
 const path = "Club.zobrist";
 
@@ -73,6 +74,7 @@ function render() {
       busy={false}
       saveCard={vi.fn()}
       open={vi.fn()}
+      openLine={vi.fn()}
       created={created}
       openDatabase={vi.fn()}
     />,
@@ -143,6 +145,29 @@ test.each([
       names.filter((name) => name !== text),
     );
   }
+});
+
+test("preparing against a player drops the filters that name one and keeps the others", () => {
+  const { event, page, player, extra } = withoutNames({
+    ...firstPage,
+    player: "Carlsen",
+    event: "Club night",
+    page: 3,
+    extra: {
+      ...firstPage.extra,
+      players: ["Carlsen, Magnus"],
+      opponent: "Caruana",
+      white: "Carlsen",
+      black: "Caruana",
+      eco_from: "B1",
+    },
+  });
+  expect({ event, page, player, extra }).toEqual({
+    event: "Club night",
+    page: 1,
+    player: null,
+    extra: { ...firstPage.extra, eco_from: "B1" },
+  });
 });
 
 test("names the active annotation filters and removes them one by one", () => {

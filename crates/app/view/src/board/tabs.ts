@@ -156,6 +156,7 @@ export type Change =
       replace?: number;
       fromDocument?: string;
       openingProblem?: string | null;
+      bottomSide?: Side;
       opponent?: Opponent;
     }
   | ({ type: "deletedGame" } & GameFile)
@@ -679,6 +680,7 @@ function withChange(shown: Shown, change: Change): Shown {
       const opened = {
         ...newTab(change),
         ...(change.fresh && { fresh: true }),
+        ...(change.bottomSide && { bottomSide: change.bottomSide }),
         ...(change.opponent && {
           opponent: change.opponent,
           bottomSide: change.opponent.side,

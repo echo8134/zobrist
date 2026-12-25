@@ -451,7 +451,7 @@ impl DatabaseGameQuery {
     }
 
     /// Reads the annotations and then the moves of the games that the other filters leave.
-    fn predicate(
+    pub(super) fn predicate(
         self,
         database: &Database,
     ) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
@@ -575,7 +575,7 @@ impl DatabaseNameQuery {
 }
 
 /// The share of points in finished games, rounded to a tenth of a percent.
-fn percent(half_points: usize, finished: usize) -> Option<String> {
+pub(super) fn percent(half_points: usize, finished: usize) -> Option<String> {
     let finished = finished as u128;
     let tenths = (half_points as u128 * 500 + finished / 2).checked_div(finished)?;
     Some(if tenths.is_multiple_of(10) {

@@ -7,6 +7,7 @@ import type { DatabaseNameQuery } from "./DatabaseNameQuery";
 import type { ExerciseQuery } from "./ExerciseQuery";
 import type { ExerciseQuestion } from "./ExerciseQuestion";
 import type { GamesToAnalyse } from "./GamesToAnalyse";
+import type { PreparationQuery } from "./PreparationQuery";
 import type { SelectionAction } from "./SelectionAction";
 import type { TagEdit } from "./TagEdit";
 import type { TrainingMove } from "./TrainingMove";
@@ -119,7 +120,15 @@ path: string,
 /**
  * The filters, ordering and page chosen by the player.
  */
-query: DatabaseNameQuery, } | { "type": "AddDatabase", 
+query: DatabaseNameQuery, } | { "type": "PreparePlayer", 
+/**
+ * The collection on this device.
+ */
+path: string, 
+/**
+ * The player and the filters of the page.
+ */
+query: PreparationQuery, } | { "type": "AddDatabase", 
 /**
  * The absolute path chosen by the player.
  */

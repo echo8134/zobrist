@@ -88,6 +88,7 @@ mod pgn_file;
 mod pgn_history;
 mod placement;
 mod positions;
+mod preparation;
 mod query;
 mod reference;
 mod search_text;
@@ -120,6 +121,9 @@ pub use pgn_history::{
 pub use compose::{
     AddedGames, AppendedGame, GameKey, append_database_game, append_database_game_excluding,
     compose_collection,
+};
+pub use preparation::{
+    OpeningLine, PlayerRecord, Preparation, PreparedOpening, PreparedSide, PreparedVariation,
 };
 pub use query::{
     ComparisonGame, ComparisonMove, DatabaseMove, GameColumn, GameList, GameQuery,
