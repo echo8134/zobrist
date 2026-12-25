@@ -37,6 +37,7 @@ import { Menu } from "../controls/Menu";
 import { searchText } from "../controls/searchText";
 import { ToolbarButton } from "../controls/ToolbarButton";
 import iconBarStyles from "../frame/IconBar.module.css";
+import { ThemeSettings } from "../frame/Theme";
 import tabs from "../frame/TopBar.module.css";
 import type { GamePicture } from "../generated/GamePicture";
 import {
@@ -199,8 +200,6 @@ type Props = {
   feedback: ReactNode;
   /** The page for administrators. Other players have none. */
   administration?: ReactNode;
-  theme: string;
-  setTheme: (name: string) => void;
 };
 
 export function Analyses({
@@ -215,8 +214,6 @@ export function Analyses({
   account,
   feedback,
   administration,
-  theme,
-  setTheme,
 }: Props) {
   const [catalog, setCatalog] = useState(false);
   const [engine, setEngine] = useState(false);
@@ -697,12 +694,6 @@ export function Analyses({
       run: () => setReload(reload + 1),
     },
   ];
-  const themes = ["System", "Light", "Dark"].map((name) => ({
-    name,
-    checked: theme === name,
-    disabled: false,
-    run: () => setTheme(name),
-  }));
   const menus = [
     {
       name: "Game",
@@ -721,8 +712,6 @@ export function Analyses({
           disabled: text || !picture,
           run: toggleCloud,
         },
-        { separator: "Theme" },
-        ...themes,
       ],
     },
   ];
@@ -923,21 +912,9 @@ export function Analyses({
           {page === "Feedback" && feedback}
           {page === "User" && <div className="account">{account}</div>}
           {page === "Settings" && (
-            <fieldset className="themes">
-              <legend>Theme</legend>
-              {themes.map(({ name, checked, run }) => (
-                <label key={name}>
-                  <input
-                    type="radio"
-                    name="theme"
-                    value={name}
-                    checked={checked}
-                    onChange={run}
-                  />
-                  {name}
-                </label>
-              ))}
-            </fieldset>
+            <div className="desktop settings">
+              <ThemeSettings />
+            </div>
           )}
         </section>
       )}

@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter";
 import "./web.css";
 import { LogOut } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { IconButton } from "../controls/IconButton";
@@ -19,7 +19,7 @@ import {
   type Session,
 } from "./Login";
 import { References } from "./References";
-import { savedTheme, saveTheme } from "./theme";
+import { startWebTheme } from "./theme";
 
 const address = new URLSearchParams(location.search);
 const codeRequested = address.has("access-code");
@@ -169,7 +169,6 @@ function Workspace({
   update: (user: User) => void;
   signOut: () => void;
 }) {
-  const [theme, setTheme] = useState<string>(savedTheme);
   const [generation, setGeneration] = useState(0);
   const [closed, setClosed] = useState(false);
   const active = editor ?? (closed ? undefined : { title: "", pgn: "*" });
@@ -241,21 +240,6 @@ function Workspace({
     };
   }, [api, retry, signOut, update]);
   useUnloadWarning(dirty || saving);
-  useLayoutEffect(() => {
-    const light = window.matchMedia("(prefers-color-scheme: light)");
-    const page = document.documentElement;
-    const follow = () => {
-      if (theme === "Light" || (theme === "System" && light.matches))
-        page.setAttribute("data-theme", "light");
-      else page.removeAttribute("data-theme");
-    };
-    follow();
-    light.addEventListener("change", follow);
-    return () => {
-      light.removeEventListener("change", follow);
-      page.removeAttribute("data-theme");
-    };
-  }, [theme]);
 
   return (
     <>
@@ -281,11 +265,6 @@ function Workspace({
           shown={status === "ready"}
           onPending={setPending}
           onClose={() => setClosed(true)}
-          theme={theme}
-          setTheme={(name) => {
-            saveTheme(name);
-            setTheme(name);
-          }}
           account={
             <>
               <span className="user truncate" title={user.name}>
@@ -358,4 +337,5 @@ function Workspace({
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing root in web.html");
+startWebTheme();
 createRoot(root).render(<App />);

@@ -1,7 +1,9 @@
 //! Fetch games, opening statistics and endgame tablebase results from Lichess,
-//! public games from Chess.com, and stored evaluations from Lichess and `ChessDB`.
+//! public games from Chess.com, and stored evaluations from Lichess and `ChessDB`. Hold a
+//! conversation with a language model of the player's choice.
 
 mod account;
+mod assistant;
 mod broadcasts;
 mod chess_com;
 mod cloud;
@@ -13,6 +15,10 @@ mod tablebase;
 pub use account::{
     LichessGrant, LichessSignIn, SignInControl, SignInError, SignInOutcome, WITHDRAW_MANUALLY,
     revoke_grant,
+};
+pub use assistant::{
+    AnsweredQuestion, ApiKey, AssistantError, AssistantModel, AssistantProvider, ask_assistant,
+    list_assistant_models,
 };
 pub use broadcasts::{
     BroadcastEvent, BroadcastRound, broadcast_events, broadcast_games, broadcast_rounds,

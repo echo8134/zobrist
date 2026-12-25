@@ -1,20 +1,15 @@
+import { startTheme } from "../frame/Theme";
+
 const key = "zobrist.theme";
 
-/** The theme that the player chose in this browser, or System. */
-export function savedTheme() {
+/** Call this before the first render. Earlier versions of the web app stored other names. */
+export function startWebTheme() {
   try {
     const name = window.localStorage.getItem(key);
-    return name === "Light" || name === "Dark" ? name : "System";
+    if (name === "Light" || name === "Dark")
+      window.localStorage.setItem(key, name.toLowerCase());
   } catch {
-    return "System";
+    // Without storage there is no earlier choice.
   }
-}
-
-export function saveTheme(name: string) {
-  try {
-    if (name === "System") window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, name);
-  } catch {
-    // When storage is unavailable the choice lasts until the page is closed.
-  }
+  startTheme({ followSystem: true });
 }
