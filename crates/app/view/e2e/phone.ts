@@ -20,6 +20,15 @@ function photograph(name: string) {
   writeFileSync(join(folder as string, `${name}.png`), picture);
 }
 
+/** Never hides the failure itself, because an emulator that hangs gives no picture. */
+function photographFailure() {
+  try {
+    photograph("failure");
+  } catch (error) {
+    console.error(`There is no picture of the failure. ${String(error)}`);
+  }
+}
+
 async function until<T>(
   what: string,
   read: () => Promise<T | undefined | false>,
@@ -34,7 +43,7 @@ async function until<T>(
     }
     await sleep(500);
   }
-  photograph("failure");
+  photographFailure();
   throw new Error(`Waited in vain: ${what}`, { cause: problem });
 }
 
@@ -68,7 +77,7 @@ async function open() {
   // Nobody answers what was asked before, and Node would end without a word.
   socket.onclose = ({ code, reason }) => {
     gone = new Error(`The page of the app is gone: ${code} ${reason}`);
-    photograph("gone");
+    photographFailure();
     for (const { reject } of waiting.values()) reject(gone);
     waiting.clear();
   };
