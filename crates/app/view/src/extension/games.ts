@@ -28,7 +28,7 @@ type Archive = { games: { url: string; uuid: string; pgn?: string }[] };
 /** How many months with games are searched for the game of the open page. */
 const months = 3;
 
-/** The game with this ID, or the newest one of the player. */
+/** The game with this ID, such as live/42, or the newest one of the player. */
 export async function chessComGame(
   player: string,
   id?: string,
@@ -40,7 +40,10 @@ export async function chessComGame(
   for (const month of list.archives.slice(-months).reverse()) {
     const games = (await chessCom<Archive>(month))?.games ?? [];
     const game = id
-      ? games.find(({ url, uuid }) => uuid === id || url.endsWith(`/${id}`))
+      ? games.find(
+          ({ url, uuid }) =>
+            `/${id}`.endsWith(`/${uuid}`) || url.endsWith(`/${id}`),
+        )
       : games.at(-1);
     if (game?.pgn) return finished(game.pgn);
   }

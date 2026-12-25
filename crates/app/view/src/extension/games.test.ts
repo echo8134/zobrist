@@ -121,7 +121,7 @@ test("the Chess.com game of the page is found by number or UUID in the last thre
     [`${player}/2026/01`]: month(13),
     [`${player}/2026/02`]: month(21, 22),
   });
-  for (const id of ["11", uuid])
+  for (const id of ["11", "live/11", uuid, `live/${uuid}`])
     await expect(chessComGame("RookExample", id)).resolves.toMatchObject({
       pgn: expect.stringContaining('[Event "Game 11"]'),
     });
@@ -131,6 +131,25 @@ test("the Chess.com game of the page is found by number or UUID in the last thre
     "This game is not among the latest games of RookExample. A game appears a few minutes after its end.",
   );
   expect(request).toHaveBeenCalledTimes(4);
+});
+
+test("a daily game is not mistaken for the live game with the same number", async () => {
+  const game = (kind: string) => ({
+    url: `https://www.chess.com/game/${kind}/42`,
+    uuid: `${kind}-42`,
+    pgn: pgn.replace("Rated game", kind),
+  });
+  answer({
+    [`${player}/archives`]: archives("2026/02"),
+    [`${player}/2026/02`]: () =>
+      Response.json({ games: [game("live"), game("daily")] }),
+  });
+  for (const kind of ["live", "daily"])
+    await expect(
+      chessComGame("RookExample", `${kind}/42`),
+    ).resolves.toMatchObject({
+      pgn: expect.stringContaining(`[Event "${kind}"]`),
+    });
 });
 
 test("an unknown player, a player without games and a failure are told apart", async () => {

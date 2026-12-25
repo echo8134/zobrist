@@ -30,23 +30,22 @@ test("other pages of Lichess are no games", () => {
     });
 });
 
-test("a Chess.com game is known by its number or UUID", () => {
-  for (const path of [
-    "game/live/123456",
-    "game/daily/123456?move=3",
-    "game/123456",
-    "live/game/123456",
-    "analysis/game/live/123456/review",
+test("a Chess.com game is known by its kind and its number or UUID", () => {
+  const uuid = "0b1c2d3e-4f50-11ef-8a9b-6c7d8e9f0a1b";
+  for (const [path, game] of [
+    ["game/live/123456", "live/123456"],
+    ["game/daily/123456?move=3", "daily/123456"],
+    ["game/123456", "123456"],
+    ["live/game/123456", "live/123456"],
+    ["daily/game/123456", "daily/123456"],
+    ["analysis/game/live/123456/review", "live/123456"],
+    [`game/live/${uuid}`, `live/${uuid}`],
+    [`game/${uuid}`, uuid],
   ])
     expect(openPage(`https://www.chess.com/${path}`)).toEqual({
       site: "Chess.com",
-      game: "123456",
+      game,
     });
-  const uuid = "0b1c2d3e-4f50-11ef-8a9b-6c7d8e9f0a1b";
-  expect(openPage(`https://www.chess.com/game/live/${uuid}`)).toEqual({
-    site: "Chess.com",
-    game: uuid,
-  });
   for (const path of ["", "home", "play/online", "games/archive"])
     expect(openPage(`https://www.chess.com/${path}`)).toEqual({
       site: "Chess.com",

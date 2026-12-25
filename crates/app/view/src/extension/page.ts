@@ -17,10 +17,12 @@ export function openPage(address: string | undefined): OpenPage {
     };
   }
   if (url?.host === "www.chess.com") {
-    const game =
-      /\/game\/(?:(?:live|daily)\/)?(\d+|[0-9a-f-]{36})(?:\/|$)/.exec(
+    // Live and daily games are numbered separately, so the kind belongs to the ID.
+    const [, before, after, id] =
+      /(?:\/(live|daily))?\/game\/(?:(live|daily)\/)?(\d+|[0-9a-f-]{36})(?:\/|$)/.exec(
         url.pathname,
-      )?.[1];
+      ) ?? [];
+    const game = [before ?? after, id].filter(Boolean).join("/");
     return { site: "Chess.com", ...(game && { game }) };
   }
   return { site: "other" };
