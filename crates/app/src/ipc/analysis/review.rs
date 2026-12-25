@@ -11,10 +11,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
-use zobrist_core::game::{Game, Move};
+use zobrist_board::Evaluated;
+use zobrist_core::game::Game;
 use zobrist_engine::{AnalysedGame, GameAnalyser};
 
-use crate::ipc::database_collection::{Evaluated, mark_mistakes};
 use crate::ipc::engines::{program_to_start, this_computer};
 use crate::ipc::{GamePicture, Games, OpenGame, Response, SharedGames};
 
@@ -229,35 +229,14 @@ impl ReviewSlot {
 }
 
 impl GameReview {
-    /// The player may have edited the game in the meantime. New comments, variations and moves at
-    /// the end stay, and the marks of an earlier run make way. The result does not fit a main line
-    /// that no longer has the analysed moves.
     fn add(open: &mut OpenGame, analysed: &AnalysedGame) -> Self {
-        let moves =
-            |game: &Game| -> Vec<Move> { game.steps().map(|step| step.node().played()).collect() };
-        let current = open.editor.game();
-        if current.start_position() != analysed.game.start_position()
-            || !moves(current).starts_with(&moves(&analysed.game))
-        {
-            return Self::Failed {
-                message: "The moves changed while the engine worked. Analyse the game again."
-                    .to_owned(),
-            };
-        }
-        let added = open.edit(|editor| {
-            editor.in_one_step(|editor| {
-                editor.take_back_mistakes();
-                editor.record_evaluations(&analysed.evaluations);
-                mark_mistakes(editor, &analysed.mistakes)
-            })
-        });
-        match added {
+        match open.edit(|editor| analysed.add_to(editor)) {
             Ok(()) => Self::Added {
                 picture: Box::new(open.picture()),
                 evaluated: Evaluated::of(analysed, true),
             },
-            Err(_) => Self::Failed {
-                message: "A mistake could not be marked.".to_owned(),
+            Err(message) => Self::Failed {
+                message: message.to_owned(),
             },
         }
     }

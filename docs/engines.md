@@ -5,16 +5,16 @@ An engine is a program that looks for the best moves. Zobrist runs it on your ow
 ## 1. Install an engine
 
 1. Click the chip icon on the left to open the page **Engines**.
-2. Under **Public engines**, click **Install** beside Stockfish.
-3. Wait until Stockfish appears under **Local engines**.
+2. Click **Install** on the card of Stockfish.
+3. Wait until the card says **Ready**.
 
-![The page Engines. Under Public engines are Stockfish, which is installed, and Leela Chess Zero. Stockfish also stands under Local engines as the default.](/images/engines.png)
+![The page Engines. Under Local engines are two cards. Stockfish is installed, ready and the default. Reckless can be installed.](/images/engines.png)
 
-Stockfish is very strong and needs no graphics card, so it is a good first choice. **Browse more engines…** shows the others. Zobrist gets each engine from its own project and checks the files before it uses them.
+Stockfish is very strong and needs no graphics card, so it is a good first choice. The line with the number of **more engines** below the cards opens the list of the others. Zobrist gets each engine from its own project and checks the files before it uses them.
 
 If an engine is already on your computer, click **Add engine…** and choose its program. It has to understand UCI, the usual language between chess programs and engines.
 
-If you have several engines, click **Make default** beside the one that you want to use most.
+If you have several engines, click **Make default** on the card of the one that you want to use most.
 
 ## 2. Analyse a position
 
@@ -38,6 +38,12 @@ While the engine runs, you can do more with its lines.
 | see what the other side threatens | press <kbd>X</kbd>, and again to go back |
 | give the engine more threads or memory | click the gear above the lines, and start the engine again after you save |
 | use another engine | click the small arrow beside the chip icon and choose it |
+
+### See how good a move is before you play it
+
+Pick up a piece. Your default engine puts a frame inside each square that the piece can go to, from dark green for the best move to red for a blunder. A move of your opening repertoire has a violet frame, which also shows when you only point at the piece.
+
+You can turn both off in **Settings**, on the page **Board appearance**, under **Live analysis** and **Opening repertoire**.
 
 ## 3. Analyse a whole game
 

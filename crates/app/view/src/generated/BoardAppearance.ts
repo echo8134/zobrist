@@ -14,7 +14,7 @@ pieceSize: number,
 /**
  * Whether each board shows the repertoire moves until the player decides otherwise there.
  */
-highlightRepertoire: boolean, 
+markRepertoire: boolean, 
 /**
  * Which moves of a held piece show on their squares how good they are.
  */

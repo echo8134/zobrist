@@ -286,7 +286,7 @@ export function PreparePlayer({
       )}
       {prepared && (
         <>
-          <fieldset className={sides} aria-label="Your color">
+          <fieldset className={sides} aria-label="Your colour">
             {(["black", "white"] as const).map((side) => (
               <button
                 key={side}
