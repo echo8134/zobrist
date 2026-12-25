@@ -1,5 +1,6 @@
 import {
   Children,
+  type ComponentProps,
   createElement,
   type EffectCallback,
   isValidElement,
@@ -10,8 +11,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Boards } from "../board/BoardPage";
 import { apply, type Change, type Shown, type Tab } from "../board/tabs";
-import { Answered } from "../component";
+import { Answered, Site } from "../component";
 import { Frame } from "./Frame";
+import { IconBar } from "./IconBar";
 import { hasUnappliedInput, usePaneChanges } from "./PaneChanges";
 import { ApplicationMenus, TopBar } from "./TopBar";
 
@@ -53,7 +55,7 @@ vi.mock("../ipc", () => ({
     type: "RestoreBoards",
     boards: [],
     selected: null,
-    link: null,
+    answer: null,
   }),
   prepareToClose: vi.fn(),
   finishRequests: vi.fn(),
@@ -464,18 +466,18 @@ test("games from links open one after another, in the order of the links", async
     await settle();
   };
   const requested = () => downloads.map(({ link }) => link);
-  ask.mockImplementation((request: { type: string; link: string }) => {
-    if (request.type === "TakeGameLink")
-      return Promise.resolve({ link: links.shift() ?? null });
-    if (request.type !== "OpenGameLink")
+  ask.mockImplementation((request: { type: string }) => {
+    if (request.type !== "OpenSentGame")
       return Promise.resolve({
         type: "RestoreBoards",
         boards: [],
         selected: null,
       });
+    const link = links.shift();
+    if (link === undefined) return Promise.resolve({ answer: null });
     return new Promise((resolve) =>
       downloads.push({
-        link: request.link,
+        link,
         refuse: (reason) => resolve({ answer: { type: "Refused", reason } }),
       }),
     );
@@ -724,4 +726,37 @@ test("closing asks before it drops an unfinished comment or paste, and can go ba
   expect(view.open()).toEqual([4, 7, 9]);
   expect(view.shown().tabs[2]?.panel).toEqual({ type: "paste", text: "1. e4" });
   expect(ask).not.toHaveBeenCalled();
+});
+
+test("the Feedback entry opens the box in the desktop app and the page that the website brings", () => {
+  const commandFor = (site: ComponentProps<typeof Site>["value"]) => {
+    vi.mocked(useState).mockReturnValueOnce([
+      { tabs: [], page: "Home" },
+      vi.fn(),
+    ]);
+    let command: unknown;
+    function Window() {
+      const bar = Children.toArray(Frame().props.children).find(
+        (item) =>
+          isValidElement<ComponentProps<typeof IconBar>>(item) &&
+          item.type === IconBar,
+      );
+      if (!isValidElement<ComponentProps<typeof IconBar>>(bar))
+        throw new Error("Missing icon bar");
+      command = bar.props.onFeedback;
+      return null;
+    }
+    try {
+      renderToStaticMarkup(
+        createElement(Site, { value: site }, createElement(Window)),
+      );
+    } finally {
+      effects.length = 0;
+    }
+    return command;
+  };
+  expect(commandFor(undefined)).toEqual(expect.any(Function));
+  expect(
+    commandFor({ pages: { Feedback: "Form of the website" }, settings: {} }),
+  ).toBeUndefined();
 });

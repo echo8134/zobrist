@@ -23,7 +23,7 @@ pub use evaluated::Evaluated;
 pub use picture::{
     CurrentPlace, EditorPicture, GameResult, LegalMove, MoveEvaluation, MoveSquares, MoveSymbol,
     NotationMove, OpeningName, PastedGame, PositionSymbol, RecordedClock, Side, Tag, comment_texts,
-    first_game, pgn_text,
+    first_game, pasted_games, pgn_text,
 };
 pub use position::{PositionDraft, PositionFields, PositionInput, square, start_position};
 pub use puzzle::{

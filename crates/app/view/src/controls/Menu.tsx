@@ -151,13 +151,21 @@ export function Menu({
         )
       )
         return;
-      if (point && event instanceof MouseEvent) {
+      if (
+        point &&
+        (event instanceof MouseEvent || event.type === "touchstart")
+      ) {
         // The dismissing press must not move a piece or activate the control beneath it.
         event.preventDefault();
         // Close before the new target opens its own menu, and let that request reach it.
         if (event.type !== "contextmenu") event.stopPropagation();
         // The contextmenu event already handled a right click, possibly opening another move's menu.
-        if (event.type === "auxclick" && event.button === 2) return;
+        if (
+          event instanceof MouseEvent &&
+          event.type === "auxclick" &&
+          event.button === 2
+        )
+          return;
       }
       if (event.type !== "pointerdown") onClose("outside");
     };
@@ -211,6 +219,11 @@ export function Menu({
     document.addEventListener("keydown", handleKey, true);
     if (point) {
       document.addEventListener("pointerdown", closeOutside, true);
+      // The board keeps a touch from becoming a click, so the touch itself closes the menu.
+      document.addEventListener("touchstart", closeOutside, {
+        capture: true,
+        passive: false,
+      });
       document.addEventListener("auxclick", closeOutside, true);
       document.addEventListener("contextmenu", closeOutside, true);
     }
@@ -219,6 +232,7 @@ export function Menu({
     return () => {
       document.removeEventListener("keydown", handleKey, true);
       document.removeEventListener("pointerdown", closeOutside, true);
+      document.removeEventListener("touchstart", closeOutside, true);
       document.removeEventListener("auxclick", closeOutside, true);
       document.removeEventListener("contextmenu", closeOutside, true);
       document.removeEventListener("click", closeOutside, Boolean(point));

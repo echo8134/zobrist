@@ -208,7 +208,14 @@ async function open() {
     },
     /** Touches a field and types into it. */
     type: async (name: string, text: string) => {
-      const { x, y, width, height } = await box(`input[aria-label="${name}"]`);
+      const { x, y, width, height } = await until(`the field ${name}`, () =>
+        read<{ x: number; y: number; width: number; height: number }>(
+          `[...document.querySelectorAll("input")].find((input) =>
+            input.ariaLabel === ${JSON.stringify(name)} ||
+            input.labels[0]?.innerText.trim() === ${JSON.stringify(name)}
+          )?.getBoundingClientRect().toJSON()`,
+        ),
+      );
       await touch(x + width / 2, y + height / 2);
       await send("Input.insertText", { text });
     },
@@ -258,18 +265,30 @@ console.log("Played e2-e4. Refused e7-e4.");
 
 const depth = async () =>
   Number(/depth (\d+)/.exec(await page.text(engine))?.[1] ?? 0);
-await page.press("Start engine");
 assert.match(await page.text(engine), /Stockfish 19/);
+await page.press("Start engine");
 const first = await until("a depth", depth);
 const second = await until("a greater depth", async () => {
   const now = await depth();
   return now > first && now;
 });
+assert.match(await page.text(`${engine} h2`), /^[+\-#]?\d/);
+assert.doesNotMatch(await page.text(engine), /thread/);
 console.log(`Stockfish 19 went from depth ${first} to depth ${second}.`);
 photograph("2-engine");
 
 // There is room for one Stockfish, so its settings must not need a second one.
-await page.press("Settings for Stockfish 19");
+const menu = '[role="menu"]';
+await page.press("Engine tools");
+assert.match(await page.text(menu), /Increase number of lines/);
+assert.match(await page.text(menu), /Show Lichess line/);
+photograph("3-menu");
+// The first touch closes the menu and selects nothing, so no move follows.
+await page.play("a7", "a6");
+assert.equal(await page.count(menu), 0);
+assert.equal(await page.text(notation), before, "the touch closed the menu");
+await page.press("Engine tools");
+await page.pressText("Engine settings…");
 await until("the settings while the engine runs", async () =>
   /Threads/.test(await page.text("dialog[open]")),
 );
@@ -400,31 +419,33 @@ adb("shell", "input", "keyevent", "KEYCODE_BACK");
 await says("the list after the back key", list, /club 2/);
 await page.press("Back");
 
-const search = 'section[aria-label="Position search"]';
+const search = 'section[aria-label="Opening book"]';
 await page.press("New game");
 await says("the start position", notation, /Play a move/);
 await page.press("Start engine");
 await until("a depth before the search", depth);
-await page.pressText("Position search");
+await page.press("Opening book");
 await says("the moves of three games", search, /3 games with a next move/);
-photograph("10-search");
+const inBook = await depth();
+await until("a greater depth beside the book", async () => {
+  return (await depth()) > inBook;
+});
+assert.equal(await page.count(notation), 0);
+photograph("10-book");
 await page.pressText("d4");
 await until(
   "one game with d4",
   async () => (await page.count(`${search} li`)) === 1,
 );
-await page.pressText("Notation");
-await until(
-  "the engine that ran on",
-  async () => (await page.count('button[aria-label="Stop engine"]')) === 1,
-);
+await page.press("Opening book");
+await says("the move of the book in the notation", notation, /d4/);
 await page.press("Stop engine");
-await page.pressText("Position search");
+await page.press("Opening book");
 await page.pressText("Ada Example");
 await page.pressText("Open game");
 await says("the whole found game", notation, /d4.*d5.*c4/s);
 await page.play("a7", "a6");
-await page.pressText("Position search");
+await page.press("Opening book");
 await says("no games", search, /No game reaches this position/);
 photograph("11-none");
 
@@ -484,6 +505,76 @@ await until(
 await page.press("Databases");
 await says("four databases", list, /club 4/);
 assert.doesNotMatch(await page.text(list), /Imported|Importing|club 5/);
+await page.press("Back");
+
+const form = 'section[aria-label="Save game"]';
+const own = 'section[aria-label="My games"]';
+const unchanged = async () =>
+  (await page.count('button[aria-label="Save"]:disabled')) === 1;
+const pressSave = async () => {
+  await until("a change to save", async () => !(await unchanged()));
+  await page.press("Save");
+};
+const emptyBoard = () => says("an empty notation", notation, /Play a move/);
+await page.press("New game");
+// The move 3...a6 is not saved, so the app asks first.
+await page.pressText("New game");
+await emptyBoard();
+await page.play("e2", "e4");
+await pressSave();
+await page.type("White", "Ada");
+await page.type("New database", "My games");
+await page.pressText("Create and save");
+await says("the game in a new database", form, /Saved in My games\./);
+photograph("15-saved-game");
+await page.press("Back");
+assert.ok(await unchanged());
+// The name of the player is the last change, and the move is the one before.
+await page.press("Undo");
+await page.press("Undo");
+await emptyBoard();
+await pressSave();
+await until("the game saved without its move", unchanged);
+await page.press("Redo");
+await page.press("Redo");
+await pressSave();
+await until("the game saved with its move", unchanged);
+await page.press("Databases");
+await page.pressText("My games");
+await says("the saved game", own, /Ada/);
+await page.pressText("Ada");
+await says("the saved game on the board", notation, /e4/);
+// A game opens before its first move.
+await page.pressText("e4");
+await says("the board after the move", notation, /King's Pawn/);
+await page.play("c7", "c5");
+await pressSave();
+await until("the game saved in its place", unchanged);
+// The app keeps the open game for its next start a moment after the last change. Without that
+// record it would ask before it starts a new game.
+await until("the saved game kept for the next start", async () => {
+  const record = adb("shell", "run-as", app, "cat", "boards.json");
+  const [board] = JSON.parse(record).boards;
+  return /c5/.test(board.game) && board.game === board.original;
+});
+page.close();
+
+adb("shell", "am", "force-stop", app);
+page = await open();
+await page.press("New game");
+await emptyBoard();
+await page.press("Databases");
+await says("one game", list, /My games\s+1 game(?!s)/);
+await page.pressText("My games");
+await page.pressText("Ada");
+await says("both moves", notation, /e4.*c5/s);
+await page.press("New game");
+await emptyBoard();
+await page.play("d2", "d4");
+await pressSave();
+await page.pressText("My games");
+await says("the second game", form, /Saved in My games\./);
+await says("two games", form, /My games\s+2 games/);
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(
@@ -492,6 +583,7 @@ assert.deepEqual(
     .filter((path) => /\.zobrist$|\.pgn$/.test(path))
     .sort(),
   [
+    "./Zobrist/Databases/My games.zobrist",
     "./Zobrist/Databases/club 2.zobrist",
     "./Zobrist/Databases/club 3.zobrist",
     "./Zobrist/Databases/club 4.zobrist",

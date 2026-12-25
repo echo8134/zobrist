@@ -40,3 +40,11 @@ export function placeOf(square: string, bottomSide: Side) {
     ? { column: file, row: 8 - rank }
     : { column: 7 - file, row: rank - 1 };
 }
+
+/** The square at this place on the screen, or nothing beside the board. */
+export function squareAt(column: number, row: number, bottomSide: Side) {
+  if (column < 0 || column > 7 || row < 0 || row > 7) return undefined;
+  return bottomSide === "white"
+    ? `${files[column]}${8 - row}`
+    : `${files[7 - column]}${row + 1}`;
+}

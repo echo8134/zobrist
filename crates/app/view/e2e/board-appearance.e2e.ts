@@ -841,17 +841,17 @@ describe("board appearance", () => {
             .$$(`${form} fieldset`)
             .map((group) => group.getComputedLabel()),
         ).toEqual([
+          "Size and coordinates",
           "Board colours",
           "Piece set",
-          "Size and coordinates",
           "Opening repertoire",
           "Live analysis",
           "Zobrist's own board",
         ]);
-        const size = app.$(`${form} fieldset:nth-of-type(3)`);
+        const size = app.$(`${form} [aria-label="Board preview"] + fieldset`);
         await expect(size.$('input[type="range"]')).toBeDisplayed();
         await expect(size.$('input[type="checkbox"]')).toBeDisplayed();
-        const last = app.$(`${form} fieldset:last-of-type`);
+        const last = app.$(`${form} div:last-child > fieldset:last-of-type`);
         await expect(last.$('input[type="checkbox"]')).toBeDisplayed();
       };
       await openBoard(app, 1);

@@ -15,7 +15,11 @@ import {
   fromMiddleOfBoard,
   startPositionWithWhiteAtBottom,
 } from "./board";
-import { withDesktopApp } from "./desktop-session";
+import {
+  openFeedbackPageFromBox,
+  showFeedbackPage,
+  withDesktopApp,
+} from "./desktop-session";
 import { nativeKey } from "./native-key";
 import { removeFolder } from "./remove-folder";
 import { inWindow, rectangleOf, tile } from "./tiles";
@@ -47,6 +51,10 @@ const currentEntries = () =>
   browser
     .$$('nav button[aria-current="page"]')
     .map((button) => button.getComputedLabel());
+async function showPage(name: string) {
+  if (name === "Feedback") await showFeedbackPage(browser);
+  else await entry(name).click();
+}
 const heading = () => browser.$("main:not([hidden])").$("h1");
 
 const pageTab = () =>
@@ -364,7 +372,7 @@ describe("the window", () => {
     "Files",
   ]) {
     it(`shows the page ${name} after a click on its entry`, async () => {
-      await entry(name).click();
+      await showPage(name);
 
       await expect(heading()).toHaveText(name);
       expect(await currentEntries()).toEqual([name]);
@@ -379,9 +387,8 @@ describe("the window", () => {
       if (name === "Events") {
         const events = browser.$('main[data-section="Events"]:not([hidden])');
         for (const control of [
-          'button[aria-label="Live"]',
-          'button[aria-label="Past week"]',
           'input[aria-label="Event, player or opening"]',
+          "button=Refresh",
         ])
           await expect(events.$(control)).toBeDisplayed();
       }
@@ -419,7 +426,7 @@ describe("the window", () => {
   }
 
   it("previews feedback on its own page with and without technical details and returns to it from User", async () => {
-    await entry("Feedback").click();
+    await showFeedbackPage(browser);
     await expect(heading()).toHaveText("Feedback");
     await expect(feedback("h2")).toHaveText("Beta feedback");
     await expect(feedback("p=Coming soon")).not.toExist();
@@ -462,7 +469,7 @@ describe("the window", () => {
     expect(await currentEntries()).toEqual(["User"]);
     await expect(copyFeedback()).not.toExist();
 
-    await entry("Feedback").click();
+    await showFeedbackPage(browser);
     await expect(heading()).toHaveText("Feedback");
     await expect(feedbackMessage()).toHaveValue("Example message.");
     await expect(pageTab()).toHaveAttribute("aria-label", "Feedback");
@@ -472,7 +479,7 @@ describe("the window", () => {
   });
 
   it("copies the exact feedback preview and leaves it selected when the clipboard refuses", async () => {
-    await entry("Feedback").click();
+    await showFeedbackPage(browser);
     await expect(heading()).toHaveText("Feedback");
     await feedbackMessage().setValue("First example.");
     await feedbackDetails().click();
@@ -538,7 +545,7 @@ describe("the window", () => {
   it("gives Feedback and User the title row that Settings has", async () => {
     const rows = [];
     for (const page of ["Settings", "Feedback", "User"]) {
-      await entry(page).click();
+      await showPage(page);
       await expect(heading()).toHaveText(page);
       rows.push({
         page,
@@ -729,6 +736,10 @@ describe("the window", () => {
     await expect(entry("Feedback")).toBeFocused();
     nativeKey("enter");
 
+    await expect(
+      browser.$('textarea[aria-label="Your feedback"]'),
+    ).toBeFocused();
+    await openFeedbackPageFromBox(browser);
     await expect(heading()).toHaveText("Feedback");
     await expect(feedbackMessage()).toBeDisplayed();
     await expect(copyFeedback()).toBeDisabled();
