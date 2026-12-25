@@ -75,8 +75,6 @@ const page: Answers = {
     }
     return { type, appearance };
   },
-  // The phone view takes a refusal for a file that could not be read, and opens its page.
-  TakeReceivedFile: ({ type }) => ({ type, path: null }),
   Version: async ({ type }) => {
     const rust = await import("./rust/zobrist_browser");
     await rust.default();

@@ -88,9 +88,3 @@ test("a request that the web app cannot answer is refused", async () => {
     invoke("answer", { request: { type: "RestoreBoards" } }),
   ).rejects.toThrow("The web app cannot answer RestoreBoards.");
 });
-
-test("no other app hands a file to the web app", async () => {
-  expect(
-    await invoke("answer", { request: { type: "TakeReceivedFile" } }),
-  ).toEqual({ type: "TakeReceivedFile", path: null });
-});
