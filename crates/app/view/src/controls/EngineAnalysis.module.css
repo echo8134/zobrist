@@ -123,9 +123,8 @@
   text-overflow: ellipsis;
 }
 
-/* The move that the board shows: the one under the pointer, or the first when it is beside them. */
-.panel li [data-step]:hover,
-.panel li:hover:not(:has([data-step]:hover)) [data-step="0"] {
+/* The move that the board shows. */
+.panel li [data-shown] {
   border-radius: var(--symbol-button-corner-radius);
   color: var(--accent);
   background: var(--analysis-tint);
