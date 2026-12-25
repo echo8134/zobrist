@@ -33,7 +33,8 @@ const waiting = (id: string, time?: number): Account => ({
 const register: Register = {
   totalBytes: 10 * 1024 ** 3,
   assignedBytes: 1024 ** 3,
-  accountBytes: 1024 ** 3,
+  freeBytes: 1024 ** 3,
+  plusBytes: 1024 ** 3,
   accounts: [ada],
   invited: [],
 };
