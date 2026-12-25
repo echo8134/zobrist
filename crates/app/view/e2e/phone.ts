@@ -429,7 +429,7 @@ await until(
   async () => (await page.count(`${search} li`)) === 1,
 );
 await page.press("Opening book");
-await says("the notation after the book", notation, /Play a move/);
+await says("the move of the book in the notation", notation, /d4/);
 await page.press("Stop engine");
 await page.press("Opening book");
 await page.pressText("Ada Example");
