@@ -2,6 +2,7 @@ mod analyses;
 mod diagnostics;
 mod editor;
 mod feedback;
+mod log;
 mod mail;
 mod puzzles;
 mod reports;

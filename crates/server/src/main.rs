@@ -6,6 +6,7 @@ mod analyses;
 mod diagnostics;
 mod editor;
 mod feedback;
+mod log;
 mod mail;
 mod origin;
 mod puzzles;
@@ -94,7 +95,11 @@ fn router(
     let accounts = Arc::new(Accounts::load(&arguments.config, origin)?);
     let storage = accounts.storage.clone();
     let auth = workos::routes(accounts.workos.clone(), arguments.port, exchange)?;
-    let mail = Mail::open(storage.shared_file("email.json"), arguments.post.clone());
+    let mail = Mail::open(
+        storage.shared_file("email.json"),
+        arguments.post.clone(),
+        storage.log().clone(),
+    );
     let web_errors = reports.web.is_some();
     let mut api = Router::new()
         .route(
@@ -116,6 +121,7 @@ fn router(
         ))
         .merge(editor::routes())
         .merge(feedback::routes(storage.clone(), mail.clone()))
+        .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
         .merge(administration::routes(storage));
     if let Some(directory) = &arguments.puzzles {

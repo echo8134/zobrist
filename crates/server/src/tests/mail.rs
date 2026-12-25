@@ -358,3 +358,27 @@ async fn only_an_administrator_sees_and_changes_the_email_settings() {
         json!({"to":"team@example.test"})
     );
 }
+
+#[tokio::test]
+async fn the_log_names_the_address_but_not_the_key() {
+    let resend = Resend::default();
+    let preview = Preview::with_email(&resend);
+    preview
+        .email("DELETE", &preview.alice, &Value::Null, StatusCode::OK)
+        .await;
+    preview.turn_on().await;
+    preview
+        .email("DELETE", &preview.alice, &Value::Null, StatusCode::OK)
+        .await;
+    let log = preview
+        .get("/api/admin/log", &preview.alice, StatusCode::OK)
+        .await;
+    let [off, on] = [&log["entries"][0]["time"], &log["entries"][1]["time"]];
+    assert_eq!(
+        log["entries"],
+        json!([
+            {"time":off,"by":"alice","kind":"emailsOff"},
+            {"time":on,"by":"alice","kind":"emailsOn","to":"team@example.test"}
+        ])
+    );
+}
