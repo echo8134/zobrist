@@ -31,6 +31,7 @@ import { FilesToolbar, type Panel } from "./FilesToolbar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
+import { SidebarSettings } from "./SidebarSettings";
 import { TablebaseSettings } from "./TablebaseSettings";
 import { ThemeSettings } from "./Theme";
 
@@ -64,6 +65,7 @@ function VersionLine() {
 const categories = [
   "Board appearance",
   "Theme",
+  "Sidebar",
   "Keyboard shortcuts",
   "Local library",
   "Endgame tablebases",
@@ -82,6 +84,7 @@ function Settings({
   const controls: Record<Category, ReactNode> = {
     "Board appearance": <BoardSettingsForm />,
     Theme: <ThemeSettings />,
+    Sidebar: <SidebarSettings />,
     "Keyboard shortcuts": <KeyboardShortcuts />,
     "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
     "Endgame tablebases": (

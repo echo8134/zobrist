@@ -1,4 +1,10 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -9,7 +15,9 @@ import {
   fromMiddleOfBoard,
   startPositionWithWhiteAtBottom,
 } from "./board";
+import { withDesktopApp } from "./desktop-session";
 import { nativeKey } from "./native-key";
+import { removeFolder } from "./remove-folder";
 import { inWindow, rectangleOf, tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -1590,3 +1598,41 @@ describe("the window", () => {
     );
   });
 });
+
+it("starts with a collapsed sidebar until the player chooses an open one in Settings", async () => {
+  mkdirSync(screenshots, { recursive: true });
+  const data = mkdtempSync(join(screenshots, "sidebar-"));
+  const bar = (app: WebdriverIO.Browser, name: string) =>
+    app.$("header").$(`aria/${name} the icon bar`);
+  const openAtStart = (app: WebdriverIO.Browser) =>
+    app.$('main:not([hidden]) section[aria-label="Sidebar"] input');
+  const showChoice = async (app: WebdriverIO.Browser) => {
+    await app.$("nav").$("aria/Settings").click();
+    await app.$("main:not([hidden])").$("button=Sidebar").click();
+  };
+  try {
+    await withDesktopApp(data, async (app) => {
+      await expect(bar(app, "Open")).toBeDisplayed();
+      expect(await app.$("nav").getSize("width")).toBe(48);
+      await bar(app, "Open").click();
+      expect(await app.$("nav").getSize("width")).toBe(208);
+    });
+    await withDesktopApp(data, async (app) => {
+      expect(await app.$("nav").getSize("width")).toBe(48);
+      await showChoice(app);
+      await expect(openAtStart(app)).not.toBeSelected();
+      await openAtStart(app).click();
+      await expect(openAtStart(app)).toBeSelected();
+      expect(await app.$("nav").getSize("width")).toBe(48);
+      await app.saveScreenshot(join(screenshots, "sidebar-setting.png"));
+    });
+    await withDesktopApp(data, async (app) => {
+      await expect(bar(app, "Collapse")).toBeDisplayed();
+      expect(await app.$("nav").getSize("width")).toBe(208);
+      await showChoice(app);
+      await expect(openAtStart(app)).toBeSelected();
+    });
+  } finally {
+    removeFolder(data);
+  }
+}).timeout(60_000);

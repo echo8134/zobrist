@@ -23,6 +23,7 @@ use zobrist_core::pgn::{self, Entry};
 
 use super::database_games::Continuation;
 use super::explorer::{ExplorerCounts, ExplorerMove};
+use super::workos::ZobristAccount;
 use super::{GamePicture, GameSource, Games, OpenGame, Response, SharedGames};
 
 /// How long a prepared game waits for the view to accept it, counted from the request.
@@ -232,8 +233,16 @@ pub struct CloudGameTarget {
 /// Why Zobrist Cloud gave no answer. The view chooses the words, so no detail leaves Rust.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 pub enum CloudRefusal {
-    /// No valid origin and preview code were given at startup.
+    /// This copy of the app has neither preview access nor a way to sign in.
     Unavailable,
+    /// The player can sign in first.
+    SignedOut,
+    /// The player is signed in, and the sign-in gives the app no access yet.
+    SignInUnused,
+    /// An administrator has not approved the account yet.
+    Waiting,
+    /// An administrator has blocked the account.
+    Blocked,
     /// The request did not reach Zobrist Cloud or timed out.
     Offline,
     /// The code was refused or no session is open. Connect again.
@@ -354,12 +363,24 @@ pub enum CloudOpenAnswer {
 #[derive(Deserialize)]
 struct Account {
     id: String,
+    #[serde(default)]
+    state: Standing,
     collections: Vec<CloudCollection>,
+}
+
+/// Whether the account may read collections at all.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Standing {
+    #[default]
+    Active,
+    Waiting,
+    Blocked,
 }
 
 impl Account {
     fn plain(&self) -> bool {
-        plain_id(&self.id)
+        plain_account(&self.id)
             && self
                 .collections
                 .iter()
@@ -372,6 +393,14 @@ fn plain_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// An account from a sign-in service names the service first, as in `workos:0123abcd`.
+fn plain_account(id: &str) -> bool {
+    match id.split_once(':') {
+        Some((service, id)) => plain_id(service) && plain_id(id),
+        None => plain_id(id),
+    }
 }
 
 #[derive(Deserialize)]
@@ -494,6 +523,7 @@ impl Desk {
 /// The Zobrist Cloud session of this process and the requests in flight for it.
 pub struct CloudState {
     access: Option<CloudAccess>,
+    account: ZobristAccount,
     desk: Mutex<Desk>,
     /// One slow scan at a time keeps a burst of position changes from piling up on the server.
     lane: Mutex<()>,
@@ -502,9 +532,10 @@ pub struct CloudState {
 impl CloudState {
     /// Starts without a session. Without access every request is refused and nothing is sent.
     #[must_use]
-    pub fn new(access: Option<CloudAccess>) -> Self {
+    pub fn new(access: Option<CloudAccess>, account: ZobristAccount) -> Self {
         Self {
             access,
+            account,
             desk: Mutex::default(),
             lane: Mutex::default(),
         }
@@ -557,7 +588,11 @@ impl CloudState {
     fn connect(&self) -> CloudConnection {
         let Some(access) = &self.access else {
             return CloudConnection::Refused {
-                refusal: CloudRefusal::Unavailable,
+                refusal: match self.account.signed_in() {
+                    None => CloudRefusal::Unavailable,
+                    Some(false) => CloudRefusal::SignedOut,
+                    Some(true) => CloudRefusal::SignInUnused,
+                },
             };
         };
         let shared = {
@@ -596,6 +631,15 @@ impl CloudState {
         // an answer older than that refusal must not open the session again.
         if desk.epoch != epoch {
             return Err(CloudRefusal::Expired);
+        }
+        let refusal = match account.state {
+            Standing::Active => None,
+            Standing::Waiting => Some(CloudRefusal::Waiting),
+            Standing::Blocked => Some(CloudRefusal::Blocked),
+        };
+        if let Some(refusal) = refusal {
+            desk.expire(epoch);
+            return Err(refusal);
         }
         let collections = account.collections.clone();
         if desk

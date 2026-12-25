@@ -70,13 +70,14 @@ fn main() -> tauri::Result<ExitCode> {
     };
     prepare_demo(&directory, std::path::Path::new("demo"))?;
 
+    let account = ZobristAccount::from_environment();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AccountConnection::default())
-        .manage(ZobristAccount::from_environment())
+        .manage(account.clone())
         .manage(AssistantState::default())
         // Read here, before the WebView or an engine exists, so no child process can take it.
-        .manage(CloudState::new(cloud_access()))
+        .manage(CloudState::new(cloud_access(), account))
         .manage(SharedGames::with_history(Ok(directory)))
         .on_window_event(|window, event| {
             // Closing before startup finishes must leave the previous boards on disk,

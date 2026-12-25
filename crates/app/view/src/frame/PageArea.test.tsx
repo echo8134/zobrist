@@ -391,6 +391,7 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   ).toEqual([
     ["Board appearance", ' aria-current="true"'],
     ["Theme", ""],
+    ["Sidebar", ""],
     ["Keyboard shortcuts", ""],
     ["Local library", ""],
     ["Endgame tablebases", ""],
@@ -413,7 +414,10 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   expect(page).toMatch(
     /<div hidden=""><section [^>]*aria-label="About"><h2>About<\/h2>.*zobrist <!-- -->1\.2\.3<\/p>/,
   );
-  expect(page.match(/ hidden=""/g)).toHaveLength(5);
+  expect(page.match(/ hidden=""/g)).toHaveLength(6);
+  expect(page).toMatch(
+    /<div hidden=""><section [^>]*aria-label="Sidebar"><h2>Sidebar<\/h2>.*<input type="checkbox"\/>Open the sidebar when Zobrist starts<\/label>/,
+  );
 });
 
 function savedProfile(saved: Record<string, string>) {

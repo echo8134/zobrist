@@ -5,6 +5,7 @@ mod administration;
 mod analyses;
 mod diagnostics;
 mod editor;
+mod feedback;
 mod origin;
 mod references;
 mod reports;
@@ -102,6 +103,7 @@ fn router(
             arguments.save_diagnostics.clone(),
         ))
         .merge(editor::routes())
+        .merge(feedback::routes(storage.clone()))
         .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
