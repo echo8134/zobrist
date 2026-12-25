@@ -1,5 +1,6 @@
 8 analyse-games.e2e.ts
 10 app-menus.e2e.ts
+9 assistant.e2e.ts
 34 board-appearance.e2e.ts
 30 board-menus.e2e.ts
 10 chess-com.e2e.ts

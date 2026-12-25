@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { FeedbackList, filtered } from "./Administration";
+import { EmailSettings, FeedbackList, filtered } from "./Administration";
 import { client, type Feedback } from "./api";
 import { type Draft, FeedbackForm, send } from "./Feedback";
 
@@ -20,6 +20,7 @@ const engine: Feedback = {
   version: "0.6.0",
   text: "The engine stops.",
   done: false,
+  notEmailed: true,
 };
 const thanks: Feedback = {
   ...engine,
@@ -42,6 +43,8 @@ test("an administrator first sees the open feedback with its sender and app", ()
   expect(first).toContain('dateTime="2025-12-25T14:00:00.000Z"');
   expect(first).toContain("The &lt;board&gt; flips.\nOn a phone.");
   expect(first).toContain(">Mark as done</button>");
+  expect(first).not.toContain("Not emailed");
+  expect(second).toContain(">Not emailed<");
   expect(second).toContain(">ada<");
   expect(second).toContain(">Desktop 0.6.0<");
 });
@@ -142,6 +145,54 @@ test("the browser names its app, and a mark goes to the message of its account",
         "PUT",
         '{"done":true}',
       ],
+    ]);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test("the email settings show the address but hold no key", () => {
+  const page = (destination: { to: string } | null) =>
+    renderToStaticMarkup(
+      <EmailSettings
+        destination={destination}
+        busy={false}
+        start={vi.fn()}
+        stop={vi.fn()}
+      />,
+    );
+  const off = page(null);
+  expect(off).toContain("Feedback is not emailed.");
+  expect(off).toContain(">Turn on</button>");
+  expect(off).not.toContain(">Turn off</button>");
+  const on = page({ to: "team@example.test" });
+  expect(on).toContain("Each new feedback is emailed to team@example.test.");
+  expect(on).toContain(">Change</button>");
+  expect(on).toContain(">Turn off</button>");
+  expect(on).toMatch(
+    /<input type="password"(?![^>]*value=)[^>]* name="key"[^>]*>/,
+  );
+});
+
+test("email settings are sent once and turned off without a body", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ to: "team@example.test" }))
+    .mockResolvedValueOnce(Response.json(null));
+  try {
+    const api = client("code", vi.fn());
+    expect(await api.sendEmails("team@example.test", "re_1")).toEqual({
+      to: "team@example.test",
+    });
+    expect(await api.stopEmails()).toBeNull();
+    const calls = request.mock.calls.map(([url, options]) => [
+      url,
+      options?.method,
+      options?.body,
+    ]);
+    expect(calls).toEqual([
+      ["/api/admin/email", "PUT", '{"to":"team@example.test","key":"re_1"}'],
+      ["/api/admin/email", "DELETE", undefined],
     ]);
   } finally {
     request.mockRestore();

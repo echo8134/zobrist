@@ -128,6 +128,9 @@ test("both Lichess references open without a local collection and stay independe
 
   const table = render(masters, found);
   expect(table).toContain('aria-label="Lichess Masters"');
+  // The bar above the board chooses the source, so the tile only names it.
+  expect(table).toContain(">Lichess Masters</strong>");
+  expect(table).not.toContain("<select");
   expect(table).toContain('aria-label="Play e4"');
   expect(table).toContain(
     'title="50.0% of games at this position"><button type="button" aria-label="Show examples after e4">1,000',
@@ -194,7 +197,7 @@ test("repeating a Lichess action reveals its open pane and keeps the filters", (
   expect(positionSearch(compared.tile).comparing()).toEqual(["lichess:Online"]);
 });
 
-test("Moves shows a few sample games from the same answer and opens one by its id", () => {
+test("Moves shows the sample games from the same answer and opens one by its id", () => {
   ask.mockReset().mockResolvedValue({
     answer: { type: "Refused", reason: "Lichess is busy." },
   });
@@ -220,9 +223,11 @@ test("Moves shows a few sample games from the same answer and opens one by its i
   expect(pane.indexOf('aria-label="Lichess continuations"')).toBeLessThan(
     pane.indexOf('aria-label="Lichess sample games"'),
   );
-  expect(pane).toContain("Sample · 5 of 8 games");
-  expect(pane).toContain("Ada 5");
-  expect(pane).not.toContain("Ada 6");
+  expect(pane).toContain("Sample · 8 games");
+  expect(pane).toContain("Ada 8");
+  expect(pane.indexOf('aria-label="Resize moves and games"')).toBeLessThan(
+    pane.indexOf('aria-label="Lichess sample games"'),
+  );
   expect(ask).not.toHaveBeenCalled();
 
   gameLine.mock.calls[1]?.[0].open(false);

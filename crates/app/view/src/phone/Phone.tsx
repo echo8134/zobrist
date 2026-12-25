@@ -1,5 +1,12 @@
-import { Plus, Redo2, Undo2 } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Database, Plus, Redo2, Undo2 } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Board } from "../board/Board";
 import { boardSession } from "../board/boardSession";
 import { GameBoard } from "../board/GameBoard";
@@ -19,8 +26,12 @@ import {
 } from "../component";
 import { components } from "../components/list";
 import { IconButton } from "../controls/IconButton";
+import { hasDraft } from "../controls/Notation";
+import type { DatabaseEntry } from "../generated/DatabaseEntry";
+import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
 import { ask, errorText } from "../ipc";
+import { DatabaseList, GameList, useDatabases } from "./Databases";
 import styles from "./Phone.module.css";
 
 const { phone, bar, board, engine, notation, message, question } = styles;
@@ -39,6 +50,40 @@ const NotationFace = faceNamed("Notation");
 
 /** Nothing on a phone hears the notices of the desktop window or opens a second board. */
 const app: App = { openOnBoard: () => {}, tell: () => {} };
+
+type Page = "Databases" | DatabaseEntry;
+
+/** The pages over the board. The back key of the system closes the last one. */
+function usePages() {
+  const [pages, setPages] = useState<readonly Page[]>([]);
+  useEffect(() => {
+    history.replaceState(0, "");
+    const goBack = ({ state }: PopStateEvent) =>
+      setPages((open) => open.slice(0, Number(state)));
+    addEventListener("popstate", goBack);
+    return () => removeEventListener("popstate", goBack);
+  }, []);
+  return {
+    pages,
+    open: (page: Page) => {
+      history.pushState(pages.length + 1, "");
+      setPages([...pages, page]);
+    },
+    back: () => history.back(),
+    // Going no step back would load the page again.
+    toBoard: () => {
+      if (pages.length > 0) history.go(-pages.length);
+    },
+  };
+}
+
+/** Whether another game on the board would delete what the player entered there. */
+export const wouldLose = (
+  { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
+  identity: object,
+) => (unsaved && notation.length > 0) || hasDraft(identity, true);
+
+type Asked = { question: string; answer: string; run: () => void };
 
 /** The one board of the phone, with the engine and the notation under it. */
 export function Phone() {
@@ -83,52 +128,152 @@ export function Phone() {
   useLayoutEffect(() => void open(), [open]);
 
   const tab = shown.tabs.find(({ game }) => game === shown.shownTab);
-  const startAgain = async (old: Tab) => {
+  /** The notation keeps an unfinished comment under this object, so each game has its own. */
+  const identity = useMemo(() => ({ game: tab?.game }), [tab?.game]);
+  const { pages, open: openPage, back, toBoard } = usePages();
+  const databases = useDatabases();
+  const [asked, setAsked] = useState<Asked>();
+  const replace = async (openNext: () => Promise<unknown>, failed: string) => {
+    setProblem(undefined);
     try {
-      await openTab(change);
-      change({ type: "closeTab", game: old.game });
-      await ask({ type: "CloseGame", game: old.game });
+      const old = newest.current.shownTab;
+      await openNext();
+      if (old === undefined) return;
+      change({ type: "closeTab", game: old });
+      await ask({ type: "CloseGame", game: old });
     } catch (error) {
-      setProblem(`Cannot start a new game. ${errorText(error)}`);
+      setProblem(`${failed} ${errorText(error)}`);
     }
   };
+  /** Asks before it deletes what the player entered. */
+  const unlessLost = (question: string, answer: string, run: () => void) => {
+    if (tab && wouldLose(tab.picture, identity))
+      setAsked({ question, answer, run });
+    else run();
+  };
+  const startAgain = () =>
+    unlessLost(
+      "Start a new game? The moves and comments of this one are deleted.",
+      "New game",
+      () => void replace(() => openTab(change), "Cannot start a new game."),
+    );
+  const openGame = ({ path }: DatabaseEntry, number: number) => {
+    const run = () =>
+      void replace(async () => {
+        const { answer } = await ask({
+          type: "OpenDatabaseGame",
+          path,
+          number,
+        });
+        if (answer.type === "Refusal")
+          throw new Error(answer.system ?? "It is no longer there.");
+        change({
+          ...answer,
+          type: "openTab",
+          databaseTarget: { path, number },
+        });
+        toBoard();
+      }, "Cannot open the game.");
+    unlessLost(
+      "Open this game? The moves and comments of the game on the board are deleted.",
+      "Open game",
+      run,
+    );
+  };
+  const shownPage = pages.at(-1);
   return (
-    <main className={phone}>
+    <>
+      <main className={phone} inert={shownPage !== undefined}>
+        {tab && (
+          <PhoneBoard
+            key={tab.game}
+            tab={tab}
+            identity={identity}
+            change={change}
+            focused={!asked && !shownPage}
+            startAgain={startAgain}
+            openDatabases={() => openPage("Databases")}
+          />
+        )}
+      </main>
+      {shownPage === "Databases" && (
+        <DatabaseList state={databases} back={back} open={openPage} />
+      )}
+      {shownPage && shownPage !== "Databases" && (
+        <GameList
+          key={shownPage.path}
+          database={shownPage}
+          back={back}
+          open={(number) => openGame(shownPage, number)}
+        />
+      )}
       {problem && (
         <p className={message} role="alert">
           {problem}
         </p>
       )}
-      {tab && (
-        <PhoneBoard
-          key={tab.game}
-          tab={tab}
-          change={change}
-          startAgain={() => startAgain(tab)}
-        />
-      )}
-    </main>
+      {asked && <Question {...asked} close={() => setAsked(undefined)} />}
+    </>
+  );
+}
+
+function Question({
+  question: text,
+  answer,
+  run,
+  close,
+}: Asked & { close: () => void }) {
+  return (
+    <dialog
+      className={question}
+      aria-labelledby="question"
+      ref={(dialog) => {
+        if (dialog && !dialog.open) dialog.showModal();
+      }}
+      onCancel={close}
+    >
+      <p id="question">{text}</p>
+      <div>
+        <button type="button" className="actionButton" onClick={close}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="actionButton"
+          onClick={() => {
+            close();
+            run();
+          }}
+        >
+          {answer}
+        </button>
+      </div>
+    </dialog>
   );
 }
 
 function PhoneBoard({
   tab,
+  identity,
   change,
+  focused,
   startAgain,
+  openDatabases,
 }: {
   tab: Tab;
+  identity: object;
   change: (change: Change) => void;
-  startAgain: () => Promise<void>;
+  focused: boolean;
+  startAgain: () => void;
+  openDatabases: () => void;
 }) {
   const { picture } = tab;
   const game = useMemo(
     () => gameOf({ game: tab.game, picture }, change),
     [tab.game, picture, change],
   );
-  const identity = useMemo(() => ({}), []);
   const [bottomSide, setBottomSide] = useState(tab.bottomSide);
   const [preview, setPreview] = useState<LineStep>();
-  const [asking, setAsking] = useState(false);
   const turn = {
     name: "Turn the board",
     run: () => setBottomSide(bottomSide === "white" ? "black" : "white"),
@@ -137,6 +282,7 @@ function PhoneBoard({
     <BoardIdentity value={identity}>
       <header className={bar}>
         <h1>zobrist</h1>
+        <IconButton name="Databases" icon={Database} onClick={openDatabases} />
         <IconButton
           name="Undo"
           icon={Undo2}
@@ -153,7 +299,7 @@ function PhoneBoard({
           name="New game"
           icon={Plus}
           disabled={picture.notation.length === 0}
-          onClick={() => setAsking(true)}
+          onClick={startAgain}
         />
       </header>
       <section className={board} aria-label="Board">
@@ -185,41 +331,8 @@ function PhoneBoard({
         </div>
       </ShowOnBoard>
       <section className={notation} aria-label="Notation">
-        <NotationFace game={game} app={app} focused={!asking} />
+        <NotationFace game={game} app={app} focused={focused} />
       </section>
-      {asking && (
-        <dialog
-          className={question}
-          aria-labelledby="new-game-question"
-          ref={(dialog) => {
-            if (dialog && !dialog.open) dialog.showModal();
-          }}
-          onCancel={() => setAsking(false)}
-        >
-          <p id="new-game-question">
-            Start a new game? The moves of this one are deleted.
-          </p>
-          <div>
-            <button
-              type="button"
-              className="actionButton"
-              onClick={() => setAsking(false)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="actionButton"
-              onClick={() => {
-                setAsking(false);
-                void startAgain();
-              }}
-            >
-              New game
-            </button>
-          </div>
-        </dialog>
-      )}
     </BoardIdentity>
   );
 }

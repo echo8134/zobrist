@@ -5,7 +5,9 @@ use std::io;
 use tauri::async_runtime::spawn_blocking;
 use tauri::{Manager as _, State, Window};
 
-use crate::ipc::{CloudState, DesktopRequest, Response, SessionRequest, SharedGames};
+use crate::ipc::{
+    AssistantState, CloudState, DesktopRequest, Response, SessionRequest, SharedGames,
+};
 
 #[tauri::command]
 pub(crate) async fn answer(
@@ -80,6 +82,14 @@ pub(crate) async fn answer(
             Ok(window
                 .state::<CloudState>()
                 .answer(request, &window.state::<SharedGames>()))
+        }),
+        DesktopRequest::Assistant(request) => spawn_blocking(move || {
+            let directory = data_directory(&window)?;
+            window.state::<AssistantState>().answer(
+                request,
+                &directory,
+                &window.config().identifier,
+            )
         }),
     };
     task.await

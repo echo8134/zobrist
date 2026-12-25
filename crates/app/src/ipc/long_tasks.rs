@@ -64,7 +64,8 @@ impl Task {
             | DesktopRequest::Appearance(_)
             | DesktopRequest::Databases(_)
             | DesktopRequest::Broadcast(_)
-            | DesktopRequest::Cloud(_) => return None,
+            | DesktopRequest::Cloud(_)
+            | DesktopRequest::Assistant(_) => return None,
         })
     }
 

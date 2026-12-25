@@ -20,7 +20,7 @@ import styles from "../../controls/DocumentPage.module.css";
 import {
   GameActions,
   runGameAction,
-  useInsertEntry,
+  useBoardEntries,
 } from "../../controls/GameActions";
 import {
   ColumnChooser,
@@ -37,6 +37,7 @@ import {
   gameEntries,
   gamesFor,
 } from "../../controls/GameRows";
+import { firstPage, noFilters } from "../../controls/gameQuery";
 import type { MenuGroup } from "../../controls/Menu";
 import { PrintGames } from "../../controls/PrintGames";
 import type { CollectionCard } from "../../generated/CollectionCard";
@@ -46,12 +47,7 @@ import type { OpeningLine } from "../../generated/OpeningLine";
 import type { Side } from "../../generated/Side";
 import { errorText } from "../../ipc";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
-import {
-  activeFilters,
-  FilterBar,
-  FilterGames,
-  noFilters,
-} from "./FilterGames";
+import { activeFilters, FilterBar, FilterGames } from "./FilterGames";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
 import { isRepertoireFor } from "./Library";
 import { type Prepared, PreparePlayer, withoutNames } from "./PreparePlayer";
@@ -70,12 +66,6 @@ const sortedColumns: Partial<Record<GameColumn, DatabaseGameColumn>> = {
   result: "Result",
   date: "Date",
   event: "Event",
-};
-export const firstPage: DatabaseGameQuery = {
-  ...noFilters,
-  sort: "Number",
-  descending: false,
-  page: 1,
 };
 export const pageSize = 100;
 
@@ -215,7 +205,7 @@ export function DatabaseGames({
         })),
       };
     });
-  const insertEntry = useInsertEntry(async (work) => {
+  const boardEntries = useBoardEntries(async (work) => {
     setFailure("");
     try {
       setDone(await work());
@@ -223,10 +213,10 @@ export function DatabaseGames({
       setFailure(errorText(error));
     }
   });
-  const insert = (number: number) =>
+  const boards = (number: number) =>
     page && !updating && gamesFor(page.rows, selection, number).length === 1
-      ? insertEntry({ path, number })
-      : undefined;
+      ? boardEntries({ path, number })
+      : [];
   async function act(number: number, action: GameAction) {
     if (!page || updating) return;
     const numbers = gamesFor(page.rows, selection, number).map(
@@ -320,7 +310,7 @@ export function DatabaseGames({
   const selectedEntries = (current: number) => [
     ...gameEntries({
       selected: true,
-      insert: insert(current),
+      boards: boards(current),
       act: (action) => void act(current, action),
       copy: () => void copy(current),
     }),
@@ -654,7 +644,7 @@ export function DatabaseGames({
                             setPicked({ page, selection: next }),
                           copy,
                           act,
-                          insert,
+                          boards,
                           group: colorEntries,
                           showPreview: () => hidePreview(false),
                         }

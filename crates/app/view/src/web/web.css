@@ -12,24 +12,15 @@
   scrollbar-color: var(--tile-scrollbar-color) transparent;
 }
 
-/* The workspace takes the desktop Light theme from data-theme while the system asks for light.
-   Until its header exists, the sign-in page follows the system with these rules of its own. */
 :root:not(:has(.top)) {
   --tile-ground-color: var(--top-bar-background-color);
 }
+
+/* Before the script puts the theme on the page, the empty page already follows the system. */
 @media (prefers-color-scheme: light) {
-  :root:not(:has(.top)) {
+  :root:not([data-theme]) {
     color-scheme: light;
-    --text-color: #1b2226;
-    --analysis-muted: #55636b;
-    --analysis-accent: #0b7461;
-    --background-color: #fff;
     --top-bar-background-color: #f6f8f9;
-    --top-bar-line-color: #dde3e6;
-    --field-line-color: #87949b;
-    --current-move-color: #fff;
-    --current-entry-background-color: #e1ebe8;
-    --refusal-color: #b3261e;
   }
 }
 
@@ -200,17 +191,17 @@ select {
 .login .google {
   display: grid;
   justify-self: center;
-  max-width: 100%;
-  border-radius: 5px;
-}
-.login .google img {
-  display: block;
   width: 198px;
   max-width: 100%;
-  height: auto;
+  height: 44px;
+  border-radius: 5px;
+  background: url("./google-Dark.png") center / contain no-repeat;
+  font-size: 0;
+}
+:is([data-theme="light"], [data-theme="sepia"]) .login .google {
+  background-image: url("./google-Light.png");
 }
 .login .google:enabled:hover {
-  background: none;
   box-shadow:
     0 1px 3px #1c272e2e,
     0 0 0 3px #80868b14;
@@ -256,12 +247,10 @@ select {
   letter-spacing: -0.05em;
 }
 
-@media (prefers-color-scheme: light) {
-  .login > div {
-    box-shadow:
-      0 10px 34px rgb(28 39 46 / 4.5%),
-      0 2px 6px rgb(28 39 46 / 2.5%);
-  }
+:is([data-theme="light"], [data-theme="sepia"]) .login > div {
+  box-shadow:
+    0 10px 34px rgb(28 39 46 / 4.5%),
+    0 2px 6px rgb(28 39 46 / 2.5%);
 }
 @media (max-width: 490px) {
   .login > div {
@@ -672,8 +661,17 @@ pre {
   font-weight: var(--analysis-main-weight);
 }
 .page {
+  /* The shared settings lay themselves out by this container and these spaces. */
+  --page-row-height: var(--bar);
+  --page-row-padding: 3px;
+  --page-row-inset: 4px;
+  --page-content-inset: 10px;
+  container: page / inline-size;
   border-radius: 0;
   scroll-margin-top: var(--bar);
+}
+.page a {
+  color: var(--analysis-accent);
 }
 .page:focus {
   outline: none;
@@ -690,24 +688,12 @@ pre {
   grid-template-columns: auto minmax(0, 1fr);
   max-width: 18rem;
 }
-.account,
-.themes label {
+.account {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--gap);
-}
-.account,
-.themes {
   padding: var(--tile-text-margin);
-}
-.themes {
-  display: grid;
-  justify-items: start;
-  margin: 0;
-  border: 0;
-}
-.account {
-  flex-wrap: wrap;
 }
 .storage {
   display: flex;
@@ -828,6 +814,9 @@ pre {
   color: var(--muted);
   font-size: var(--analysis-subtitle-size);
 }
+.inbox .sender > .missing {
+  color: var(--refusal-color);
+}
 .inbox p {
   max-width: 70ch;
   overflow-wrap: anywhere;
@@ -848,20 +837,13 @@ pre {
 .feedback textarea {
   padding: var(--gap);
 }
+.feedback .choices {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
 .feedback p:not([role="alert"]) {
   color: var(--muted);
-}
-.themes legend {
-  padding: 0;
-  color: var(--muted);
-}
-.themes label {
-  min-height: var(--entry-height);
-}
-.themes input {
-  width: auto;
-  min-height: 0;
-  accent-color: var(--accent);
 }
 .gameFrame > :is(.empty, .page),
 .editor {

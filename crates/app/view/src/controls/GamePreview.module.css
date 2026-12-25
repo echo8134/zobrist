@@ -16,36 +16,18 @@
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
-.split:has(.divider) {
+.split:has(> hr) {
   grid-template-columns: minmax(0, 1fr) var(--collection-inset) max(
       128px,
       var(--preview-width)
     );
 }
-.divider {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  border: none;
-  cursor: col-resize;
-  touch-action: none;
-  background:
-    linear-gradient(var(--analysis-line) 0 0) center / 1px 100% no-repeat;
-}
-.divider:is(:hover, :focus-visible, :active) {
-  background-color: var(--analysis-tint);
-  --analysis-line: var(--analysis-accent);
-}
 @container preview-area (width < 760px) and (height >= 440px) {
-  .split:has(.divider) {
+  .split:has(> hr) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) var(--collection-inset) var(
         --preview-height
       );
-  }
-  .divider {
-    cursor: row-resize;
-    background-size: 100% 1px;
   }
 }
 

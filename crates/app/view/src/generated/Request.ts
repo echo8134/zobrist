@@ -41,7 +41,7 @@ text: string, } | { "type": "OpenGameLink",
 /**
  * The link entered by the player.
  */
-link: string, } | { "type": "OpenDatabaseGame" } & DatabaseGameTarget | { "type": "AddDatabaseVariation" } & DatabaseVariation | { "type": "InsertGame" } & InsertedGame | { "type": "SearchDatabasePosition" } & DatabasePositionQuery | { "type": "CompareDatabasePosition" } & DatabaseComparisonQuery | { "type": "CheckDatabaseLine" } & DatabaseLineQuery | { "type": "LookupCloud" } & CloudLookup | { "type": "AddCloudVariation" } & CloudVariation | { "type": "LookupTablebase", 
+link: string, } | { "type": "OpenDatabaseGame" } & DatabaseGameTarget | { "type": "AddDatabaseVariation" } & DatabaseVariation | { "type": "InsertGame" } & InsertedGame | { "type": "CiteGame" } & InsertedGame | { "type": "SearchDatabasePosition" } & DatabasePositionQuery | { "type": "CompareDatabasePosition" } & DatabaseComparisonQuery | { "type": "CheckDatabaseLine" } & DatabaseLineQuery | { "type": "LookupCloud" } & CloudLookup | { "type": "AddCloudVariation" } & CloudVariation | { "type": "LookupTablebase", 
 /**
  * The open game on the board.
  */
