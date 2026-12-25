@@ -387,6 +387,24 @@ impl<'game> Step<'game> {
     }
 }
 
+/// The number that notation writes before a move from this position, like `9.` or `9...`.
+///
+/// ```
+/// use shakmaty::{Chess, Position, san::San};
+/// use zobrist_core::game::move_number;
+///
+/// let start = Chess::default();
+/// assert_eq!(move_number(&start), "1.");
+/// let e4 = "e4".parse::<San>()?.to_move(&start)?;
+/// assert_eq!(move_number(&start.play(e4)?), "1...");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn move_number(position: &Chess) -> String {
+    let dots = position.turn().fold_wb(".", "...");
+    format!("{}{dots}", position.fullmoves())
+}
+
 impl GameBuilder {
     /// Starts a game with these tags from this position.
     #[must_use]
