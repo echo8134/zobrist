@@ -1,4 +1,4 @@
-import { tabName } from "../board/tabs";
+import { refusedSaveLine, tabName } from "../board/tabs";
 import type { GameFileRefusal } from "../generated/GameFileRefusal";
 import type { GamePicture } from "../generated/GamePicture";
 import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
@@ -134,6 +134,18 @@ export function gameSaving(games: OpenGames, saved: () => void) {
 
   return {
     saving: () => running > 0,
+    /** Saves every game with changes, and stops with the reason at the first that it cannot. */
+    async saveAll(api: Client) {
+      for (const game of games.numbers()) {
+        const picture = games.picture(game);
+        if (!picture?.unsaved) continue;
+        const asNew = !games.text(game)?.held;
+        const answer = await inTurn(() => save(api, game, asNew));
+        if (answer?.type === "Refusal")
+          return `${tabName(picture)} was not saved. ${refusedSaveLine(answer)}`;
+      }
+      return undefined;
+    },
     /** The answers of one session. Nothing opens any more once its signal has aborted. */
     answers(api: Client, session: AbortSignal): Answers {
       return {
