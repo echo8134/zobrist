@@ -711,8 +711,15 @@ describe("the board's position in a collection", () => {
         "p=Cited at the start. Reference Games has a copy.",
       );
       await expect(cited).toBeDisplayed();
-      // The line takes its own height and leaves the rest of the tile to the games.
-      expect(await cited.getSize("height")).toBeLessThan(50);
+      // The line is as high as its text and leaves the rest of the tile to the games.
+      const spare = await app.execute(
+        `const text = document.createRange();
+        text.selectNodeContents(arguments[0]);
+        const { paddingTop, paddingBottom } = getComputedStyle(arguments[0]);
+        return arguments[0].clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom) - text.getBoundingClientRect().height;`,
+        await cited.getElement(),
+      );
+      expect(Number(spare)).toBeLessThan(10);
       await expect(
         tile("Notation", app).$("button*=Ada – Ben"),
       ).toBeDisplayed();
@@ -828,7 +835,11 @@ describe("the board's position in a collection", () => {
         'localStorage.setItem("zobrist.nightly.defaultLayout.v1", arguments[0]);',
         saved,
       );
+      const tabs = () => app.$$("header [data-board-tab]");
+      const open = await tabs().length;
       await app.$("header").$("aria/New board").click();
+      // Until the new tab is there, the lookup below finds the list of the board before it.
+      await expect(tabs()).toBeElementsArrayOfSize(open + 1);
       await expect(
         tile("Database", app).$('table[aria-label="Matching games"]'),
       ).toBeDisplayed();
