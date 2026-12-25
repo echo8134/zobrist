@@ -43,7 +43,10 @@ function lines(filter?: LogFilter, shown = page) {
       .split("<li>")
       .slice(1)
       .map((line) =>
-        line.replace(/<\/(?:strong|span)>/g, " | ").replace(/<[^>]*>/g, ""),
+        line
+          .split(/<\/(?:strong|span)>/)
+          .map((part) => part.split(/<[^>]*>/).join(""))
+          .join(" | "),
       ),
   };
 }
