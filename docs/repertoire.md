@@ -20,9 +20,9 @@ You can also keep a warning in your lines. If you mark one of your own moves wit
 
 Click the open book above the board, **Repertoire moves**.
 
-![A board after 1. e4 c5 2. Nf3 Nc6. A violet arrow shows the move of the repertoire, the bishop from f1 to b5.](/images/repertoire.png)
+![A board after 1. e4 c5 2. Nf3 Nc6. The bishop on f1 is selected, and a violet frame on b5 shows the move of the repertoire.](/images/repertoire.png)
 
-A violet arrow shows each move that your repertoire has in this position. Zobrist does not save these arrows in your game. In the settings, **Highlight repertoire moves** turns them on for every new board.
+Then click a piece or drag it. A violet frame marks each square to which your repertoire moves this piece. Zobrist does not save these frames in your game. In the [settings](settings.md#change-the-board-and-the-pieces), **Highlight repertoire moves** turns them on for every new board.
 
 ## 3. Train your moves
 
