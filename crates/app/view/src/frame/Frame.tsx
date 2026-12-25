@@ -496,6 +496,11 @@ export function Frame() {
         });
       }
     };
+    // One download at a time, or an older game that arrives late would cover the newest.
+    let sentGames = Promise.resolve();
+    const onGameLink = () => {
+      sentGames = sentGames.then(openSentGames, openSentGames);
+    };
     const close = async (discard: boolean) => {
       if (closing) {
         closing.abort();
@@ -555,13 +560,13 @@ export function Frame() {
     };
     window.addEventListener("zobrist-close-requested", requestQuit);
     window.addEventListener("zobrist-file-drop", onDrop);
-    window.addEventListener("zobrist-game-link", openSentGames);
+    window.addEventListener("zobrist-game-link", onGameLink);
     restore();
-    void openSentGames();
+    onGameLink();
     return () => {
       window.removeEventListener("zobrist-close-requested", requestQuit);
       window.removeEventListener("zobrist-file-drop", onDrop);
-      window.removeEventListener("zobrist-game-link", openSentGames);
+      window.removeEventListener("zobrist-game-link", onGameLink);
       session.cancel();
     };
   }, [change, hasDraft, restore, session, tell]);
