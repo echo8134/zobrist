@@ -179,6 +179,23 @@
   white-space: nowrap;
 }
 
+/* The pages of the frame lay themselves out by this container and these spaces. */
+.account {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container: page / inline-size;
+  --page-row-height: 0px;
+  --page-row-padding: 4px;
+  --page-row-inset: 4px;
+  --page-content-gap: 0px;
+  --page-content-inset: 12px;
+}
+/* These pages bring the space around them that a category of Settings already has. */
+.flush {
+  margin-inline: calc(-1 * var(--page-content-inset));
+}
+
 .text {
   margin: 0;
   padding: 12px;

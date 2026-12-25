@@ -16,3 +16,11 @@
 .licenses a {
   color: var(--analysis-accent);
 }
+
+/* The three answers do not fit beside each other on a phone. */
+.answers {
+  flex-wrap: wrap;
+}
+.answers button {
+  white-space: nowrap;
+}

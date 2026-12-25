@@ -1,4 +1,4 @@
-import { Database, Files, Plus, Redo2, Save, Undo2 } from "lucide-react";
+import { Database, Files, Plus, Redo2, Save, Undo2, User } from "lucide-react";
 import {
   use,
   useCallback,
@@ -32,6 +32,7 @@ import {
   BoardIdentity,
   type Component,
   ShowOnBoard,
+  Site,
   StartFaceTasks,
 } from "../component";
 import { components } from "../components/list";
@@ -43,6 +44,7 @@ import type { EditableTag } from "../generated/EditableTag";
 import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
 import { ask, errorText } from "../ipc";
+import { AccountPage } from "./Account";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
 import { FileList } from "./Files";
 import styles from "./Phone.module.css";
@@ -73,7 +75,7 @@ const NotationFace = faceNamed("Notation");
 /** Nothing on a phone hears the notices of the desktop window or opens a second board. */
 const app: App = { openOnBoard: () => {}, tell: () => {} };
 
-type Page = "Databases" | "Files" | DatabaseEntry;
+type Page = "Databases" | "Files" | "Account" | DatabaseEntry;
 
 /** The pages over the board. The back key of the system closes the last one. */
 function usePages() {
@@ -164,6 +166,7 @@ export function Phone({ saves = false }: { saves?: boolean }) {
   const identity = useMemo(() => ({ game: tab?.game }), [tab?.game]);
   const { pages, open: openPage, back, toBoard } = usePages();
   const answered = use(Answered);
+  const site = use(Site);
   const databases = useDatabases();
   const [asked, setAsked] = useState<Asked>();
   const replace = async (openNext: () => Promise<unknown>, failed: string) => {
@@ -257,6 +260,7 @@ export function Phone({ saves = false }: { saves?: boolean }) {
                 ? () => openPage("Files")
                 : undefined
             }
+            openAccount={site && (() => openPage("Account"))}
             saveGame={
               saves
                 ? (tool, fields) =>
@@ -285,6 +289,9 @@ export function Phone({ saves = false }: { saves?: boolean }) {
           show={showGame}
           open={openFile}
         />
+      )}
+      {shownPage === "Account" && site && (
+        <AccountPage site={site} back={back} />
       )}
       {typeof shownPage === "object" && (
         <GameList
@@ -349,6 +356,7 @@ function PhoneBoard({
   startAgain,
   openDatabases,
   openFiles,
+  openAccount,
   saveGame,
 }: {
   tab: Tab;
@@ -361,6 +369,7 @@ function PhoneBoard({
   /** Without them the phone shows no way to these pages. */
   openDatabases: (() => void) | undefined;
   openFiles: (() => void) | undefined;
+  openAccount: (() => void) | undefined;
   saveGame:
     | ((
         tool: SaveTool,
@@ -436,6 +445,9 @@ function PhoneBoard({
           disabled={picture.notation.length === 0}
           onClick={startAgain}
         />
+        {openAccount && (
+          <IconButton name="Account" icon={User} onClick={openAccount} />
+        )}
       </header>
       {tab.gameData === "closed" && refused}
       {saveGame && tab.gameData !== "closed" && (
