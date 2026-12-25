@@ -1,4 +1,4 @@
-import { refusedSaveLine, tabName } from "../board/tabs";
+import { refusedSaveLine, tabName, unnamedGame } from "../board/tabs";
 import type { GameFileRefusal } from "../generated/GameFileRefusal";
 import type { GamePicture } from "../generated/GamePicture";
 import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
@@ -118,7 +118,8 @@ export function gameSaving(games: OpenGames, saved: () => void) {
     if (!text || !before) return null;
     const { pgn, held } = text;
     if (!held && !asNew) return refusal("noFile");
-    const title = held?.title ?? titleOf(before);
+    const title =
+      held && held.title !== unnamedGame ? held.title : titleOf(before);
     const current = asNew || !held ? undefined : held;
     let analysis: Analysis;
     try {

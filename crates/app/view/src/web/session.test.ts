@@ -469,6 +469,26 @@ test("a new game becomes an analysis named after its players, and the next save 
   );
 });
 
+test("an analysis without a name takes the players that are entered later, and a given name stays", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  await restore();
+  for (const [title, sent] of [
+    ["New game", "Ann - Bob"],
+    ["My preparation", "My preparation"],
+  ] as const) {
+    const held = { ...analysis(1, "Ann-Bob"), title };
+    const { game } = games.open({ ...fresh("Ann-Bob 1. e4"), held });
+    save.mockResolvedValueOnce(analysis(2, "Ann-Bob 1. e4"));
+    await ask({ type: "SaveGame", game });
+    expect(save).toHaveBeenLastCalledWith(
+      { title: sent, pgn: pgn("Ann-Bob 1. e4") },
+      held,
+    );
+  }
+});
+
 test("saves run in turn, each with the version of the one before", async () => {
   const { page } = browser();
   const { games, keeper } = await page("one");
