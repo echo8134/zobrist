@@ -79,6 +79,22 @@ pub(super) enum Tier {
     Plus,
 }
 
+/// How a person proved who they are.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SignUpMethod {
+    Google,
+    Email,
+}
+
+/// The first sign-in of an account.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub(super) struct SignedUp {
+    /// Seconds since 1970.
+    pub(super) time: u64,
+    pub(super) method: SignUpMethod,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Record {
     id: String,
@@ -87,6 +103,10 @@ struct Record {
     email: Option<String>,
     #[serde(default)]
     tier: Tier,
+    /// Only administrators see this. Accounts with an access code never signed up, and accounts
+    /// from before this member do not have it.
+    #[serde(rename = "signedUp", skip_serializing_if = "Option::is_none")]
+    signed_up: Option<SignedUp>,
     #[serde(flatten)]
     standing: Standing,
 }
@@ -124,7 +144,7 @@ impl From<&Account> for Person {
     }
 }
 
-/// What an account may know about itself, and an administrator about every account.
+/// What an administrator may know about every account.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Overview {
@@ -280,6 +300,7 @@ impl Storage {
             name: name.to_owned(),
             email: None,
             tier: tier(&accounts, id),
+            signed_up: None,
             standing,
         };
         accounts.insert(id.to_owned(), Account { record, used_bytes });
@@ -287,7 +308,13 @@ impl Storage {
     }
 
     /// Registers whoever a sign-in service has identified, or updates their name and address.
-    pub(super) fn sign_in(&self, id: &str, name: &str, email: &str) -> io::Result<()> {
+    pub(super) fn sign_in(
+        &self,
+        id: &str,
+        name: &str,
+        email: &str,
+        now: SignedUp,
+    ) -> io::Result<()> {
         let counted = used(&self.folder(id))?;
         let mut accounts = self.accounts();
         let free = self.free(&accounts);
@@ -328,6 +355,9 @@ impl Storage {
             name: name.to_owned(),
             email: Some(email.to_owned()),
             tier: tier(&accounts, id),
+            signed_up: accounts
+                .get(id)
+                .map_or(Some(now), |account| account.record.signed_up),
             standing,
         };
         let event = if accounts.contains_key(id) {
@@ -407,10 +437,14 @@ impl Storage {
             .is_some_and(|account| matches!(account.record.standing, Standing::Active { .. }))
     }
 
+    /// What an account sees of itself.
     pub(super) fn account(&self, id: &str) -> Option<Overview> {
-        self.accounts()
+        let mut own = self
+            .accounts()
             .get(id)
-            .map(|account| self.overview(account))
+            .map(|account| self.overview(account))?;
+        own.record.signed_up = None;
+        Some(own)
     }
 
     pub(super) fn person(&self, id: &str) -> Option<Person> {
