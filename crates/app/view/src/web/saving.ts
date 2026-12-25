@@ -18,6 +18,14 @@ export type GameText = {
   copyOf: string | null;
 };
 
+/** The PGN of a game without anything in it. */
+export const newGame = "*\n";
+
+/** Whether the text has something that neither the server nor its source has. */
+export function isUnsaved({ pgn, held, copyOf }: GameText) {
+  return pgn !== (held?.pgn ?? copyOf ?? newGame);
+}
+
 type OpenedGame = { game: number; picture: GamePicture };
 
 /**
@@ -137,11 +145,14 @@ export function gameSaving(games: OpenGames, saved: () => void) {
     /** Saves every game with changes, and stops with the reason at the first that it cannot. */
     async saveAll(api: Client) {
       for (const game of games.numbers()) {
+        // The save before this one can have saved the same game.
+        const answer = await inTurn(async () =>
+          games.picture(game)?.unsaved
+            ? save(api, game, !games.text(game)?.held)
+            : null,
+        );
         const picture = games.picture(game);
-        if (!picture?.unsaved) continue;
-        const asNew = !games.text(game)?.held;
-        const answer = await inTurn(() => save(api, game, asNew));
-        if (answer?.type === "Refusal")
+        if (picture && answer?.type === "Refusal")
           return `${tabName(picture)} was not saved. ${refusedSaveLine(answer)}`;
       }
       return undefined;
@@ -174,7 +185,11 @@ export function gameSaving(games: OpenGames, saved: () => void) {
                 answer:
                   error instanceof ApiError && error.status === 404
                     ? refusal("noSuchGame")
-                    : refusal("cannotRead", message(error)),
+                    : refusal(
+                        "cannotRead",
+                        // Not from the server: the browser says why it cannot open the game.
+                        typeof error === "string" ? error : message(error),
+                      ),
               };
             }
           }

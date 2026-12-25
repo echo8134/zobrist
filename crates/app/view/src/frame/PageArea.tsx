@@ -18,11 +18,12 @@ import {
   type TabKey,
   tabName,
 } from "../board/tabs";
-import type {
-  Component,
-  FileOptions,
-  ImportChoice,
-  PageApp,
+import {
+  Answered,
+  type Component,
+  type FileOptions,
+  type ImportChoice,
+  type PageApp,
 } from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
@@ -489,6 +490,7 @@ function RecentBoards({
   tabs,
   pages,
 }: Pick<Props, "change" | "tabs" | "pages">) {
+  const onDisk = use(Answered)("PickPgnPath");
   return (
     <div className={home}>
       {tabs.length > 0 && (
@@ -509,7 +511,7 @@ function RecentBoards({
                         <span className={unsaved}>Unsaved</span>
                       )}
                       <small>
-                        {picture.file
+                        {picture.file && onDisk
                           ? `${picture.file.path} · #${picture.file.number}`
                           : picture.turn === "white"
                             ? "White to move"

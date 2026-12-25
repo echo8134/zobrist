@@ -530,6 +530,36 @@ test("a save into a new file appears in the folder that is open", async () => {
   expect(renderPage(folder.path)).toContain("New.pgn");
 });
 
+test("a save elsewhere leaves the list of a folder that cannot be read again", async () => {
+  const folder = { kind: "Folder", name: "Drive", path: "/Drive" } as const;
+  const kept = {
+    kind: "File",
+    name: "Kept.pgn",
+    path: "/Drive/Kept.pgn",
+  } as const;
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "ReadPgnFolder",
+    entries: [kept],
+  });
+  await openListed(folder, app);
+  vi.mocked(ask).mockRejectedValue(new Error("The drive is gone"));
+  await files.hears.gamesWritten({ path: "/elsewhere/New.pgn" });
+  expect(renderPage(folder.path)).toContain("Kept.pgn");
+});
+
+test("where files are not on the disk a search looks at the names alone", () => {
+  const entry = (id: string, name: string) =>
+    ({ kind: "File", name, path: `/${id.repeat(16)}/x.pgn` }) as const;
+  const sicilian = entry("be", "Sicilian");
+  const london = entry("77", "London 1/2");
+  const found = (search: string) =>
+    collectionEntries([sicilian, london], search, "", false);
+  expect(found("be")).toEqual([]);
+  expect(found("pgn")).toEqual([]);
+  expect(found("1/2")).toEqual([london]);
+  expect(found("SICIL")).toEqual([sicilian]);
+});
+
 test("a natural sort leaves equal rows in file order and the original list untouched", () => {
   expect(
     gamesInView(games, { ...firstView, sort: "event" }).map(

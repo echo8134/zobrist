@@ -18,7 +18,12 @@ import {
   replyWithPlayerGames,
   signInAs,
 } from "./game-export";
-import { allCollections, documentTab, showGamesImport } from "./library";
+import {
+  allCollections,
+  closeUses,
+  documentTab,
+  showGamesImport,
+} from "./library";
 import { removeFolder } from "./remove-folder";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -80,6 +85,7 @@ async function check(
   const choice = choices.$(`[role="menuitemcheckbox"][aria-label="${name}"]`);
   await expect(choice).toHaveAttribute("aria-checked", String(!checked));
   await choice.click();
+  if (menu === "Use as") await closeUses(app);
   await expect(choices).not.toExist();
 }
 

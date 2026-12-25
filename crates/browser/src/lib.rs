@@ -1,5 +1,5 @@
-//! The open games and the board analysis of the web client. The page runs the engine in a worker and only carries its
-//! lines here and the commands back.
+//! The open games and the board analysis of the web client. The page runs the engine in a worker
+//! and only carries its lines here and the commands back.
 
 mod games;
 mod stored;
