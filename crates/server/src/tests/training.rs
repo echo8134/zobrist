@@ -384,15 +384,23 @@ async fn the_marker_of_another_account_deletes_and_reveals_nothing() {
 }
 
 #[tokio::test]
-async fn a_marker_from_the_future_deletes_nothing() {
+async fn a_deletion_stays_known_after_the_clock_was_set_back() {
     let preview = Preview::new();
+    let file = preview.alice_training();
     let marker = preview.device(&preview.alice).await["marker"].clone();
     preview.send(&preview.alice, &marker, results([1])).await;
-    let owner = marker.as_str().unwrap().split('.').next().unwrap();
-    let future = json!(format!("{owner}.{}", u64::MAX));
-    let answer = preview.send(&preview.alice, &future, json!([])).await;
+    let copy = fs::read(&file).unwrap();
+    // Everything was deleted in the year 2100, as far as the server knew.
+    fs::write(&file, "{\"round\":4102444800000,\"saving\":true }\n").unwrap();
+    let deleted = preview.device(&preview.alice).await["marker"].clone();
+
+    fs::write(&file, &copy).unwrap();
+    let answer = preview.send(&preview.alice, &deleted, json!([])).await;
     assert_eq!(answer["restart"], "merge");
-    assert_eq!(answer["entries"], results([1]));
+    assert_eq!(answer["entries"], json!([]));
+    assert_eq!(answer["marker"], deleted);
+    let answer = preview.send(&preview.alice, &marker, results([2])).await;
+    assert_eq!(answer["restart"], "forget");
 }
 
 #[tokio::test]

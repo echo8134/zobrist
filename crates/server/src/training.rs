@@ -159,7 +159,7 @@ async fn delete_everything(
     training
         .with_list(user, |list| {
             // Every device has to see that this round is newer, also if the clock was set back.
-            list.start_round(now()?.max(list.header.round + 1))?;
+            list.start_round(now()?.max(list.header.round.saturating_add(1)))?;
             Ok(Deleted {
                 marker: list.marker(None),
             })
@@ -451,8 +451,7 @@ impl List {
                     }
                 }
                 // This file is a copy from before the player deleted everything.
-                (Ordering::Greater, _) if round <= now()? => self.start_round(round)?,
-                (Ordering::Greater, _) => (),
+                (Ordering::Greater, _) => self.start_round(round)?,
             }
         }
         let from = from.unwrap_or_else(|| self.start());
