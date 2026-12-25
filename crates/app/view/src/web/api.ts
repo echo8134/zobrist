@@ -94,7 +94,18 @@ export type Game = Players & { pgn: string; positions: Position[] };
 export type Draft = { title: string; pgn: string };
 type Revision = { id: string; version: number };
 type Summary = Revision & { title: string };
-export type Library = { items: Summary[]; warning?: string };
+export type Library = {
+  items: Summary[];
+  /** The latest version of these cannot be read. */
+  damaged?: Revision[];
+  warning?: string;
+};
+export type SavedVersion = {
+  version: number;
+  /** Seconds since 1970. */
+  time: number;
+  bytes: number;
+};
 export type Analysis = Revision & Draft;
 export type AnalysisIntent = Extract<
   GameEdit,
@@ -117,21 +128,6 @@ export type OfferedPuzzles = Omit<PuzzlePackage, "downloaded"> & {
   sha256: string;
 };
 export type PuzzleList = { packages: OfferedPuzzles[] };
-/** One training result. The server hands its body on as it is. */
-export type TrainingResult = { id: string; body: object };
-export type TrainingNews = {
-  /** Whether the account takes new results. */
-  saving: boolean;
-  /**
-   * The server took nothing, and its entries start at the beginning. With `forget` everything was
-   * deleted, so older results here go too.
-   */
-  restart?: "merge" | "forget";
-  entries: TrainingResult[];
-  marker: string;
-  more: boolean;
-  refused: { id: string }[];
-};
 
 const promotionLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
 
@@ -353,6 +349,9 @@ export function client(
         `analyses/${id}${version ? `/versions/${version}` : ""}`,
         { signal: signal ?? null },
       ),
+    /** The newest 200, the newest first. */
+    versions: (id: string) =>
+      request<SavedVersion[]>(`analyses/${id}/versions`),
     editAnalysis(
       pgn: string,
       place: number[],
@@ -406,12 +405,6 @@ export function client(
         received(bytes);
       }
     },
-    /** Sends new training results and gets those that this browser lacks. */
-    syncTraining: (marker: string | null, entries: TrainingResult[]) =>
-      request<TrainingNews>("sync/training", {
-        method: "POST",
-        body: JSON.stringify({ marker, entries }),
-      }),
     save({ title, pgn }: Draft, current?: Revision) {
       return request<Analysis>(
         current ? `analyses/${current.id}` : "analyses",

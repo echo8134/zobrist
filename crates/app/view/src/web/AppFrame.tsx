@@ -3,11 +3,16 @@ import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
+import { Phone } from "../phone/Phone";
 import styles from "./AppFrame.module.css";
+import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
-import { hearRefusals, openBoards } from "./boards";
+import { hearRefusals, keeperOfBoards, openBoards } from "./boards";
+import { engineAnswers } from "./engineAnswers";
+import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
+import { usePhoneView } from "./phone";
 import { puzzleAnswers } from "./puzzles";
 import { takeSentGame } from "./sentGame";
 
@@ -44,6 +49,7 @@ export default function AppFrame({
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
+  const phone = usePhoneView(() => void keeperOfBoards()?.changeView());
   useEffect(() => {
     let left = false;
     let stop = () => {};
@@ -58,15 +64,19 @@ export default function AppFrame({
       const refused = sent && (await openSent(sent));
       if (left) return;
       if (refused) setProblem(refused);
+      const engine = engineAnswers(games);
       const puzzles = puzzleAnswers(api, account, rust, games);
-      const forget = answerWhileSignedIn({
+      const leave = answerWhileSignedIn({
         ...start,
         ...games.answers,
+        ...engine.answers,
+        ...filesAnswers(api, account),
         ...answers,
         ...puzzles.answers,
       });
       stop = () => {
-        forget();
+        leave();
+        engine.stop();
         puzzles.leave();
       };
       setReady(true);
@@ -94,7 +104,7 @@ export default function AppFrame({
         <Answered value={answered}>
           <PreviewBoard value={ReadOnlyBoard}>
             <ExerciseBoard value={MoveBoard}>
-              <Frame />
+              {phone ? <Phone inBrowser /> : <Frame />}
             </ExerciseBoard>
           </PreviewBoard>
         </Answered>

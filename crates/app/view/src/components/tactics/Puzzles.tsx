@@ -111,7 +111,13 @@ function PuzzleList({
         due === null ? (
           source.empty
         ) : (
-          <KnownForNow count={count} kind="puzzle" due={due} />
+          <KnownForNow
+            count={count}
+            kind="puzzle"
+            due={due}
+            {...(start !== undefined &&
+              start > 1 && { from: "from this rating on" })}
+          />
         )
       }
     >

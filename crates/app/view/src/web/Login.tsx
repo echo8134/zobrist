@@ -8,6 +8,7 @@ import {
   readSession,
   type User,
 } from "./api";
+import { forgetGames, unsavedGames } from "./boards";
 
 export type Session = { api: Client; user: User; editor?: Editor | undefined };
 export type LockedDraft = { owner: string; editor: Editor };
@@ -54,15 +55,12 @@ export function NoAccess({
   nonce,
   dirty,
   check,
-  forget,
   signOut,
 }: {
   user: User;
   nonce: string | null;
   dirty: boolean;
   check: () => Promise<void>;
-  /** Deletes the open games from the browser before the player signs out. */
-  forget?: (() => Promise<void>) | undefined;
   signOut: () => void;
 }) {
   const [pending, setPending] = useState(false);
@@ -99,19 +97,21 @@ export function NoAccess({
         <form
           action="/auth/logout"
           method="post"
-          onSubmit={(event) => {
-            if (nonce && !forget) return;
+          onSubmit={async (event) => {
             event.preventDefault();
+            const form = event.currentTarget;
+            const kept = await unsavedGames(user.id).catch(() => 0);
+            // With a session on the server the browser itself asks about the edits of this page.
+            const asks = kept > 0 || (dirty && !nonce);
             if (
-              dirty &&
+              asks &&
               !window.confirm("Discard unsaved changes and sign out?")
             )
               return;
-            const form = event.currentTarget;
+            await forgetGames().catch(() => {});
             // This submit asks no further questions here.
-            const leave = () => (nonce ? form.submit() : signOut());
-            if (forget) void forget().then(leave);
-            else leave();
+            if (nonce) form.submit();
+            else signOut();
           }}
         >
           {nonce && <input type="hidden" name="nonce" value={nonce} />}

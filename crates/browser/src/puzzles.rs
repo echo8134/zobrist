@@ -11,7 +11,7 @@ use zobrist_core::recall::{Standing, Try};
 #[wasm_bindgen]
 pub struct BrowserPuzzles(PackageReader);
 
-/// The tries of the player at all puzzles, from this browser and from the account.
+/// The tries of the player at all puzzles, from this browser.
 #[wasm_bindgen]
 #[derive(Default)]
 pub struct BrowserResults {
@@ -60,7 +60,7 @@ impl BrowserResults {
 
 #[wasm_bindgen]
 impl BrowserPuzzles {
-    /// Reads a package once to its end, so a damaged one is refused before a puzzle shows.
+    /// Reads a package once to its end. The page has compared its SHA-256 before.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: Vec<u8>) -> Result<Self, String> {
         PackageReader::new(bytes).map(Self)

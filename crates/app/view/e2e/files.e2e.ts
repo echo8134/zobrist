@@ -1153,6 +1153,30 @@ describe("the PGN files page", () => {
     await expect(tabs()).toBeElementsArrayOfSize(0);
   });
 
+  it("offers to save all games of a pasted text as a database", async () => {
+    const game = (white: string) =>
+      `[White "${white}"]\n[Black "Ben"]\n\n1. e4 e5 *\n\n`;
+    await showFiles(browser);
+    await filesAction(browser, "Open", "Paste PGN…");
+    await main()
+      .$("aria/PGN text")
+      .setValue(game("Ada") + game("Cara") + game("Eve"));
+    await button("Open as new game").click();
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await expect(main().$("span*=2 more games")).toBeDisplayed();
+    await button("Save all 3 as a database").click();
+    await expect(
+      main().$("span*=Saved 3 games as “Pasted games”."),
+    ).toBeDisplayed();
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await button("Open database").click();
+    for (const white of ["Ada", "Cara", "Eve"])
+      await expect(main().$(`td=${white}`)).toBeDisplayed();
+    await browser.$("header").$("aria/Close Pasted games").click();
+    await browser.$("header").$("aria/Close Ada - Ben").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
+  });
+
   it("keeps its file while another page and a tab are shown", async () => {
     await open(clean);
     await expect(rows()).toBeElementsArrayOfSize(2);

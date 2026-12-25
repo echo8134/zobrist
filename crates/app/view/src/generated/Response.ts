@@ -11,6 +11,8 @@ import type { CiteGameAnswer } from "./CiteGameAnswer";
 import type { CitedGame } from "./CitedGame";
 import type { CloudAnswer } from "./CloudAnswer";
 import type { CloudConnection } from "./CloudConnection";
+import type { CloudCopy } from "./CloudCopy";
+import type { CloudOffers } from "./CloudOffers";
 import type { CloudOpenAnswer } from "./CloudOpenAnswer";
 import type { CloudPrepareAnswer } from "./CloudPrepareAnswer";
 import type { CloudSearchAnswer } from "./CloudSearchAnswer";
@@ -374,7 +376,27 @@ answer: CloudOpenAnswer, } | { "type": "OpenCloudCredit",
 /**
  * Whether the system took the address.
  */
-opened: boolean, } | { "type": "DownloadLichessGames", 
+opened: boolean, } | { "type": "ListCloudCopies", 
+/**
+ * In the order of their collections.
+ */
+copies: Array<CloudCopy>, } | { "type": "OfferCloudCopies", 
+/**
+ * Files with their sizes or a refusal.
+ */
+answer: CloudOffers, } | { "type": "DownloadCloudCopy", 
+/**
+ * All copies afterwards.
+ */
+copies: Array<CloudCopy>, } | { "type": "PauseCloudCopy", 
+/**
+ * All copies afterwards.
+ */
+copies: Array<CloudCopy>, } | { "type": "CancelCloudCopy", 
+/**
+ * All copies afterwards.
+ */
+copies: Array<CloudCopy>, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.
  */
@@ -458,11 +480,19 @@ change: PositionChange | null, } | { "type": "OpenPgnText",
 /**
  * Absent when the text contains no game.
  */
-opened: OpenedGame | null, } | { "type": "OpenGameLink", 
+opened: OpenedGame | null, 
+/**
+ * How many games the text holds after the opened one.
+ */
+further: number, } | { "type": "OpenGameLink", 
 /**
  * The outcome of the fetch.
  */
-answer: OpenGameLinkAnswer, } | { "type": "OpenDatabaseGame", 
+answer: OpenGameLinkAnswer, } | { "type": "TakeGameLink", 
+/**
+ * Absent when no link is left.
+ */
+link: string | null, } | { "type": "OpenDatabaseGame", 
 /**
  * Opening a native game never attaches a PGN save target.
  */
@@ -742,7 +772,7 @@ entries: Array<DatabaseEntry>,
 /**
  * The verified number of games, or none while an earlier format is being converted.
  */
-games: number | null, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
+games: number | null, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportPgnText" } & DatabaseImport | { "type": "ImportChessBase", 
 /**
  * The registered collections after the import.
  */

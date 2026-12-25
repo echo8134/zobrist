@@ -1,13 +1,14 @@
 //! The one command that the view calls.
 
 use std::io;
+use std::path::PathBuf;
 
 use tauri::async_runtime::{block_on, spawn_blocking};
 use tauri::{Manager as _, State, Window};
 
 use crate::ipc::{
-    AssistantState, CloudState, DesktopRequest, Knowledge, PuzzlePackages, Response,
-    SessionRequest, SharedGames, ZobristAccount,
+    AssistantState, CloudState, DesktopRequest, Knowledge, PuzzlePackageRequest, PuzzlePackages,
+    Response, RunningWrite, SessionRequest, SharedGames, ZobristAccount,
 };
 
 #[tauri::command]
@@ -16,12 +17,6 @@ pub(crate) async fn answer(
     games: State<'_, SharedGames>,
     window: Window,
 ) -> Result<Response, String> {
-    let data_directory = |window: &Window| {
-        window
-            .path()
-            .app_local_data_dir()
-            .map_err(std::io::Error::other)
-    };
     let write = games
         .start_write(&request)
         .map_err(|error| error.to_string())?;
@@ -82,15 +77,9 @@ pub(crate) async fn answer(
         DesktopRequest::Welcome(request) => {
             spawn_blocking(move || request.answer(&data_directory(&window)?))
         }
-        DesktopRequest::PuzzlePackages(request) => spawn_blocking(move || {
-            window.state::<PuzzlePackages>().answer(
-                request,
-                &data_directory(&window)?,
-                &window.state::<ZobristAccount>(),
-                &window.state::<SharedGames>(),
-                write.as_ref(),
-            )
-        }),
+        DesktopRequest::PuzzlePackages(request) => {
+            spawn_blocking(move || puzzle_packages(request, &window, write.as_ref()))
+        }
         DesktopRequest::Cloud(request) => spawn_blocking(move || {
             Ok(window
                 .state::<CloudState>()
@@ -110,8 +99,34 @@ pub(crate) async fn answer(
                 },
             )
         }),
+        DesktopRequest::CloudCopies(request) => spawn_blocking(move || {
+            request.answer(
+                &window.state::<CloudState>(),
+                &window.state::<SharedGames>(),
+                &data_directory(&window)?,
+                write.as_ref(),
+            )
+        }),
     };
     task.await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
+}
+
+fn puzzle_packages(
+    request: PuzzlePackageRequest,
+    window: &Window,
+    write: Option<&RunningWrite>,
+) -> io::Result<Response> {
+    window.state::<PuzzlePackages>().answer(
+        request,
+        &data_directory(window)?,
+        &window.state::<ZobristAccount>(),
+        &window.state::<SharedGames>(),
+        write,
+    )
+}
+
+fn data_directory(window: &Window) -> io::Result<PathBuf> {
+    window.path().app_local_data_dir().map_err(io::Error::other)
 }

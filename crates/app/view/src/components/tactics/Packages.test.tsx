@@ -1,7 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { PuzzlePackage } from "../../generated/PuzzlePackage";
-import { offered, PackageList, ratings } from "./Packages";
+import { offered, PackageList, packageStore, ratings } from "./Packages";
+
+const invoke =
+  vi.fn<(command: string, args: { request: DesktopRequest }) => unknown>();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (command: string, args: { request: DesktopRequest }) =>
+    invoke(command, args),
+}));
 
 function ready(
   minRating: number,
@@ -65,4 +73,48 @@ test("a package offers its download, and then its puzzles", () => {
       buttons: ["Solve 1400–1599", "Delete 1400–1599"],
     },
   ]);
+});
+
+test("a part that is on its way stays in the list without the part before it", () => {
+  const packages = [ready(1400, 1599), ready(1400, 1599, 2)];
+  expect(offered(packages, "1400-2")).toEqual(packages);
+});
+
+test("a download that failed says so until the next step", async () => {
+  const packages = [ready(1400, 1599)];
+  const answers = {
+    ListPuzzlePackages: () => ({ packages }),
+    DownloadPuzzlePackage: () => {
+      throw new Error("Could not reach Zobrist. Try again.");
+    },
+  };
+  invoke.mockImplementation(async (_, { request }) =>
+    answers[request.type as keyof typeof answers](),
+  );
+  const download = packageStore.download("1400-1");
+  expect(packageStore.state().loading).toBe("1400-1");
+  await download;
+  const failed = {
+    packages,
+    loading: undefined,
+    problem: "Could not reach Zobrist. Try again.",
+  };
+  expect(packageStore.state()).toMatchObject(failed);
+  // The player comes back to the page.
+  await packageStore.read();
+  expect(packageStore.state()).toMatchObject(failed);
+  packageStore.forgetProblem();
+  expect(packageStore.state().problem).toBeUndefined();
+});
+
+test("a list that did not come is told until it comes", async () => {
+  invoke.mockRejectedValueOnce(new Error("Could not reach Zobrist."));
+  await packageStore.read();
+  expect(packageStore.state().unread).toBe("Could not reach Zobrist.");
+  invoke.mockResolvedValueOnce({ packages: [] });
+  await packageStore.read();
+  expect(packageStore.state()).toMatchObject({
+    packages: [],
+    unread: undefined,
+  });
 });

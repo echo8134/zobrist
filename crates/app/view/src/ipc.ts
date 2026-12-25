@@ -115,6 +115,7 @@ export function ask<Asked extends Request>(
     request.type === "AnalyseDatabaseGames" ||
     request.type === "ComposeDatabase" ||
     request.type === "ImportDatabase" ||
+    request.type === "ImportPgnText" ||
     request.type === "ImportLichessStudy" ||
     request.type === "ImportChessBase" ||
     (request.type === "EngineInventory" &&

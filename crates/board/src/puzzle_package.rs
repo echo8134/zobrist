@@ -121,7 +121,10 @@ impl PackageReader {
             due: None,
             next: None,
         };
-        let frame = self.frame_with(from).ok_or(DAMAGED)?;
+        let Some(frame) = self.frame_with(from) else {
+            // The page asks behind the last puzzle whether there are more by now.
+            return Ok(listed);
+        };
         let end = frame.first + frame.puzzles;
         let last = self.frames.last().is_some_and(|last| last.first < end);
         let mut number = from;

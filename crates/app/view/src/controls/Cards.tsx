@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import styles from "./UserPage.module.css";
+import styles from "./Cards.module.css";
 
 const { entry, piece, words } = styles;
 

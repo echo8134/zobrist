@@ -77,6 +77,18 @@ test("known puzzles say when the next one comes back", () => {
   expect(known(1)).toEqual([
     "You know the only puzzle for now. The next one comes back on Tuesday, January 5 at 14:30.",
   ]);
+  expect(
+    lines(
+      <KnownForNow
+        count={12}
+        kind="puzzle"
+        due={due}
+        from="from this rating on"
+      />,
+    ),
+  ).toEqual([
+    "You know all 12 puzzles from this rating on for now. The next one comes back on Tuesday, January 5 at 14:30.",
+  ]);
 });
 
 test("each move gets its verdict, and only the end shows the solution", () => {

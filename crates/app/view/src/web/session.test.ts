@@ -62,10 +62,16 @@ function play(games: Games, game: number, from: string, to: string) {
 /** The storage of one browser. */
 function browser() {
   const records = new Map<string, TabRecord>();
+  /** What a tab still does before its lock goes. */
+  const last = new Map<string, () => void>();
+  const full = new Set<string>();
   const living = new Set<string>();
   const heard = new Map<string, (owner: string | null) => void>();
   return {
     records,
+    last,
+    /** The next write of these tabs fails. */
+    full,
     /** Opens a tab. The browser keeps its name over a reload. */
     async page(name: string, broken = false) {
       const games = await openGames(vi.fn());
@@ -73,6 +79,7 @@ function browser() {
       const shelf: Shelf = {
         tab: async () => name,
         async claim(tab) {
+          last.get(tab)?.();
           if (living.has(tab)) return false;
           living.add(tab);
           return true;
@@ -81,8 +88,10 @@ function browser() {
           if (broken) throw new Error("No storage.");
           return structuredClone([...records.values()]);
         },
-        async put(record) {
+        async put(record, replaced) {
+          if (full.delete(name)) throw new Error("No room.");
           records.set(record.tab, structuredClone(record));
+          for (const tab of replaced) records.delete(tab);
         },
         async remove(tabs) {
           for (const tab of tabs) records.delete(tab);
@@ -126,6 +135,53 @@ const checkpoint = (boards: number[], selected: number | null) =>
 
 class Field {
   blur = vi.fn();
+  value = "";
+}
+
+const { view: Notation } = watchDrafts({
+  beside: {
+    view: () => null,
+    hasDraft,
+    tile: {
+      name: "Notation",
+      limit: 1,
+      minimum: { width: 1, height: 1 },
+      zone: "Notation",
+    },
+  },
+}).beside;
+
+/** Writes a comment after the first move in the notation of this board, without Enter. */
+function writeComment(board: object, game: number, text: string) {
+  renderToStaticMarkup(
+    createElement(BoardIdentity, {
+      value: board,
+      children: createElement(Notation, {
+        game: { id: game } as never,
+        app: {} as never,
+        focused: false,
+      }),
+    }),
+  );
+  changeEditor(board, {
+    draft: {
+      place: [0],
+      side: "after",
+      label: "after 1. e4",
+      texts: [],
+      index: 0,
+      editRevision: 0,
+      text: { current: text },
+    },
+  });
+}
+
+/** A page that the player leaves. Tells whether the browser would ask first. */
+function leaving(keeper: Awaited<ReturnType<typeof boardKeeper>>) {
+  const page = new EventTarget();
+  keeper.watch(page as Window);
+  return () =>
+    !page.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 }
 
 beforeEach(() => {
@@ -244,48 +300,13 @@ test("leaving takes the comment that is still being typed", async () => {
 
 test("a comment that is still open in the notation of a hidden board outlasts the session and the page", async () => {
   const board = {};
-  const { view: View } = watchDrafts({
-    beside: {
-      view: () => null,
-      hasDraft,
-      tile: {
-        name: "Notation",
-        limit: 1,
-        minimum: { width: 1, height: 1 },
-        zone: "Notation",
-      },
-    },
-  }).beside;
-  const write = (game: number, text: string) => {
-    renderToStaticMarkup(
-      createElement(BoardIdentity, {
-        value: board,
-        children: createElement(View, {
-          game: { id: game } as never,
-          app: {} as never,
-          focused: false,
-        }),
-      }),
-    );
-    changeEditor(board, {
-      draft: {
-        place: [0],
-        side: "after",
-        label: "after 1. e4",
-        texts: [],
-        index: 0,
-        editRevision: 0,
-        text: { current: text },
-      },
-    });
-  };
   const { page, records } = browser();
   const { games, keeper } = await page("one");
   const window = new EventTarget();
   keeper.watch(window as Window);
   await keeper.signIn(api, "ann");
   const { game } = games.open(fresh("1. e4"));
-  write(game, "Best by test");
+  writeComment(board, game, "Best by test");
   await keeper.leave(api);
   expect(games.text(game)?.pgn).toBe("1. e4 {Best by test} *\n");
 
@@ -295,7 +316,7 @@ test("a comment that is still open in the notation of a hidden board outlasts th
     held: analysis(1, "1. d4"),
   }).game;
   games.answers.CloseGame({ type: "CloseGame", game });
-  write(second, "Solid");
+  writeComment(board, second, "Solid");
   const closing = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(closing);
   expect(closing.defaultPrevented).toBe(true);
@@ -703,4 +724,262 @@ test("saving everything stops at the first game that the server refuses", async 
   expect(keeper.unsaved()).toBe(0);
   await keeper.leave(api);
   expect(await keeper.saveAll()).toBe("Your session has ended.");
+});
+
+test("a comment that PGN cannot store is told after the session, a reload and in the field", async () => {
+  const told = {
+    warning: "This comment could not be added to its game: “Better is {5. d4}”",
+  };
+  const { page, records } = browser();
+  const first = await page("one");
+  signIn(await first.keeper.signIn(api, "ann"));
+  const { game } = first.games.open({
+    ...fresh("1. e4"),
+    held: analysis(1, "1. e4"),
+  });
+  const board = {};
+  writeComment(board, game, "Better is {5. d4}");
+  await first.keeper.leave(api);
+  expect(hasDraft(board)).toBe(false);
+  signIn(await first.keeper.signIn(api, "ann"));
+  expect(await restore()).toMatchObject(told);
+  expect(await restore()).not.toHaveProperty("warning");
+
+  const field = new Field();
+  field.value = "Better is {5. d4}";
+  field.blur.mockImplementation(() =>
+    first.games.answers.SetComment({
+      type: "SetComment",
+      game,
+      text: field.value,
+    }),
+  );
+  vi.stubGlobal("document", { activeElement: field });
+  const asks = leaving(first.keeper);
+  expect(asks()).toBe(true);
+  // The field has lost the focus by the time the page goes.
+  vi.stubGlobal("document", { activeElement: null });
+  asks();
+  await vi.waitFor(() => expect(records.get("one")?.comments).toHaveLength(1));
+  first.close();
+  const second = await page("one");
+  signIn(await second.keeper.signIn(api, "ann"));
+  expect(await restore()).toMatchObject(told);
+});
+
+test("a comment whose game went on is told instead of landing on another move", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const { game } = games.open(fresh("1. e4"));
+  writeComment({}, game, "Best by test");
+  play(games, game, "e7", "e5");
+  await keeper.leave(api);
+  expect(games.text(game)?.pgn).toBe(pgn("1. e4 e5"));
+  signIn(await keeper.signIn(api, "ann"));
+  expect(await restore()).toMatchObject({
+    warning: "This comment could not be added to its game: “Best by test”",
+  });
+});
+
+test("a view that takes over tells the comment that no game could take", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const { game } = games.open(fresh("1. e4"));
+  const other = games.open(fresh("1. d4")).game;
+  writeComment({}, game, "Best by test");
+  writeComment({}, other, "Solid");
+  play(games, game, "e7", "e5");
+  await keeper.changeView();
+  expect(games.text(game)?.pgn).toBe(pgn("1. e4 e5"));
+  expect(games.text(other)?.pgn).toBe(pgn("1. d4 {Solid}"));
+  expect(await restore()).toMatchObject({
+    warning: "This comment could not be added to its game: “Best by test”",
+  });
+});
+
+test("a comment that is still open counts as unsaved and is saved with its game", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  await keeper.signIn(api, "ann");
+  const { game } = games.open({
+    ...fresh("1. e4"),
+    held: analysis(1, "1. e4"),
+  });
+  expect(keeper.unsaved()).toBe(0);
+  const board = {};
+  writeComment(board, game, "Better is {5. d4}");
+  expect(keeper.unsaved()).toBe(1);
+  expect(await keeper.saveAll()).toBe(
+    "This comment could not be added to its game: “Better is {5. d4}”",
+  );
+  expect(hasDraft(board)).toBe(true);
+  writeComment(board, game, "Best by test");
+  save.mockResolvedValueOnce(analysis(2, "1. e4 {Best by test}"));
+  expect(await keeper.saveAll()).toBeUndefined();
+  expect(save.mock.calls[0]?.[0].pgn).toBe(pgn("1. e4 {Best by test}"));
+  expect(keeper.unsaved()).toBe(0);
+});
+
+test("the question before a sign-out counts the games of closed tabs, which come to this one", async () => {
+  const { page, records } = browser();
+  const one = await page("one");
+  await one.keeper.signIn(api, "ann");
+  const two = await page("two");
+  await two.keeper.signIn(api, "ann");
+  two.games.open(fresh("1. e4"));
+  two.games.open({ ...fresh("1. d4"), held: analysis(1, "1. d4") });
+  await two.keeper.leave(api);
+  two.close();
+  expect(one.keeper.unsaved()).toBe(0);
+  expect(await one.keeper.unsavedBeforeSignOut("ann")).toBe(1);
+  expect(one.games.numbers()).toHaveLength(2);
+  expect([...records.keys()]).toEqual(["one"]);
+});
+
+test("an account that may not open its games still hears how many are unsaved", async () => {
+  const { page, records } = browser();
+  const first = await page("one");
+  await first.keeper.signIn(api, "ann");
+  first.games.open(fresh("1. e4"));
+  first.games.open({ ...fresh("1. d4"), held: analysis(1, "1. d4") });
+  await first.keeper.leave(api);
+  first.close();
+  const { games, keeper } = await page("one");
+  expect(await keeper.unsavedBeforeSignOut("ann")).toBe(1);
+  expect(await keeper.unsavedBeforeSignOut("bob")).toBe(0);
+  expect(games.numbers()).toEqual([]);
+  await keeper.signOut();
+  expect(records.size).toBe(0);
+});
+
+test("a comment that no game could take counts before a sign-out, also for an account without access", async () => {
+  const text = "Better is {5. d4}";
+  const { page } = browser();
+  const first = await page("one");
+  await first.keeper.signIn(api, "ann");
+  const { game } = first.games.open({
+    ...fresh("1. e4"),
+    held: analysis(1, "1. e4"),
+  });
+  writeComment({}, game, text);
+  await first.keeper.leave(api);
+  expect(await first.keeper.unsavedBeforeSignOut("ann")).toBe(1);
+  first.close();
+  const blocked = await page("one");
+  expect(await blocked.keeper.unsavedBeforeSignOut("ann")).toBe(1);
+  blocked.close();
+
+  const other = await page("two");
+  await other.keeper.signIn(api, "ann");
+  expect(await other.keeper.unsavedBeforeSignOut("ann")).toBe(1);
+  expect(await other.keeper.saveAll()).toBe(
+    `This comment could not be added to its game: “${text}”`,
+  );
+  expect(await other.keeper.unsavedBeforeSignOut("ann")).toBe(0);
+  expect(await other.keeper.saveAll()).toBeUndefined();
+});
+
+test("a tab that takes over a closing one gets its last change", async () => {
+  const { page, records, last } = browser();
+  const one = await page("one");
+  await one.keeper.signIn(api, "ann");
+  const { game } = one.games.open(fresh("1. e4"));
+  await one.keeper.select(game);
+  one.close();
+  last.set("one", () => {
+    const record = records.get("one");
+    if (record) record.boards = [fresh("1. e4 e5")];
+  });
+  const two = await page("two");
+  await two.keeper.signIn(api, "ann");
+  expect(two.games.text(1)?.pgn).toBe(pgn("1. e4 e5"));
+  expect([...records.keys()]).toEqual(["two"]);
+});
+
+test("games of a closed tab do not double when their first write fails", async () => {
+  const { page, records, full } = browser();
+  const one = await page("one");
+  await one.keeper.signIn(api, "ann");
+  await one.keeper.select(one.games.open(fresh("1. e4")).game);
+  one.close();
+  full.add("two");
+  const two = await page("two");
+  await two.keeper.signIn(api, "ann");
+  expect([...records.keys()]).toEqual(["one"]);
+  await two.keeper.select(1);
+  expect([...records.keys()]).toEqual(["two"]);
+});
+
+test("saving everything waits for a running save and creates no second analysis", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const { game } = games.open(fresh("1. e4"));
+  const slow = later();
+  save.mockReturnValueOnce(slow.promise);
+  const first = ask({
+    type: "SaveGameAs",
+    game,
+    destination: { type: "NewGame", path: newAnalysisPath },
+  } as never);
+  const all = keeper.saveAll();
+  slow.resolve(analysis(1, "1. e4"));
+  await first;
+  expect(await all).toBeUndefined();
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+test("saving everything does not succeed for a session that has been replaced", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  await keeper.signIn(api, "ann");
+  games.open(fresh("1. e4"));
+  const slow = later();
+  save.mockReturnValueOnce(slow.promise);
+  const all = keeper.saveAll();
+  await keeper.leave(api);
+  await keeper.signIn({ ...api }, "bob");
+  slow.resolve(analysis(1, "1. e4"));
+  expect(await all).toBe("Your session has ended.");
+});
+
+test("closing a page after the session does not start the 30 days again", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-01T12:00:00Z") });
+  try {
+    const { page, records } = browser();
+    const { games, keeper } = await page("one");
+    const asks = leaving(keeper);
+    await keeper.signIn(api, "ann");
+    games.open(fresh("1. e4"));
+    await keeper.leave(api);
+    vi.setSystemTime(new Date("2027-01-20T12:00:00Z"));
+    expect(asks()).toBe(false);
+    await Promise.resolve();
+    expect(records.get("one")?.written).toBe(
+      new Date("2027-01-01T12:00:00Z").getTime(),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an analysis that the browser cannot read says so", async () => {
+  const { page } = browser();
+  const { keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  analyses.mockResolvedValueOnce(analysis(1, "1. e5"));
+  expect(
+    await ask({
+      type: "OpenGame",
+      path: `/${id}/Notes.pgn`,
+      number: 1,
+    } as never),
+  ).toMatchObject({
+    answer: {
+      reason: "cannotRead",
+      system: "This text is not one complete PGN game.",
+    },
+  });
 });

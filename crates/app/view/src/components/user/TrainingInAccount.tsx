@@ -1,5 +1,7 @@
 import { GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Entry } from "../../controls/Cards";
+import cardStyles from "../../controls/Cards.module.css";
 import {
   trainingResultsChanged,
   useTrainingResults,
@@ -7,17 +9,10 @@ import {
 import type { TrainingAccount } from "../../generated/TrainingAccount";
 import type { TrainingAccountAction } from "../../generated/TrainingAccountAction";
 import { ask, errorText } from "../../ipc";
-import { Entry } from "./Entry";
 import styles from "./UserPage.module.css";
 
-const {
-  action: actionButton,
-  answers,
-  description,
-  name,
-  refusal,
-  saving,
-} = styles;
+const { action: actionButton, description, name, refusal } = cardStyles;
+const { answers, saving } = styles;
 
 /** What the account keeps of the training. It shows nothing while the server can't tell. */
 export function TrainingInAccount({ active }: { active: boolean }) {

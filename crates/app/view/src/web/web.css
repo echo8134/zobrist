@@ -430,14 +430,14 @@ select {
 
 .notice,
 .game .moves,
-details,
+details:where(:not(.appFrame *)),
 .empty {
   padding: var(--tile-text-margin);
 }
 .notice,
 .empty,
 .draft label,
-summary {
+summary:where(:not(.appFrame *)) {
   color: var(--muted);
 }
 .notice,
@@ -445,7 +445,7 @@ pre,
 [role="alert"] {
   overflow-wrap: anywhere;
 }
-[role="alert"] {
+[role="alert"]:where(:not(.appFrame *)) {
   color: var(--refusal-color);
 }
 .game .notice {
@@ -470,7 +470,7 @@ pre,
   min-height: var(--entry-height);
   font-size: var(--analysis-heading-size);
 }
-details {
+details:where(:not(.appFrame *)) {
   border-top: var(--rule);
 }
 pre {
@@ -800,6 +800,31 @@ pre {
 .newAccount input[type="email"] {
   flex: 0 1 20rem;
   min-width: 0;
+}
+.overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--inset);
+  padding: var(--inset);
+}
+.overview .card {
+  display: grid;
+  align-content: start;
+  gap: var(--gap);
+  padding: var(--inset);
+  border: 1px solid var(--list-line-color);
+  border-radius: var(--button-corner-radius);
+  text-align: start;
+}
+.overview .card:hover,
+.overview .card[data-waiting="true"] {
+  border-color: var(--accent);
+}
+.overview .card > :not(strong) {
+  color: var(--muted);
+}
+.overview .card[data-waiting="true"] > strong + span {
+  color: inherit;
 }
 .parts {
   border-bottom: 1px solid var(--list-line-color);

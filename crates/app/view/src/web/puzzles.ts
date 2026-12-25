@@ -2,9 +2,9 @@ import type { Answers } from "./answers";
 import { ApiError, type Client, message, type OfferedPuzzles } from "./api";
 import type { Games } from "./games";
 import type { BrowserPuzzles } from "./rust/zobrist_browser";
-import { trainingResults, type Waiting, waitingResults } from "./training";
+import { trainingResults } from "./training";
 
-type Api = Pick<Client, "puzzlePackages" | "puzzlePackage" | "syncTraining">;
+type Api = Pick<Client, "puzzlePackages" | "puzzlePackage">;
 type Rust = typeof import("./rust/zobrist_browser");
 /** The files of the downloaded packages, each under its SHA-256. */
 export type PackageFiles = {
@@ -24,7 +24,8 @@ const damaged = "The package arrived damaged. Download it again.";
 export function browserFiles(): PackageFiles {
   const kept = new Map<string, ArrayBuffer>();
   const address = "/puzzle-packages/";
-  const open = () => caches.open("zobrist-puzzles");
+  // Where the browser has no such storage, this fails as a promise too.
+  const open = async () => caches.open("zobrist-puzzles");
   return {
     async names() {
       const stored = await open()
@@ -70,7 +71,7 @@ function now() {
 }
 
 /**
- * Answers the page Tactics from the packages of the server, with the results of the account.
+ * Answers the page Tactics from the packages of the server, with the results of the player.
  * Rust reads the packages and judges the moves.
  */
 export function puzzleAnswers(
@@ -79,16 +80,14 @@ export function puzzleAnswers(
   rust: Rust,
   games: Pick<Games, "openCopy">,
   files: PackageFiles = browserFiles(),
-  waiting: Waiting = waitingResults(owner, window.localStorage),
+  storage: Storage = window.localStorage,
 ) {
-  const training = trainingResults(api, rust, waiting);
+  const training = trainingResults(owner, rust, storage);
   let offered: Promise<OfferedPuzzles[]> | undefined;
   let download:
     | { id: string; received: number; stop: AbortController }
     | undefined;
   let opened: { sha256: string; puzzles: BrowserPuzzles } | undefined;
-  const back = () => void training.sync();
-  window.addEventListener("online", back);
 
   async function readList() {
     try {
@@ -132,7 +131,7 @@ export function puzzleAnswers(
     }
     opened?.puzzles.free();
     opened = undefined;
-    const puzzles = new rust.BrowserPuzzles(new Uint8Array(bytes));
+    const puzzles = told(() => new rust.BrowserPuzzles(new Uint8Array(bytes)));
     opened = { sha256, puzzles };
     return puzzles;
   }
@@ -145,7 +144,7 @@ export function puzzleAnswers(
       throw new Error(
         typeof reason === "string"
           ? reason
-          : "Zobrist could not read this puzzle. Reload the page to go on.",
+          : "Zobrist could not read these puzzles. Reload the page to go on.",
       );
     }
   }
@@ -221,10 +220,8 @@ export function puzzleAnswers(
       return { type, starts: JSON.parse(told(() => puzzles.starts())) };
     },
     ListPackagePuzzles: async ({ type, id, from, all }) => {
-      // Another browser may have solved some of them since.
-      await training.sync();
       const puzzles = await open(id);
-      const { results } = training;
+      const results = training.read();
       return {
         type,
         ...JSON.parse(told(() => puzzles.list(results, from, all, now()))),
@@ -250,7 +247,6 @@ export function puzzleAnswers(
   return {
     answers,
     leave() {
-      window.removeEventListener("online", back);
       download?.stop.abort();
       opened?.puzzles.free();
       opened = undefined;
