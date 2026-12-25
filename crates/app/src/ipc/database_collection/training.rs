@@ -34,6 +34,29 @@ pub struct TrainingQuery {
     path: PathBuf,
     /// The side to play, or none for every side of the repertoire.
     side: Option<Side>,
+    /// How many new positions to ask, or none for all at once.
+    new: Option<NewPositions>,
+}
+
+/// The new positions of one day. Those of all repertoires count together.
+#[derive(Clone, Copy, Deserialize, TS)]
+pub struct NewPositions {
+    /// At most so many.
+    limit: usize,
+    /// When the day of the player began, in seconds since 1970.
+    #[ts(type = "number")]
+    since: u64,
+}
+
+impl NewPositions {
+    /// What is left of the limit.
+    fn left(self, progress: &Progress) -> usize {
+        let asked = progress
+            .values()
+            .filter(|recall| recall.first.is_some_and(|first| first >= self.since))
+            .count();
+        self.limit.saturating_sub(asked)
+    }
 }
 
 /// The side to train in some games of a repertoire for both colors.
@@ -64,8 +87,10 @@ pub struct TrainingMove {
 pub struct Training {
     /// The positions in which the player has a move.
     positions: usize,
-    /// Those that are new, due or missed.
+    /// Those that are due or missed, and the new ones of today.
     left: usize,
+    /// The new ones that are left for later days.
+    waiting: usize,
     next: TrainingStep,
 }
 
@@ -82,9 +107,9 @@ pub enum TrainingStep {
         /// What the board shows.
         position: ExercisePosition,
     },
-    /// Every position is known for now.
+    /// Every position is known for now, or new and left for a later day.
     Done {
-        /// When the first one comes back, in seconds since 1970. None if there is no position.
+        /// When the first known one comes back, in seconds since 1970. None if none is known.
         #[ts(type = "number | null")]
         due: Option<u64>,
     },
@@ -119,15 +144,20 @@ pub(super) struct Recall {
     pub(super) streak: u32,
     /// In seconds since 1970.
     pub(super) due: u64,
+    /// When it was first asked. Older files do not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first: Option<u64>,
 }
 
 impl Recall {
     /// What an answer makes of the earlier ones.
     pub(super) fn after(earlier: Option<Self>, right: bool, now: u64) -> Self {
+        let first = earlier.map_or(Some(now), |recall| recall.first);
         if !right {
             return Self {
                 streak: 0,
                 due: now + MISSED_AGAIN,
+                first,
             };
         }
         let earlier = earlier.map_or(0, |recall| recall.streak);
@@ -139,6 +169,7 @@ impl Recall {
         Self {
             streak: earlier.saturating_add(1),
             due: now + days * DAY - EARLIER,
+            first,
         }
     }
 }
@@ -190,7 +221,7 @@ impl Place {
         match progress.get(&self.key()) {
             None => Standing::New,
             Some(recall) if recall.due <= now => Standing::Due(recall.due),
-            Some(Recall { streak: 0, due }) => Standing::Missed(*due),
+            Some(Recall { streak: 0, due, .. }) => Standing::Missed(*due),
             Some(recall) => Standing::Known(recall.due),
         }
     }
@@ -338,15 +369,22 @@ impl Course {
     }
 
     /// The first position left in the line that goes on with this move.
-    fn reply(&self, after: Found, progress: &Progress, now: u64) -> Option<TrainingStep> {
+    fn reply(
+        &self,
+        after: Found,
+        progress: &Progress,
+        new: usize,
+        now: u64,
+    ) -> Option<TrainingStep> {
         let onward = self.lines.walk(self.side, &[after.to]);
         let place = onward.order.iter().copied().find(|&place| {
             let place = &self.lines.places[place];
             place.asks(self.side)
-                && matches!(
-                    place.standing(progress, now),
-                    Standing::Due(_) | Standing::New
-                )
+                && match place.standing(progress, now) {
+                    Standing::Due(_) => true,
+                    Standing::New => new > 0,
+                    Standing::Missed(_) | Standing::Known(_) => false,
+                }
         })?;
         let (start, mut moves) = self.walk.way_to(after.from);
         moves.push(after.played);
@@ -415,6 +453,7 @@ fn open_courses(directory: &Path, query: &TrainingQuery) -> io::Result<Vec<Cours
 fn training(
     courses: &[Course],
     progress: &Progress,
+    new: usize,
     now: u64,
     reply: Option<TrainingStep>,
 ) -> Training {
@@ -426,20 +465,25 @@ fn training(
             (standing, course, place)
         })
         .collect();
-    let next =
-        reply.unwrap_or_else(
-            || match standings.iter().min_by_key(|(standing, ..)| *standing) {
-                Some((Standing::Known(due), ..)) => TrainingStep::Done { due: Some(*due) },
-                Some((_, course, place)) => course.question(*place),
-                None => TrainingStep::Done { due: None },
-            },
-        );
+    let known = |standing: &Standing| matches!(standing, Standing::Known(_));
+    let is_new = |standing: &Standing| *standing == Standing::New;
+    let left = standings.iter().filter(|(standing, ..)| !known(standing));
+    let all_new = standings.iter().filter(|(standing, ..)| is_new(standing));
+    let waiting = all_new.count().saturating_sub(new);
+    let next = reply.unwrap_or_else(|| {
+        let asked = standings
+            .iter()
+            .filter(|(standing, ..)| new > 0 || !is_new(standing));
+        match asked.min_by_key(|(standing, ..)| *standing) {
+            Some((Standing::Known(due), ..)) => TrainingStep::Done { due: Some(*due) },
+            Some((_, course, place)) => course.question(*place),
+            None => TrainingStep::Done { due: None },
+        }
+    });
     Training {
         positions: standings.len(),
-        left: standings
-            .iter()
-            .filter(|(standing, ..)| !matches!(standing, Standing::Known(_)))
-            .count(),
+        left: left.count() - waiting,
+        waiting,
         next,
     }
 }
@@ -515,10 +559,16 @@ pub(super) fn now() -> io::Result<u64> {
 }
 
 impl TrainingQuery {
+    fn new_left(&self, progress: &Progress) -> usize {
+        self.new.map_or(usize::MAX, |new| new.left(progress))
+    }
+
     pub(super) fn start(&self, directory: &Path, now: u64) -> io::Result<Response> {
         let courses = open_courses(directory, self)?;
+        let progress = read_progress(directory)?;
+        let new = self.new_left(&progress);
         Ok(Response::TrainRepertoire {
-            training: training(&courses, &read_progress(directory)?, now, None),
+            training: training(&courses, &progress, new, now, None),
         })
     }
 }
@@ -562,6 +612,7 @@ impl TrainingMove {
         } else {
             record(directory, key, played.is_some(), now)?
         };
+        let new = query.new_left(&progress);
         let after = Found {
             from,
             played: chosen.played,
@@ -582,8 +633,9 @@ impl TrainingMove {
                 training: Box::new(training(
                     &courses,
                     &progress,
+                    new,
                     now,
-                    course.reply(after, &progress, now),
+                    course.reply(after, &progress, new, now),
                 )),
             },
         })
@@ -685,7 +737,7 @@ mod tests {
         assert_eq!(
             training,
             json!({
-                "positions":5,"left":5,
+                "positions":5,"left":5,"waiting":0,
                 "next":{
                     "type":"Question","line":"",
                     "key":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -",
@@ -727,7 +779,7 @@ mod tests {
         let training = club.right(&training, "g1", "f3", NOON)?;
         assert_eq!(
             training,
-            json!({"positions":5,"left":0,"next":{"type":"Done","due":NOON + 20 * HOUR}})
+            json!({"positions":5,"left":0,"waiting":0,"next":{"type":"Done","due":NOON + 20 * HOUR}})
         );
         assert_eq!(fs::read(club.path())?, bytes);
         Ok(())
@@ -899,7 +951,7 @@ mod tests {
         let club = Club::new("[White \"Ada\"]\n\n*\n", "WhiteRepertoire")?;
         assert_eq!(
             club.start(None, NOON)?,
-            json!({"positions":0,"left":0,"next":{"type":"Done","due":null}})
+            json!({"positions":0,"left":0,"waiting":0,"next":{"type":"Done","due":null}})
         );
         Ok(())
     }
@@ -919,6 +971,99 @@ mod tests {
         let answer = club.answer(&training, &squares("e2", "e4"), false, NOON);
         assert_eq!(answer.unwrap_err().to_string(), expected);
         assert_eq!(fs::read(&file)?, b"[");
+        Ok(())
+    }
+
+    /// A training that asks at most two new positions a day.
+    struct TwoADay<'club>(&'club Club);
+
+    impl TwoADay<'_> {
+        fn query(&self, now: u64) -> Value {
+            let since = now - (now - NOON) % DAY;
+            json!({"path":self.0.path(),"side":null,"new":{"limit":2,"since":since}})
+        }
+
+        fn start(&self, now: u64) -> io::Result<Value> {
+            let query: TrainingQuery = serde_json::from_value(self.query(now))?;
+            Ok(json!(query.start(self.0.0.path(), now)?)["training"].take())
+        }
+
+        fn play(&self, asked: &Value, from: &str, to: &str, now: u64) -> io::Result<Value> {
+            let answer: TrainingMove = serde_json::from_value(json!({
+                "training":self.query(now),"key":asked["next"]["key"],
+                "played":squares(from, to),"missed":false
+            }))?;
+            Ok(json!(answer.answer(self.0.0.path(), now)?)["answer"].take())
+        }
+
+        fn right(&self, asked: &Value, from: &str, to: &str, now: u64) -> io::Result<Value> {
+            Ok(self.play(asked, from, to, now)?["training"].take())
+        }
+    }
+
+    /// The positions left for today, the new ones for later days, and what comes next.
+    fn day(training: &Value) -> Value {
+        let next = &training["next"];
+        json!([
+            training["left"],
+            training["waiting"],
+            next.get("line").or(next.get("due"))
+        ])
+    }
+
+    const FIVE: &str = "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O *\n";
+
+    #[test]
+    fn a_day_asks_only_a_few_new_positions_and_the_next_day_more() -> io::Result<()> {
+        let club = Club::new(FIVE, "WhiteRepertoire")?;
+        let club = TwoADay(&club);
+        let training = club.start(NOON)?;
+        assert_eq!(day(&training), json!([2, 3, ""]));
+        let training = club.right(&training, "e2", "e4", NOON)?;
+        assert_eq!(day(&training), json!([1, 3, "1. e4 e5"]));
+        // The line does not go on beyond the last one of the day.
+        let training = club.right(&training, "g1", "f3", NOON)?;
+        assert_eq!(day(&training), json!([0, 3, NOON + 20 * HOUR]));
+        assert_eq!(day(&club.start(NOON + DAY - 5 * HOUR)?), day(&training));
+
+        // What comes back is asked beside the new ones and does not count as new again.
+        let training = club.start(NOON + DAY)?;
+        assert_eq!(day(&training), json!([4, 1, ""]));
+        let training = club.right(&training, "e2", "e4", NOON + DAY)?;
+        let training = club.right(&training, "g1", "f3", NOON + DAY)?;
+        assert_eq!(day(&training), json!([2, 1, "1. e4 e5 2. Nf3 Nc6"]));
+        assert_eq!(club.0.start(None, NOON + DAY)?["left"], 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missed_new_position_counts_once_and_is_asked_again() -> io::Result<()> {
+        let club = Club::new(FIVE, "WhiteRepertoire")?;
+        let club = TwoADay(&club);
+        let first = club.start(NOON)?;
+        assert_eq!(club.play(&first, "d2", "d4", NOON)?["type"], "Wrong");
+        let training = club.start(NOON)?;
+        assert_eq!(day(&training), json!([2, 3, "1. e4 e5"]));
+        let training = club.right(&training, "g1", "f3", NOON)?;
+        assert_eq!(day(&training), json!([1, 3, ""]));
+        let training = club.right(&training, "e2", "e4", NOON + 60)?;
+        assert_eq!(day(&training), json!([0, 3, NOON + 20 * HOUR]));
+        Ok(())
+    }
+
+    #[test]
+    fn the_new_positions_of_all_repertoires_count_together() -> io::Result<()> {
+        let club = Club::new(FIVE, "WhiteRepertoire")?;
+        fs::write(
+            club.0.path().join(PROGRESS),
+            json!({
+                "elsewhere":{"streak":1,"due":NOON + DAY,"first":NOON},
+                "yesterday":{"streak":1,"due":NOON + DAY,"first":NOON - 1},
+                "from an older version":{"streak":1,"due":NOON + DAY}
+            })
+            .to_string(),
+        )?;
+        assert_eq!(day(&TwoADay(&club).start(NOON)?), json!([1, 4, ""]));
         Ok(())
     }
 }
