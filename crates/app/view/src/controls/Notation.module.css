@@ -232,6 +232,18 @@
   cursor: text;
 }
 
+.citation {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 .commentTools {
   display: flex;
   align-items: center;

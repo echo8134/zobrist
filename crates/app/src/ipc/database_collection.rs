@@ -20,7 +20,7 @@ pub use exercises::{
 };
 pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
-pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
+pub use library::{CitedGame, CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult};
 pub use selection::SelectionAction;
 pub(super) use selection::chosen;
@@ -83,6 +83,8 @@ pub struct DatabaseMember {
 pub enum DatabaseRequest {
     /// Personal labels and saved filters for collections.
     LibraryCards,
+    /// How comments name the games in Reference Games.
+    ListCitations,
     /// Save a collection title, role and named views in this profile.
     SaveCollectionCard {
         /// A registered source.
@@ -261,13 +263,22 @@ impl DatabaseRequest {
             .path()
             .app_local_data_dir()
             .map_err(io::Error::other)?;
-        self.apply(&directory, write)
+        #[cfg(target_os = "android")]
+        let imports = matches!(self, Self::ImportDatabase { .. });
+        let answer = self.apply(&directory, write);
+        #[cfg(target_os = "android")]
+        if imports && let Ok(cache) = window.path().app_cache_dir() {
+            // The import is over either way, and the next start deletes a copy that stayed.
+            super::picked_files::clear(&cache).ok();
+        }
+        answer
     }
 
     fn apply(self, directory: &Path, write: Option<&RunningWrite>) -> io::Result<Response> {
         let catalog = directory.join("databases.json");
         match self {
             Self::LibraryCards => library::list(directory),
+            Self::ListCitations => library::citations(directory),
             Self::SaveCollectionCard { path, card } => library::save(directory, path, card),
             Self::EditCollectionTags { edit } => library::edit_tags(directory, edit),
             Self::PreviewDatabaseGame { path, number } => library::preview(&path, number),
@@ -421,12 +432,7 @@ pub(super) fn import_database(
     let (report, catalog) = match source {
         ImportSource::File(source, member) => {
             file_name(source)?;
-            if !super::file_collection::is_database_source(source) {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidInput,
-                    "Choose a .pgn, .zip or .pgn.zst file.",
-                ));
-            }
+            super::file_collection::check_database_source(source)?;
             import_pgn_for_task(
                 source,
                 member.map(|file| (file.name.as_str(), file.crc32)),

@@ -21,6 +21,8 @@ mod key_store;
 mod local_library;
 mod long_tasks;
 mod pgn_file;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod picked_files;
 mod preparation;
 mod printing;
 mod session;
@@ -37,7 +39,7 @@ pub use analysis::{
 };
 pub use assistant::{
     AnswerState, AssistantAction, AssistantConnection, AssistantExchange, AssistantModel,
-    AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel,
+    AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel, Knowledge,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -45,9 +47,9 @@ pub use broadcasts::{
 };
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
-    BetterLine, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry, DatabaseImport,
-    DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove,
-    ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
+    BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
+    DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
+    ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
     PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training,
     TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
@@ -69,7 +71,7 @@ pub use game_file::{
     DeletePgnGameAnswer, GameFile, GameFileRefusal, ListedPgnGame, OpenGameAnswer, SaveGameAnswer,
 };
 use game_file::{GameSource, OpenGame, SaveHistory, SavedState, save_as};
-pub use insert_game::{InsertGameAnswer, InsertedGame};
+pub use insert_game::{CiteGameAnswer, InsertGameAnswer, InsertedGame};
 pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
@@ -174,6 +176,8 @@ pub enum Request {
     AddDatabaseVariation(DatabaseVariation),
     /// Add a whole stored game to the notation of an open board as one variation.
     InsertGame(InsertedGame),
+    /// Name a stored game at the current place of an open board and keep a copy of the game.
+    CiteGame(InsertedGame),
     /// Find main-line moves and games at the displayed board position.
     SearchDatabasePosition(DatabasePositionQuery),
     /// Compare main-line continuations in several native collections.
@@ -739,6 +743,13 @@ pub enum Response {
         /// Why the games could not be saved.
         error: Option<String>,
     },
+    /// How comments name the games in Reference Games.
+    ListCitations {
+        /// Absent before the first citation.
+        path: Option<PathBuf>,
+        /// Every game with something to cite, in the order of the collection.
+        games: Vec<CitedGame>,
+    },
     /// Current profile metadata by path.
     LibraryCards {
         /// Personal collection settings.
@@ -1099,6 +1110,11 @@ pub enum Response {
     InsertGame {
         /// Whether the notation changed.
         answer: InsertGameAnswer,
+    },
+    /// The result of citing a stored game.
+    CiteGame {
+        /// Whether the board and the collection Reference Games name the game.
+        answer: CiteGameAnswer,
     },
     /// Continuations and games at the requested position, or a refusal.
     SearchDatabasePosition {
@@ -2063,6 +2079,7 @@ impl Games {
             Request::OpenDatabaseGame(target) => return target.open(),
             Request::AddDatabaseVariation(line) => return line.insert(self),
             Request::InsertGame(inserted) => return inserted.insert(),
+            Request::CiteGame(cited) => return cited.cite(self, history),
             Request::SearchDatabasePosition(query) => return query.search(self),
             Request::CompareDatabasePosition(query) => return query.search(self),
             Request::RepertoireMoves(query) => return query.search(self),
@@ -2233,6 +2250,7 @@ impl SharedGames {
             Request::SaveGame { .. }
                 | Request::SaveGameAs { .. }
                 | Request::AppendDatabaseGame { .. }
+                | Request::CiteGame(_)
                 | Request::DeletePgnGame(_)
         );
         let _one_save = if saves {

@@ -48,7 +48,7 @@ const palettes: readonly [BoardPalette, string][] = [
   ["lavender", "Lavender"],
   ["rose", "Rose"],
 ];
-const pieceSets: readonly [PieceSet, string][] = [
+export const pieceSets: readonly [PieceSet, string][] = [
   ["cburnett", "Cburnett"],
   ["merida", "Merida"],
   ["mpchess", "MPChess"],
@@ -190,7 +190,14 @@ export function BoardAppearanceDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
+export function BoardSettingsForm({
+  onClose,
+  moveHints = true,
+}: {
+  onClose?: () => void;
+  /** Whether the boards can colour moves of the repertoire and of the engine. */
+  moveHints?: boolean;
+}) {
   const settings = use(BoardSettings);
   const colours = useId();
   const coloursLegend = useId();
@@ -348,39 +355,44 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
                 Show coordinates
               </label>
             </fieldset>
-            <fieldset aria-labelledby={repertoireLegend}>
-              <legend id={repertoireLegend}>Opening repertoire</legend>
-              <label className={checkbox}>
-                <input
-                  type="checkbox"
-                  checked={appearance.highlightRepertoire}
-                  onChange={({ currentTarget: { checked } }) =>
-                    save({ ...appearance, highlightRepertoire: checked })
-                  }
-                />
-                Highlight repertoire moves
-              </label>
-              <p className={note}>
-                Each board has a button to show or hide them there.
-              </p>
-            </fieldset>
-            <fieldset aria-labelledby={liveLegend}>
-              <legend id={liveLegend}>Live analysis</legend>
-              <label className={checkbox}>
-                <input
-                  type="checkbox"
-                  checked={appearance.liveAnalysis}
-                  onChange={({ currentTarget: { checked } }) =>
-                    save({ ...appearance, liveAnalysis: checked })
-                  }
-                />
-                Colour the squares of a held piece
-              </label>
-              <p className={note}>
-                Your default engine rates each move, from dark green for the
-                best to red for a blunder. Moves of your repertoire are violet.
-              </p>
-            </fieldset>
+            {moveHints && (
+              <>
+                <fieldset aria-labelledby={repertoireLegend}>
+                  <legend id={repertoireLegend}>Opening repertoire</legend>
+                  <label className={checkbox}>
+                    <input
+                      type="checkbox"
+                      checked={appearance.highlightRepertoire}
+                      onChange={({ currentTarget: { checked } }) =>
+                        save({ ...appearance, highlightRepertoire: checked })
+                      }
+                    />
+                    Highlight repertoire moves
+                  </label>
+                  <p className={note}>
+                    Each board has a button to show or hide them there.
+                  </p>
+                </fieldset>
+                <fieldset aria-labelledby={liveLegend}>
+                  <legend id={liveLegend}>Live analysis</legend>
+                  <label className={checkbox}>
+                    <input
+                      type="checkbox"
+                      checked={appearance.liveAnalysis}
+                      onChange={({ currentTarget: { checked } }) =>
+                        save({ ...appearance, liveAnalysis: checked })
+                      }
+                    />
+                    Colour the squares of a held piece
+                  </label>
+                  <p className={note}>
+                    Your default engine rates each move, from dark green for the
+                    best to red for a blunder. Moves of your repertoire are
+                    violet.
+                  </p>
+                </fieldset>
+              </>
+            )}
             <details className={drawingGuide}>
               <summary>Arrows and circles</summary>
               <p>

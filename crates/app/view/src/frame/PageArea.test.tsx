@@ -8,7 +8,10 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { prerender } from "react-dom/static";
 import { afterEach, expect, test, vi } from "vitest";
-import { BoardSettingsProvider } from "../board/BoardSettings";
+import {
+  BoardSettingsForm,
+  BoardSettingsProvider,
+} from "../board/BoardSettings";
 import { components } from "../components/list";
 import type { FileCollection } from "../generated/FileCollection";
 import { IconBar, pageEntry } from "./IconBar";
@@ -418,6 +421,20 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   expect(page).toMatch(
     /<div hidden=""><section [^>]*aria-label="Sidebar"><h2>Sidebar<\/h2>.*<input type="checkbox"\/>Open the sidebar when Zobrist starts<\/label>/,
   );
+});
+
+test("a window without move hints leaves out their switches", () => {
+  const form = (moveHints?: boolean) =>
+    renderToStaticMarkup(
+      <BoardSettingsProvider>
+        <BoardSettingsForm {...(moveHints !== undefined && { moveHints })} />
+      </BoardSettingsProvider>,
+    );
+  for (const name of ["Opening repertoire", "Live analysis"]) {
+    expect(form()).toContain(`${name}</legend>`);
+    expect(form(false)).not.toContain(name);
+  }
+  expect(form(false)).toContain("Show coordinates");
 });
 
 function savedProfile(saved: Record<string, string>) {

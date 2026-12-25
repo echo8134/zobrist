@@ -591,10 +591,13 @@ export function Frame() {
     onTablebaseFilesChange: () =>
       updateTablebaseFiles((revision) => revision + 1),
   } as const;
-  const receiving = receivingBoards(shown).map(({ tab, name }) => ({
-    ...gameOf(tab, change),
-    name,
-  }));
+  const receiving = {
+    boards: receivingBoards(shown).map(({ tab, name }) => ({
+      ...gameOf(tab, change),
+      name,
+    })),
+    databaseWritten: (path: string) => tell("databaseWritten", { path }),
+  };
   const filesTab = pageTabs.find((tab) => tab.id === shown.startPage);
   /** The page takes the open picker of the pair in view, or else a tab of its own. */
   const showPage = (chosen: PageName) => {
@@ -869,31 +872,31 @@ export function Frame() {
                 />
               ))}
             </ReceivingBoards>
+            <TablebaseFilesRevision value={tablebaseFiles}>
+              {panes.map((pane, index) => {
+                if (!("board" in pane)) return null;
+                const board = tabs.find((item) => item.game === pane.board);
+                const workspace = workspaces.get(pane.board);
+                return (
+                  board &&
+                  workspace && (
+                    <BoardWorkspace
+                      key={pane.board}
+                      tab={board}
+                      workspace={workspace}
+                      side={pair ? sides[index] : undefined}
+                      onBack={backFor(pane)}
+                      afterSave={afterSave(board.game)}
+                      focused={pane.board === shownTab}
+                      boards={boards}
+                      splitAction={splitAction}
+                      onCompare={() => setIconBarOpen(false)}
+                    />
+                  )
+                );
+              })}
+            </TablebaseFilesRevision>
           </LibraryRevision>
-          <TablebaseFilesRevision value={tablebaseFiles}>
-            {panes.map((pane, index) => {
-              if (!("board" in pane)) return null;
-              const board = tabs.find((item) => item.game === pane.board);
-              const workspace = workspaces.get(pane.board);
-              return (
-                board &&
-                workspace && (
-                  <BoardWorkspace
-                    key={pane.board}
-                    tab={board}
-                    workspace={workspace}
-                    side={pair ? sides[index] : undefined}
-                    onBack={backFor(pane)}
-                    afterSave={afterSave(board.game)}
-                    focused={pane.board === shownTab}
-                    boards={boards}
-                    splitAction={splitAction}
-                    onCompare={() => setIconBarOpen(false)}
-                  />
-                )
-              );
-            })}
-          </TablebaseFilesRevision>
         </AccountRevision>
         {pair &&
           panes.map((pane, index) => (

@@ -45,9 +45,10 @@ import {
 
 const { moves } = continuations;
 const { games, scroll, players, alert } = comparison;
+const { title } = pane;
 const { tabs, paging, panel, heading, message, refusal, content } = pane;
 const { gamesArea } = pane;
-const { catalog, choice, credit, results, signIn, title } = styles;
+const { catalog, choice, credit, results, signIn } = styles;
 
 type Found = Extract<CloudSearchAnswer, { type: "Found" }>;
 type Action = { name: string; run: () => void };

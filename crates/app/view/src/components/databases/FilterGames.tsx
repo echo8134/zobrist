@@ -1,53 +1,22 @@
 import { Bookmark, X } from "lucide-react";
 import { type KeyboardEvent, useId, useState } from "react";
 import collection from "../../controls/CollectionPage.module.css";
+import { noFilters, noMaterial, noPosition } from "../../controls/gameQuery";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
 import type { HeaderFilters } from "../../generated/HeaderFilters";
 import type { RatedPlayers } from "../../generated/RatedPlayers";
 import { errorText } from "../../ipc";
-import {
-  AnnotationFields,
-  activeAnnotations,
-  noAnnotations,
-} from "./FilterAnnotations";
+import { AnnotationFields, activeAnnotations } from "./FilterAnnotations";
 import styles from "./FilterGames.module.css";
-import { activeMaterial, MaterialFields, noMaterial } from "./FilterMaterial";
-import { activePosition, noPosition, PositionFields } from "./FilterPosition";
+import { activeMaterial, MaterialFields } from "./FilterMaterial";
+import { activePosition, PositionFields } from "./FilterPosition";
 import { useGamePage } from "./gamePage";
 
 const { button, confirmation, confirmationActions, confirmButton } = collection;
 const { refusal, title } = collection;
 const { bar, chip, roomy, saved, fields, range, wide } = styles;
 const { choices, naming, actions, spread, tabs, pages } = styles;
-
-export const noFilters: Pick<
-  DatabaseGameQuery,
-  "player" | "event" | "extra" | "annotations" | "material" | "position"
-> = {
-  player: null,
-  event: null,
-  extra: {
-    players: [],
-    white_player: null,
-    black_player: null,
-    tournament: null,
-    opponent: "",
-    white: "",
-    black: "",
-    since: null,
-    until: null,
-    eco_from: "",
-    eco_through: "",
-    elo_from: null,
-    elo_through: null,
-    elo_of: "Both",
-    results: [],
-  },
-  annotations: noAnnotations,
-  material: noMaterial,
-  position: noPosition,
-};
 
 const pageNames = ["Game", "Annotations", "Material", "Position"] as const;
 type PageName = (typeof pageNames)[number];
