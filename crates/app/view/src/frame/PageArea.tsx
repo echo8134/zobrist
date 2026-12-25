@@ -18,7 +18,12 @@ import {
   type TabKey,
   tabName,
 } from "../board/tabs";
-import type { Component, ImportChoice, PageApp } from "../component";
+import type {
+  Component,
+  FileOptions,
+  ImportChoice,
+  PageApp,
+} from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
 import { StartGame, Today } from "../controls/FilesStart";
@@ -242,6 +247,18 @@ function focusField(field: HTMLElement | null) {
   field?.focus();
 }
 
+/** Stands in for the databases of the web app, which has no page for them yet. */
+function NoDatabases({ renderFiles }: FileOptions) {
+  return renderFiles?.({
+    open: () => {},
+    create: () => {},
+    busy: false,
+    ready: true,
+    count: 0,
+    content: null,
+  });
+}
+
 function FilesOverview({
   change,
   tabs,
@@ -273,8 +290,8 @@ function FilesOverview({
     ({ component }) => component.name === "Databases",
   );
   const files = pages.find(({ component }) => component.name === "Files");
-  if (!databases || !files) return null;
-  const Databases = databases.component.page.view;
+  if (!files) return null;
+  const Databases = databases?.component.page.view ?? NoDatabases;
   const Files = files.component.page.view;
   const close = () => show(undefined);
   const setup = async () => {
@@ -285,7 +302,7 @@ function FilesOverview({
   return (
     <Databases
       active={active}
-      app={databases.app}
+      app={databases?.app ?? files.app}
       renderFiles={(database) => (
         <Files
           active={active}

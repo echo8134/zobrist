@@ -4,6 +4,8 @@ import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
 import styles from "./AppFrame.module.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
+import type { Client } from "./api";
+import { filesAnswers } from "./files/answers";
 import { openGames } from "./games";
 import { answered } from "./invoke";
 
@@ -18,7 +20,14 @@ const start: Answers = {
 };
 
 /** The frame of the desktop app with the games that are open in this browser. */
-export default function AppFrame() {
+export default function AppFrame({
+  api,
+  owner,
+}: {
+  api: Client;
+  /** The ID of the account. */
+  owner: string;
+}) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
@@ -27,7 +36,11 @@ export default function AppFrame() {
     openGames(setProblem).then(
       (games) => {
         if (left) return;
-        const stop = answerWhileSignedIn({ ...start, ...games.answers });
+        const stop = answerWhileSignedIn({
+          ...start,
+          ...games.answers,
+          ...filesAnswers(api, owner),
+        });
         leave = () => {
           stop();
           games.clear();
@@ -40,7 +53,7 @@ export default function AppFrame() {
       left = true;
       leave();
     };
-  }, []);
+  }, [api, owner]);
 
   return (
     <div className="desktop">

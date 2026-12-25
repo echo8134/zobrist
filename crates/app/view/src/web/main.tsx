@@ -265,7 +265,7 @@ function Workspace({
       <>
         {offline}
         <div hidden={status !== "ready"}>
-          <AppFrame />
+          <AppFrame api={api} owner={user.id} />
         </div>
       </>
     );
