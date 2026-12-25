@@ -14,6 +14,7 @@ mod errors;
 mod feedback;
 mod log;
 mod mail;
+mod numbers;
 mod origin;
 mod puzzles;
 mod references;
@@ -54,6 +55,7 @@ use engine::{SignIn, TimeLeft};
 use errors::Errors;
 use feedback::Feedback;
 use mail::Mail;
+use numbers::Sources;
 use origin::Origin;
 use reports::Reports;
 use storage::{Overview, Standing};
@@ -141,6 +143,7 @@ fn router(
         response
     };
     let errors = Errors::open(storage.shared_file("errors.json"));
+    let started = workos::now();
     let api = Router::new()
         .route("/me", get(me))
         .merge(references::routes())
@@ -152,7 +155,7 @@ fn router(
         .merge(editor::routes())
         .merge(training::routes(storage.clone()))
         .merge(feedback::routes(feedback.clone()))
-        .merge(cases::routes(feedback))
+        .merge(cases::routes(feedback.clone()))
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
         .merge(engine::routes(engine.clone(), storage.clone()))
@@ -165,7 +168,13 @@ fn router(
             Some(directory) => puzzles::routes(directory)?,
             None => Router::new(),
         })
-        .merge(status::routes(storage.clone()))
+        .merge(status::routes(storage.clone(), started))
+        .merge(numbers::routes(Sources {
+            storage: storage.clone(),
+            feedback,
+            errors: errors.clone(),
+            started,
+        }))
         .merge(errors::routes(
             storage.clone(),
             errors.clone(),

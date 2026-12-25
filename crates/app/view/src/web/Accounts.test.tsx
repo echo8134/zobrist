@@ -83,6 +83,27 @@ test("the accounts show their storage and plan, and nobody who still waits", () 
   expect(second).toContain(">Delete</button>");
 });
 
+test("an account that reads numbers is marked, and its number finds it", () => {
+  const reader: Account = { ...cleo, reader: true, number: "81b637d8fcd2" };
+  const page = (term: string) =>
+    renderToStaticMarkup(
+      <AccountList
+        register={{ ...register, accounts: [ada, reader] }}
+        busy={false}
+        decide={vi.fn()}
+        remove={vi.fn()}
+        initial={{ state: "all", tier: "all", term }}
+      />,
+    );
+  const [first, second] = page("").split("<li>").slice(1);
+  expect(first).not.toContain("Reads numbers");
+  expect(second).toContain(
+    '<label><input type="checkbox" checked=""/>Reads numbers</label>',
+  );
+  expect(page("81b637d8fcd2")).toContain("1 of 2 shown");
+  expect(page("81b637d8fcd2")).toContain(">Cleo<");
+});
+
 test("the filters combine state, plan and words of the name or address", () => {
   const all = { state: "all", tier: "all", term: "" } as const;
   const dora: Account = {

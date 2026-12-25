@@ -116,9 +116,9 @@ async fn an_administrator_sees_every_account_and_nobody_else_does() {
             "invited":[],
             "accounts":[
                 {"id":"alice","name":"Alice","state":"active","storageBytes":8192,
-                 "byPlan":true,"usedBytes":4096,"administrator":true,"tier":"free"},
+                 "byPlan":true,"usedBytes":4096,"administrator":true,"tier":"free","number":"2bd806c97f0e"},
                 {"id":"bob","name":"Bob","state":"active","storageBytes":8192,
-                 "byPlan":true,"usedBytes":0,"administrator":false,"tier":"free"}
+                 "byPlan":true,"usedBytes":0,"administrator":false,"tier":"free","number":"81b637d8fcd2"}
             ]
         })
     );

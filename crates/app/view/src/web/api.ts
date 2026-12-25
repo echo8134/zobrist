@@ -22,6 +22,10 @@ export type Account = {
   tier: Tier;
   usedBytes: number;
   administrator: boolean;
+  /** The account may read numbers of the server, which name nobody. */
+  reader?: true;
+  /** Only in the register: what stands for the account in those numbers. */
+  number?: string;
   /** Only in the register, and only for accounts that signed up since the server notes it. */
   signedUp?: {
     /** Seconds since 1970. */
@@ -42,6 +46,11 @@ export type Register = PlanLimits & {
   accounts: Account[];
   invited: Invited[];
 };
+/** What an administrator can change about an account. */
+export type AccountChange =
+  | AccountDecision
+  | { tier: Tier }
+  | { reader: boolean };
 /** The account is active as soon as somebody signs up with this address. */
 export type Invited = { email: string; storageBytes: number };
 export type Invitation = Pick<AccountDecision, "storageBytes"> & {
@@ -75,7 +84,7 @@ export type LogEntry = {
   time: number;
   by: string;
 } & (
-  | { kind: "signedUp" | "signedIn" | "emailsOff" }
+  | { kind: "signedUp" | "signedIn" | "numbersRead" | "emailsOff" }
   | { kind: "activated"; account: string; storageBytes: number }
   | {
       kind: "storageChanged";
@@ -86,6 +95,7 @@ export type LogEntry = {
   | ({ kind: "limitsChanged" } & PlanLimits)
   | { kind: "blocked" | "deleted"; account: string }
   | { kind: "tierChanged"; account: string; tier: Tier }
+  | { kind: "readerChanged"; account: string; reader: boolean }
   | { kind: "invited"; email: string; storageBytes: number }
   | { kind: "uninvited"; email: string }
   | { kind: "feedbackDeleted"; case: number }
@@ -343,6 +353,11 @@ export function client(
       request<Register>(`admin/accounts/${encodeURIComponent(id)}/tier`, {
         method: "PUT",
         body: JSON.stringify({ tier }),
+      }),
+    setReader: (id: string, reader: boolean) =>
+      request<Register>(`admin/accounts/${encodeURIComponent(id)}/reader`, {
+        method: "PUT",
+        body: JSON.stringify({ reader }),
       }),
     deleteAccount: (id: string) =>
       request<Register>(`admin/accounts/${encodeURIComponent(id)}`, {

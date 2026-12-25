@@ -13,6 +13,8 @@ const kinds = {
     "storageChanged",
     "tierChanged",
     "limitsChanged",
+    "readerChanged",
+    "numbersRead",
     "deleted",
   ],
   Feedback: ["feedbackDeleted"],
@@ -39,6 +41,10 @@ function described(entry: LogEntry, name: (id: string) => string) {
       return `changed the plan of ${name(entry.account)} to ${tiers[entry.tier]}`;
     case "limitsChanged":
       return `changed the storage to ${size(entry.freeBytes)} for ${tiers.free}, ${size(entry.plusBytes)} for ${tiers.plus} and ${size(entry.totalBytes)} for all accounts`;
+    case "readerChanged":
+      return `${entry.reader ? "let" : "stopped"} ${name(entry.account)} ${entry.reader ? "read" : "from reading"} the numbers`;
+    case "numbersRead":
+      return "read the numbers";
     case "deleted":
       return entry.account === entry.by
         ? "deleted their own account"

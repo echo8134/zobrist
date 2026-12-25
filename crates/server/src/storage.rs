@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::ops::Not;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 
@@ -194,6 +195,9 @@ pub(super) struct Record {
     email: Option<String>,
     #[serde(default)]
     tier: Tier,
+    /// Whether the account may read the numbers of the server.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    reader: bool,
     /// Only administrators see this. Accounts with an access code never signed up, and accounts
     /// from before this member do not have it.
     #[serde(rename = "signedUp", skip_serializing_if = "Option::is_none")]
@@ -271,8 +275,28 @@ pub(super) struct Register {
     assigned_bytes: u64,
     free_bytes: u64,
     plus_bytes: u64,
-    accounts: Vec<Overview>,
+    accounts: Vec<Listed>,
     invited: Vec<Invited>,
+}
+
+#[derive(Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    account: Overview,
+    /// What stands for the account where nobody may learn who it is.
+    number: String,
+}
+
+/// The register without anybody in it.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Counts {
+    active: usize,
+    waiting: usize,
+    blocked: usize,
+    invited: usize,
+    assigned_bytes: u64,
+    total_bytes: u64,
 }
 
 pub(super) enum Refusal {
@@ -465,6 +489,7 @@ impl Storage {
             name: name.to_owned(),
             email: None,
             tier,
+            reader: is_reader(&accounts, id),
             signed_up: None,
             standing,
         };
@@ -537,6 +562,7 @@ impl Storage {
             name: name.to_owned(),
             email: Some(email.to_owned()),
             tier,
+            reader: is_reader(&accounts, id),
             signed_up: accounts
                 .get(id)
                 .map_or(Some(now), |account| account.record.signed_up),
@@ -680,10 +706,36 @@ impl Storage {
             plus_bytes: limits.plus,
             accounts: accounts
                 .values()
-                .map(|account| self.overview(account))
+                .map(|account| Listed {
+                    account: self.overview(account),
+                    number: number(&account.record.id),
+                })
                 .collect(),
             invited: self.invited().clone(),
         }
+    }
+
+    pub(super) fn counts(&self) -> Counts {
+        let accounts = self.accounts();
+        let invited = self.invited().len();
+        let mut counts = Counts {
+            invited,
+            assigned_bytes: self.given(&accounts),
+            total_bytes: self.limits().total,
+            ..Counts::default()
+        };
+        for account in accounts.values() {
+            *match account.record.standing {
+                Standing::Active { .. } => &mut counts.active,
+                Standing::Waiting => &mut counts.waiting,
+                Standing::Blocked { .. } => &mut counts.blocked,
+            } += 1;
+        }
+        counts
+    }
+
+    pub(super) fn is_reader(&self, id: &str) -> bool {
+        is_reader(&self.accounts(), id)
     }
 
     /// Changes what the plans include. The accounts that follow their plan change with it.
@@ -870,6 +922,20 @@ impl Storage {
         })
     }
 
+    pub(super) fn set_reader(&self, by: &str, id: &str, reader: bool) -> Result<(), Refusal> {
+        let _writing = self.writing();
+        let known = self.record(id)?;
+        if known.reader == reader {
+            return Ok(());
+        }
+        let event = Event::ReaderChanged {
+            account: id.to_owned(),
+            reader,
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        self.replace(Record { reader, ..known })
+    }
+
     fn record(&self, id: &str) -> Result<Record, Refusal> {
         self.accounts()
             .get(id)
@@ -1014,6 +1080,19 @@ fn tier(accounts: &BTreeMap<String, Account>, id: &str) -> Tier {
 /// was lowered.
 fn more(before: Standing, after: Standing) -> u64 {
     after.storage_bytes().saturating_sub(before.storage_bytes())
+}
+
+fn is_reader(accounts: &BTreeMap<String, Account>, id: &str) -> bool {
+    accounts
+        .get(id)
+        .is_some_and(|account| account.record.reader)
+}
+
+/// Stands for an account where nobody may learn who it is. It begins like the name of its folder.
+pub(super) fn number(id: &str) -> String {
+    let mut number = hex::encode(Sha256::digest(id.as_bytes()));
+    number.truncate(12);
+    number
 }
 
 /// What the log says about this decision, or nothing when it changes nothing.

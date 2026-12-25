@@ -720,7 +720,7 @@ pre {
 }
 .accounts li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 7rem 15rem 25rem;
+  grid-template-columns: minmax(0, 1fr) 8rem 15rem 25rem;
   align-items: center;
   gap: var(--gap);
   padding: var(--gap) var(--inset);
@@ -954,7 +954,7 @@ pre {
   display: flex;
   align-items: center;
 }
-.feedback .choice input {
+:is(.accounts .state, .feedback .choice) input {
   flex: none;
   width: auto;
   min-height: 0;

@@ -30,6 +30,7 @@ pub(super) fn routes(storage: Storage, deletion: Deletion) -> Router {
         )
         .route("/admin/accounts/{id}/tier", put(set_tier))
         .route("/admin/limits", put(set_limits))
+        .route("/admin/accounts/{id}/reader", put(set_reader))
         .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
         .with_state(storage)
 }
@@ -102,6 +103,27 @@ async fn set_tier(
         choice.map_err(|error| ApiError(error.status(), "Invalid plan."))?;
     change(storage, move |storage| {
         storage.set_tier(&user.id, &id, tier)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reading {
+    reader: bool,
+}
+
+async fn set_reader(
+    State(storage): State<Storage>,
+    Extension(user): Extension<User>,
+    id: Result<Path<String>, PathRejection>,
+    reading: Result<Json<Reading>, JsonRejection>,
+) -> Result<Json<Register>, ApiError> {
+    let Path(id) = id.map_err(|_| NOT_FOUND)?;
+    let Json(Reading { reader }) =
+        reading.map_err(|error| ApiError(error.status(), "Invalid choice."))?;
+    change(storage, move |storage| {
+        storage.set_reader(&user.id, &id, reader)
     })
     .await
 }

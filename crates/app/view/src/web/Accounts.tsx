@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { searchText } from "../controls/searchText";
 import {
   type Account,
-  type AccountDecision,
+  type AccountChange,
   type Client,
   type Invitation,
   message,
@@ -111,12 +111,19 @@ export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
     }
   }
 
-  function decide(
-    account: Account,
-    decision: AccountDecision | { tier: Tier },
-  ) {
+  function decide(account: Account, decision: AccountChange) {
     if ("tier" in decision) {
       void change(api.setTier(account.id, decision.tier));
+      return;
+    }
+    if ("reader" in decision) {
+      if (
+        !decision.reader ||
+        window.confirm(
+          `Let ${account.name} read numbers? It sees how many accounts and cases there are, how the server is doing, the errors, and the log with a number in place of each account. It sees no names, addresses or feedback, and changes nothing here.`,
+        )
+      )
+        void change(api.setReader(account.id, decision.reader));
       return;
     }
     if (
@@ -220,10 +227,7 @@ export function AccountList({
 }: {
   register: Register;
   busy: boolean;
-  decide: (
-    account: Account,
-    decision: AccountDecision | { tier: Tier },
-  ) => void;
+  decide: (account: Account, decision: AccountChange) => void;
   remove: (account: Account) => void;
   initial?: AccountFilter;
 }) {
@@ -328,7 +332,7 @@ function AccountRow({
   account: Decided;
   plan: number;
   busy: boolean;
-  decide: (decision: AccountDecision | { tier: Tier }) => void;
+  decide: (decision: AccountChange) => void;
   remove: () => void;
 }) {
   const own = account.byPlan ? undefined : account.storageBytes;
@@ -349,6 +353,17 @@ function AccountRow({
             </option>
           ))}
         </select>
+        {(!account.administrator || account.reader) && (
+          <label>
+            <input
+              type="checkbox"
+              checked={account.reader ?? false}
+              disabled={busy}
+              onChange={(event) => decide({ reader: event.target.checked })}
+            />
+            Reads numbers
+          </label>
+        )}
       </span>
       <StorageBar account={account} />
       <form
@@ -404,8 +419,8 @@ export const shownOf = (matches: number, all: number) =>
 
 export function isNamed(account: Account, term: string) {
   const wanted = searchText(term.trim());
-  return [account.name, account.email ?? account.id].some((shown) =>
-    searchText(shown).includes(wanted),
+  return [account.name, account.email ?? account.id, account.number ?? ""].some(
+    (shown) => searchText(shown).includes(wanted),
   );
 }
 

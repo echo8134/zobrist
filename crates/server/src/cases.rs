@@ -101,6 +101,16 @@ impl Cases {
     }
 }
 
+/// How many cases there are, without what is in them.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Counts {
+    new: usize,
+    in_progress: usize,
+    waiting_for_player: usize,
+    done: usize,
+}
+
 #[derive(Serialize)]
 struct Page {
     /// The case with the newest message first.
@@ -215,6 +225,19 @@ impl Feedback {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn counts(&self) -> io::Result<Counts> {
+        let mut counts = Counts::default();
+        for Entry { case, .. } in self.page()?.cases {
+            *match case.state {
+                Status::New => &mut counts.new,
+                Status::InProgress => &mut counts.in_progress,
+                Status::WaitingForPlayer => &mut counts.waiting_for_player,
+                Status::Done => &mut counts.done,
+            } += 1;
+        }
+        Ok(counts)
     }
 
     pub(super) fn forget_deleted_accounts(&self) -> io::Result<()> {

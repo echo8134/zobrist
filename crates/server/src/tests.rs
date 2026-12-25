@@ -13,6 +13,7 @@ mod feedback;
 mod invitations;
 mod log;
 mod mail;
+mod numbers;
 mod plans;
 mod puzzles;
 mod reports;

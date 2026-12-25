@@ -10,11 +10,10 @@ use serde::Serialize;
 
 use crate::administration::authorize;
 use crate::storage::Storage;
-use crate::workos::now;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Status {
+pub(super) struct Status {
     version: &'static str,
     /// Seconds since 1970.
     started: u64,
@@ -31,18 +30,23 @@ struct Disk {
     free_bytes: u64,
 }
 
-pub(super) fn routes(storage: Storage) -> Router {
-    let started = now();
+impl Status {
+    pub(super) fn read(started: u64, storage: &Storage) -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION"),
+            started,
+            memory_bytes: memory(),
+            disk: disk(storage.root()),
+        }
+    }
+}
+
+pub(super) fn routes(storage: Storage, started: u64) -> Router {
     Router::new()
         .route(
             "/admin/server",
             get(move |State(storage): State<Storage>| async move {
-                Json(Status {
-                    version: env!("CARGO_PKG_VERSION"),
-                    started,
-                    memory_bytes: memory(),
-                    disk: disk(storage.root()),
-                })
+                Json(Status::read(started, &storage))
             }),
         )
         .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))

@@ -146,7 +146,7 @@ impl Errors {
         Ok(())
     }
 
-    fn summaries(&self) -> Vec<Summary> {
+    pub(super) fn summaries(&self) -> Vec<Summary> {
         let today = now() / DAY;
         let mut summaries: BTreeMap<Kind, Summary> = BTreeMap::new();
         for (day, kinds) in &self.counted().days {
@@ -217,7 +217,7 @@ impl Errors {
 }
 
 #[derive(Clone, Copy, Serialize)]
-struct Summary {
+pub(super) struct Summary {
     kind: Kind,
     /// How often within the last seven days.
     week: u64,

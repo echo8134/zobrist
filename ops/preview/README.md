@@ -177,6 +177,14 @@ its own changes with them at once and has `"byPlan":true` in the list. A limit
 entered for one account stays until an administrator takes it off again. The
 server refuses limits that would give all accounts together more than the total.
 
+An administrator can let an account, such as that of an AI agent, watch the server
+without learning who anybody is: `PUT /api/admin/accounts/ID/reader` with
+`{"reader":true}`. The account then reads `GET /api/numbers`: how many accounts and
+cases there are, the state of the server, the errors, and the log with a number in
+place of each account. The number is the start of the SHA-256 of the account's ID, and
+the search under Administration, Accounts finds it. Nothing else of the administration
+opens to that account.
+
 `POST /api/admin/accounts` with `{"email":"new@example.org","storageBytes":1073741824}`
 creates an account for somebody who has not signed up yet. Without `storageBytes`
 it follows the plan `free`. It is active as soon as they sign up with this

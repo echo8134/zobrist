@@ -16,12 +16,13 @@ use axum::middleware;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
 
 use crate::ApiError;
 use crate::administration::authorize;
-use crate::storage::{Person, PlanLimits, Storage, Tier, is_false};
+use crate::storage::{Person, PlanLimits, Storage, Tier, is_false, number};
 
 const DAY: u64 = 24 * 60 * 60;
 const KEPT_DAYS: u64 = 90;
@@ -65,6 +66,12 @@ pub(super) enum Event {
         account: String,
         tier: Tier,
     },
+    ReaderChanged {
+        account: String,
+        reader: bool,
+    },
+    /// Somebody read the numbers of the server, for the first time in an hour.
+    NumbersRead,
     Deleted {
         account: String,
     },
@@ -95,6 +102,7 @@ impl Entry {
             | Event::Blocked { account }
             | Event::StorageChanged { account, .. }
             | Event::TierChanged { account, .. }
+            | Event::ReaderChanged { account, .. }
             | Event::Deleted { account } => Some(account.as_str()),
             // An ID can have replaced the address.
             Event::Invited { email, .. } | Event::Uninvited { email } => Some(email.as_str()),
@@ -102,10 +110,28 @@ impl Entry {
             | Event::SignedIn
             | Event::LimitsChanged(_)
             | Event::FeedbackDeleted { .. }
+            | Event::NumbersRead
             | Event::EmailsOn { .. }
             | Event::EmailsOff => None,
         };
         about.into_iter().chain([self.by.as_str()])
+    }
+
+    /// Lets only these members pass, so that a new event cannot give a name away by accident.
+    fn without_names(&self) -> serde_json::Result<Map<String, Value>> {
+        let mut members: Map<String, Value> = serde_json::from_value(serde_json::to_value(self)?)?;
+        members.retain(|member, _| {
+            matches!(
+                member.as_str(),
+                "time" | "by" | "kind" | "account" | "storageBytes" | "tier" | "reader"
+            )
+        });
+        for (member, value) in &mut members {
+            if let ("by" | "account", Value::String(id)) = (member.as_str(), value) {
+                *id = number(id);
+            }
+        }
+        Ok(members)
     }
 }
 
@@ -258,6 +284,13 @@ impl Log {
             }
         }
         Ok(newest)
+    }
+
+    /// The newest entries with numbers in place of accounts, and whether older ones exist.
+    pub(super) fn without_names(&self) -> io::Result<(Vec<Map<String, Value>>, bool)> {
+        let Newest { entries, more, .. } = self.newest()?;
+        let entries = entries.iter().map(Entry::without_names);
+        Ok((entries.collect::<Result<_, _>>()?, more))
     }
 }
 
