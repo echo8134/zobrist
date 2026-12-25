@@ -15,7 +15,7 @@ use super::{Preview, arguments, router};
 use crate::origin::Origin;
 use crate::reports::Reports;
 use crate::storage::{Limits, SignUp, Storage};
-use crate::workos::{Failure, WorkOs};
+use crate::workos::{Failure, WorkOs, account_id, now};
 
 const HOST: &str = "127.0.0.1:8134";
 const ORIGIN: &str = "http://127.0.0.1:8134";
@@ -773,4 +773,55 @@ async fn an_attempt_ends_on_time_and_cannot_be_changed() {
     assert!(workos.use_attempt("number.600.authkit", 600).is_err());
     assert!(workos.use_attempt("number.600.authkit", 599).is_ok());
     assert!(workos.use_attempt("number.600.authkit", 599).is_err());
+}
+
+#[tokio::test]
+async fn only_administrators_see_when_and_how_an_account_signed_up() {
+    let mut preview =
+        Preview::administered(&json!({"workos":{"clientId":"client_preview"},"signUp":"approval"}));
+    let start = now();
+    // The page for email addresses offers Google too, and only the way in the end counts.
+    for account in ["Password", "Code", "One"] {
+        let attempt = preview.start_with("/auth/email", "authkit").await;
+        let browser = preview.finish(attempt, account).await;
+        let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+        assert_eq!(profile["state"], "waiting");
+        assert_eq!(profile.get("signedUp"), None);
+    }
+    let sign_up = |register: &Value, account: &str| {
+        let id = account_id("client_preview", &format!("user_{account}"));
+        let accounts = register["accounts"].as_array().unwrap();
+        let account = accounts.iter().find(|account| account["id"] == id).unwrap();
+        account["signedUp"].clone()
+    };
+    let register = preview
+        .get("/api/admin/accounts", &preview.alice, StatusCode::OK)
+        .await;
+    for (account, method) in [("Password", "email"), ("Code", "email"), ("One", "google")] {
+        let signed_up = sign_up(&register, account);
+        assert_eq!(signed_up["method"], method);
+        let time = signed_up["time"].as_u64().unwrap();
+        assert!((start..=now()).contains(&time));
+    }
+    assert_eq!(register["accounts"][0]["id"], "alice");
+    assert_eq!(register["accounts"][0].get("signedUp"), None);
+
+    // A later sign-in in another way is no sign-up.
+    let first = json!({"time":1_798_000_000,"method":"email"});
+    let id = account_id("client_preview", "user_One");
+    let record = preview
+        .directory
+        .path()
+        .join("config.json.analyses")
+        .join(hex::encode(Sha256::digest(id)))
+        .join("account.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    stored["signedUp"] = first.clone();
+    fs::write(&record, stored.to_string()).unwrap();
+    preview.configure(&json!({}));
+    preview.login("One").await;
+    let register = preview
+        .get("/api/admin/accounts", &preview.alice, StatusCode::OK)
+        .await;
+    assert_eq!(sign_up(&register, "One"), first);
 }

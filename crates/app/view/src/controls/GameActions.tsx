@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useContext, useRef, useState } from "react";
-import { ReceivingBoards } from "../component";
+import { Answered, ReceivingBoards } from "../component";
 import type { GamePicture } from "../generated/GamePicture";
 import type { InsertedGame } from "../generated/InsertedGame";
 import type { NotationMove } from "../generated/NotationMove";
@@ -101,6 +101,7 @@ function placeText({ notation }: GamePicture, place: readonly number[]) {
  */
 export function useBoardEntries(run: (work: () => Promise<string>) => void) {
   const { boards, databaseWritten } = useContext(ReceivingBoards);
+  const answered = useContext(Answered);
   type Receiving = (typeof boards)[number];
   type Source = Omit<InsertedGame, "game">;
   async function insert({ id, draw, name }: Receiving, source: Source) {
@@ -125,10 +126,11 @@ export function useBoardEntries(run: (work: () => Promise<string>) => void) {
   return (source: Source): (MenuAction | Submenu)[] =>
     (
       [
-        ["Insert into", insert],
-        ["Cite in", cite],
+        ["Insert into", insert, "InsertGame"],
+        ["Cite in", cite, "CiteGame"],
       ] as const
-    ).flatMap(([label, work]) => {
+    ).flatMap(([label, work, needed]) => {
+      if (!answered(needed)) return [];
       const entries = boards.map((board) => ({
         name: board.name,
         disabled: false,
