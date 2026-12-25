@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use shakmaty::{EnPassantMode, fen::Fen};
 
+use super::super::workos::ZobristAction;
 use super::super::{DesktopRequest, Request, SharedGames};
 use super::*;
 
@@ -357,6 +358,9 @@ fn preview_access_needs_a_safe_origin_and_a_long_single_line_code() {
         "https://cloud.example.test/api",
         "https://cloud.example.test?next=1",
         "https://cloud.example.test#top",
+        "https://.",
+        "https://..",
+        "https://...:8443",
     ] {
         assert!(
             CloudAccess::preview(origin, CODE.as_bytes()).is_none(),
@@ -631,6 +635,78 @@ fn a_sign_in_opens_the_collections_of_its_own_account_only() {
 }
 
 #[test]
+fn a_connection_begun_by_an_earlier_sign_in_opens_nothing() {
+    let (release, hold) = gate();
+    let asked = AtomicUsize::new(0);
+    let fixture = Fixture::serve(move |target| {
+        if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            hold();
+            return healthy(target);
+        }
+        reply(200, r#"{"id":"user_other","collections":[]}"#)
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    let (cloud, games) = (
+        CloudState::new(None, account.clone()),
+        SharedGames::default(),
+    );
+    let board = new_board(&games);
+    let own = CloudConnection::Connected {
+        collections: Vec::new(),
+    };
+    let late = thread::scope(|scope| {
+        let late = scope.spawn(|| cloud.connect());
+        fixture.wait_for("/api/me", 1);
+        account.sign_in_with("another-session-token-0123456789abcdefghijk");
+        assert_eq!(cloud.connect(), own);
+        drop(release);
+        late.join().unwrap()
+    });
+    assert_eq!(late, no_connection(CloudRefusal::Expired));
+    assert_eq!(
+        search(&cloud, &games, &board, "alpha", 1),
+        no_search(CloudRefusal::CollectionMissing)
+    );
+    assert_eq!(fixture.targets(), ["/api/me", "/api/me"]);
+}
+
+#[test]
+fn an_answer_from_before_the_code_does_not_ask_for_it_again() {
+    let (release, hold) = gate();
+    let asked = AtomicUsize::new(0);
+    let fixture = Fixture::serve(move |target| {
+        if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            hold();
+            return reply(
+                200,
+                r#"{"id":"workos:0a1b","collections":[],"secondStep":"code"}"#,
+            );
+        }
+        healthy(target)
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    account.settle(
+        TOKEN,
+        Details {
+            second_step: Some(SecondStep::Code),
+            ..Details::default()
+        },
+    );
+    let cloud = CloudState::new(None, account.clone());
+    let late = thread::scope(|scope| {
+        let late = scope.spawn(|| cloud.connect());
+        fixture.wait_for("/api/me", 1);
+        account.settle(TOKEN, Details::default());
+        assert!(matches!(cloud.connect(), CloudConnection::Connected { .. }));
+        drop(release);
+        late.join().unwrap()
+    });
+    assert_eq!(late, no_connection(CloudRefusal::Expired));
+    assert_eq!(account.signed_in(), Some(true));
+    assert!(matches!(cloud.connect(), CloudConnection::Connected { .. }));
+}
+
+#[test]
 fn a_refused_session_signs_the_player_out() {
     let connected = AtomicUsize::new(0);
     let fixture = Fixture::serve(move |target| {
@@ -657,6 +733,46 @@ fn a_refused_session_signs_the_player_out() {
     account.sign_in_with(TOKEN);
     assert_eq!(cloud.connect(), no_connection(CloudRefusal::SignedOut));
     assert_eq!(fixture.targets().len(), 3);
+}
+
+#[test]
+fn an_account_that_waits_for_approval_already_has_its_plan() {
+    let fixture = Fixture::serve(|_| {
+        reply(
+            200,
+            r#"{"id":"workos:0a1b","state":"waiting","collections":[],"tier":"plus"}"#,
+        )
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    let cloud = CloudState::new(None, account.clone());
+    assert_eq!(cloud.connect(), no_connection(CloudRefusal::Waiting));
+    let row = account.apply(ZobristAction::State, |_| Ok(()), || {});
+    assert_eq!(serde_json::to_value(row).unwrap()["tier"], "plus");
+}
+
+#[test]
+fn a_sign_in_without_its_second_step_opens_nothing() {
+    let asked = AtomicUsize::new(0);
+    let fixture = Fixture::serve(move |target| {
+        if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            reply(
+                200,
+                r#"{"id":"workos:0a1b","collections":[],"secondStep":"code"}"#,
+            )
+        } else {
+            healthy(target)
+        }
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    let cloud = CloudState::new(None, account.clone());
+    let row = || {
+        let row = account.apply(ZobristAction::State, |_| Ok(()), || {});
+        serde_json::to_value(row).unwrap()["state"].clone()
+    };
+    assert_eq!(cloud.connect(), no_connection(CloudRefusal::SecondStep));
+    assert_eq!(row(), "CodeNeeded");
+    assert!(matches!(cloud.connect(), CloudConnection::Connected { .. }));
+    assert_eq!(row(), "SignedIn");
 }
 
 #[test]

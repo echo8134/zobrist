@@ -23,7 +23,7 @@ use zobrist_core::pgn::{self, Entry};
 
 use super::database_games::Continuation;
 use super::explorer::{ExplorerCounts, ExplorerMove};
-use super::workos::ZobristAccount;
+use super::workos::{Details, SecondStep, ZobristAccount};
 use super::{GamePicture, GameSource, Games, OpenGame, Response, SharedGames};
 
 /// How long a prepared game waits for the view to accept it, counted from the request.
@@ -43,12 +43,20 @@ const REFUSAL_LIMIT: u64 = 1024;
 const GAME_MISSING: &[u8] = b"Game not found.";
 const NULL_MOVE: &str = "--";
 
+mod copies;
+pub use copies::{
+    CloudCopy, CloudCopyDownload, CloudCopyRequest, CloudCopyStage, CloudFile, CloudOffer,
+    CloudOffers,
+};
+
 /// Where Zobrist Cloud is and the code or session token that opens it. Neither is shown.
 #[derive(Clone)]
 pub struct CloudAccess {
     origin: Url,
     code: String,
     agent: ureq::Agent,
+    /// What the sign-in still lacked when this access was given.
+    second_step: Option<SecondStep>,
 }
 
 impl fmt::Debug for CloudAccess {
@@ -66,6 +74,8 @@ pub(super) fn secure_origin(origin: &str) -> Option<Url> {
     let loopback = match origin.host()? {
         Host::Ipv4(address) => address.is_loopback(),
         Host::Ipv6(address) => address.is_loopback(),
+        // Dots alone name no server.
+        Host::Domain(name) if name.bytes().all(|byte| byte == b'.') => return None,
         Host::Domain(_) => false,
     };
     let secure = match origin.scheme() {
@@ -125,15 +135,26 @@ impl CloudAccess {
             return None;
         }
         let code = String::from_utf8(line.to_vec()).ok()?;
-        Some(Self::new(origin.clone(), code, agent(&origin)))
+        Some(Self::new(origin.clone(), code, agent(&origin), None))
     }
 
-    pub(super) fn new(origin: Url, code: String, agent: ureq::Agent) -> Self {
+    pub(super) fn new(
+        origin: Url,
+        code: String,
+        agent: ureq::Agent,
+        second_step: Option<SecondStep>,
+    ) -> Self {
         Self {
             origin,
             code,
             agent,
+            second_step,
         }
+    }
+
+    /// Whether the sign-in is the same and has not moved on in between.
+    fn is_same(&self, other: &Self) -> bool {
+        self.code == other.code && self.second_step == other.second_step
     }
 
     fn address(&self, segments: &[&str]) -> Url {
@@ -258,6 +279,8 @@ pub enum CloudRefusal {
     Unavailable,
     /// The player can sign in first.
     SignedOut,
+    /// The player has signed in, and the account asks for one more step.
+    SecondStep,
     /// An administrator has not approved the account yet.
     Waiting,
     /// An administrator has blocked the account.
@@ -387,6 +410,8 @@ struct Account {
     state: Standing,
     /// The end of the session in seconds since 1970, from a server that moves it with each visit.
     expires_at: Option<u64>,
+    #[serde(flatten)]
+    details: Details,
     collections: Vec<CloudCollection>,
 }
 
@@ -500,13 +525,19 @@ impl Ticket {
     }
 }
 
+/// A connection on its way, shared by those who ask with the same access.
+struct Connecting {
+    access: CloudAccess,
+    answer: OnceLock<CloudConnection>,
+}
+
 /// Everything that changes, behind one short lock.
 #[derive(Default)]
 struct Desk {
     /// Raised when the session ends or changes account, so late answers can be told apart.
     epoch: u64,
     session: Option<Session>,
-    connecting: Weak<OnceLock<CloudConnection>>,
+    connecting: Weak<Connecting>,
     searches: BTreeMap<Scan, Weak<SharedScan>>,
     /// The newest ticket of each board, by the board's number.
     tickets: BTreeMap<usize, Ticket>,
@@ -551,6 +582,7 @@ pub struct CloudState {
     desk: Mutex<Desk>,
     /// One slow scan at a time keeps a burst of position changes from piling up on the server.
     lane: Mutex<()>,
+    copies: copies::Copies,
 }
 
 impl CloudState {
@@ -562,6 +594,7 @@ impl CloudState {
             account,
             desk: Mutex::default(),
             lane: Mutex::default(),
+            copies: copies::Copies::default(),
         }
     }
 
@@ -626,6 +659,15 @@ impl CloudState {
         access
     }
 
+    /// Whether requests still go out with this access.
+    fn is_current(&self, access: &CloudAccess) -> bool {
+        self.preview.is_some()
+            || self
+                .account
+                .cloud_access()
+                .is_ok_and(|current| current.is_same(access))
+    }
+
     /// Stops listing a collection that answered 404, until the next connection, and drops the
     /// tickets for its games.
     fn unlist(&self, epoch: u64, collection: &str) -> CloudRefusal {
@@ -646,13 +688,20 @@ impl CloudState {
         };
         let shared = {
             let mut desk = self.desk();
-            desk.connecting.upgrade().unwrap_or_else(|| {
-                let shared = Arc::default();
-                desk.connecting = Arc::downgrade(&shared);
-                shared
-            })
+            desk.connecting
+                .upgrade()
+                .filter(|connecting| connecting.access.is_same(&access))
+                .unwrap_or_else(|| {
+                    let connecting = Arc::new(Connecting {
+                        access: access.clone(),
+                        answer: OnceLock::new(),
+                    });
+                    desk.connecting = Arc::downgrade(&connecting);
+                    connecting
+                })
         };
         shared
+            .answer
             .get_or_init(|| {
                 self.enter(&access)
                     .unwrap_or_else(|refusal| CloudConnection::Refused { refusal })
@@ -682,6 +731,11 @@ impl CloudState {
         // Only connects that were already waiting share this answer. Later ones ask again, and
         // the desk stays locked until the session is settled, so they cannot overtake this one.
         let mut desk = self.desk();
+        // The account can change on the way. A newer sign-in has a connection of its own then,
+        // and so has one that has finished its second step.
+        if !self.is_current(access) {
+            return Err(CloudRefusal::Expired);
+        }
         desk.connecting = Weak::new();
         let Some(account) = answer? else {
             desk.expire(epoch);
@@ -693,10 +747,14 @@ impl CloudState {
         if desk.epoch != epoch {
             return Err(CloudRefusal::Expired);
         }
-        let refusal = match account.state {
-            Standing::Active => None,
-            Standing::Waiting => Some(CloudRefusal::Waiting),
-            Standing::Blocked => Some(CloudRefusal::Blocked),
+        if self.preview.is_none() {
+            self.account.settle(&access.code, account.details);
+        }
+        let refusal = match (account.state, account.details.second_step) {
+            (Standing::Blocked, _) => Some(CloudRefusal::Blocked),
+            (_, Some(_)) => Some(CloudRefusal::SecondStep),
+            (Standing::Waiting, None) => Some(CloudRefusal::Waiting),
+            (Standing::Active, None) => None,
         };
         if let Some(refusal) = refusal {
             desk.expire(epoch);

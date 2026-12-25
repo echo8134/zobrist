@@ -111,6 +111,7 @@ export function cloudAt(key: string) {
 export const cloudMessages: Record<CloudRefusal, string> = {
   Unavailable: "Zobrist Cloud is not set up on this device.",
   SignedOut: "Sign in to Zobrist to use the Cloud databases.",
+  SecondStep: "Finish your sign-in to use the Cloud databases.",
   Waiting: "Your Zobrist account is waiting for approval.",
   Blocked: "Your Zobrist account is blocked.",
   Offline:
@@ -164,23 +165,29 @@ function permit(collection: string) {
     (!granted || listed());
 }
 
+// The account can change during a connection, so only the answer to the latest one counts.
+function reconnect() {
+  const epoch = ++grants;
+  publish({ type: "Connecting" });
+  void ask({ type: "ConnectCloud" })
+    .then(
+      (response) => response.answer,
+      () => failed,
+    )
+    .then((answer) => {
+      if (epoch === grants) publish(answer);
+    });
+}
+
 export const cloudSession = {
   current: () => session,
   epoch: () => grants,
   connect() {
-    if (session.type === "Connecting") return;
-    grants += 1;
-    publish({ type: "Connecting" });
-    void ask({ type: "ConnectCloud" })
-      .then(
-        (response) => response.answer,
-        () => failed,
-      )
-      .then(publish);
+    if (session.type !== "Connecting") reconnect();
   },
   /** Another account has other collections, and nobody signed in has none. */
   accountChanged() {
-    if (session.type !== "Idle") cloudSession.connect();
+    if (session.type !== "Idle") reconnect();
   },
   subscribe(notify: () => void) {
     followers.add(notify);
@@ -192,8 +199,10 @@ export const cloudSession = {
 
 const connecting = () =>
   session.type === "Idle" || session.type === "Connecting";
-const signedOut = () =>
-  session.type === "Refused" && session.refusal === "SignedOut";
+/** Whether the player can still open the databases on the page User. */
+const signingIn = () =>
+  session.type === "Refused" &&
+  (session.refusal === "SignedOut" || session.refusal === "SecondStep");
 
 // The collection that each board searched last. It counts only on the connection it was chosen on.
 const picks = new WeakMap<object, { collection: string; epoch: number }>();
@@ -460,7 +469,7 @@ function newSearch() {
       waiting = click;
       const leave = cloudSession.subscribe(() => {
         // A sign-in continues the click that asked for it.
-        if (connecting() || signedOut()) return;
+        if (connecting() || signingIn()) return;
         leave();
         if (waiting !== click || cloud !== click) return;
         const found = cloudDestination(board);
@@ -595,7 +604,7 @@ function newSearch() {
         listeners.delete(notify);
         leave();
         // The sign-in is on another page. Choosing a collection sends nothing while the board is hidden.
-        if (!listeners.size && !signedOut()) waiting = undefined;
+        if (!listeners.size && !signingIn()) waiting = undefined;
       };
     },
   };

@@ -41,6 +41,8 @@ Click a move in the notation to see its position, or use the keys.
 | <kbd>End</kbd> | the end of the line |
 | <kbd>Home</kbd> | the starting position |
 
+The other keys are in [Settings and shortcuts](settings.md#keyboard-shortcuts).
+
 ## 3. Add your own move and a comment
 
 1. Go to 7. Qb3. Black now played 7... Qe7. What if the knight takes on e4?
