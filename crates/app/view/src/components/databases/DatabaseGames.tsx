@@ -51,7 +51,7 @@ import { errorText } from "../../ipc";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
 import { activeFilters, FilterBar, FilterGames } from "./FilterGames";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
-import { isRepertoire, isRepertoireFor } from "./Library";
+import { isRepertoire, isRepertoireForBoth } from "./Library";
 import { type Prepared, PreparePlayer, withoutNames } from "./PreparePlayer";
 import { useRepertoireColors } from "./repertoireColors";
 
@@ -191,14 +191,13 @@ export function DatabaseGames({
     const timer = window.setTimeout(() => setDone(""), 1800);
     return () => window.clearTimeout(timer);
   }, [done]);
-  const bothColors =
-    isRepertoireFor("white", card.role) && isRepertoireFor("black", card.role);
+  const bothColors = isRepertoireForBoth(card);
   const colors = useRepertoireColors(path, bothColors, refresh, setFailure);
   const chosenWith = (number: number) =>
     page ? gamesFor(page.rows, selection, number).map((row) => row.number) : [];
   const answered = use(Answered);
   const lineEntries = (number: number) => {
-    if (!isRepertoire(card.role) || !answered("TrainRepertoire")) return [];
+    if (!isRepertoire(card) || !answered("TrainRepertoire")) return [];
     const numbers = chosenWith(number);
     return [
       {

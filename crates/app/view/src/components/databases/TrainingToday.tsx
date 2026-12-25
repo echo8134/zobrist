@@ -16,7 +16,7 @@ export async function nextTraining(
 ) {
   for (const entry of entries) {
     const card = cards[entry.path] ?? blankCard;
-    if (!isRepertoire(card.role)) continue;
+    if (!isRepertoire(card)) continue;
     // A database that cannot be read says so where it is opened.
     const left = await ask({
       type: "TrainRepertoire",

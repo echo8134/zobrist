@@ -17,8 +17,8 @@ import { FileGroup } from "../../controls/FileGroup";
 import { IconButton } from "../../controls/IconButton";
 import { Menu, type MenuPoint } from "../../controls/Menu";
 import type { CollectionCard } from "../../generated/CollectionCard";
-import type { CollectionRole } from "../../generated/CollectionRole";
 import type { CollectionTag } from "../../generated/CollectionTag";
+import type { CollectionUse } from "../../generated/CollectionUse";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { Side } from "../../generated/Side";
 import type { TagEdit } from "../../generated/TagEdit";
@@ -28,23 +28,28 @@ import { chooseView, useLibraryView } from "./libraryView";
 
 export const blankCard: CollectionCard = {
   title: "",
-  role: "General",
+  uses: [],
   favorite: false,
   searches: [],
 };
 export type Cards = Record<string, CollectionCard>;
+export type CardChange = (card: CollectionCard) => CollectionCard;
 
-const repertoireRoles = {
+const repertoires = {
   white: "WhiteRepertoire",
   black: "BlackRepertoire",
 } as const;
 
-export function isRepertoireFor(side: Side, role: CollectionRole | undefined) {
-  return role === repertoireRoles[side] || role === "BothRepertoire";
+export function isRepertoireFor(side: Side, card: CollectionCard | undefined) {
+  return card?.uses.includes(repertoires[side]) ?? false;
 }
 
-export function isRepertoire(role: CollectionRole) {
-  return isRepertoireFor("white", role) || isRepertoireFor("black", role);
+export function isRepertoire(card: CollectionCard) {
+  return isRepertoireFor("white", card) || isRepertoireFor("black", card);
+}
+
+export function isRepertoireForBoth(card: CollectionCard) {
+  return isRepertoireFor("white", card) && isRepertoireFor("black", card);
 }
 
 const {
@@ -67,16 +72,45 @@ const {
   confirmationActions: filesConfirmationActions,
   button: filesButton,
 } = files;
-const roles = [
-  ["MyGames", "My games", UserRound],
-  [repertoireRoles.white, "White repertoire", ChessKnight],
-  [repertoireRoles.black, "Black repertoire", ChessKnight],
-  ["BothRepertoire", "Repertoire for both colors", ChessKnight],
-  ["Training", "Training", GraduationCap],
-  ["Correspondence", "Correspondence", Mail],
-  ["Reference", "Reference", BookOpen],
-  ["General", "General", Database],
-] as const satisfies readonly [CollectionRole, string, LucideIcon][];
+const oneColor = ["White repertoire", "Black repertoire"];
+const bothColors = "Repertoire for both colors";
+/** The entries of Use as, each with the uses that it stands for. General stands for none. */
+const choices: readonly [string, LucideIcon, readonly CollectionUse[]][] = [
+  ["My games", UserRound, ["MyGames"]],
+  ["White repertoire", ChessKnight, [repertoires.white]],
+  ["Black repertoire", ChessKnight, [repertoires.black]],
+  [bothColors, ChessKnight, [repertoires.white, repertoires.black]],
+  ["Training", GraduationCap, ["Training"]],
+  ["Correspondence", Mail, ["Correspondence"]],
+  ["Reference", BookOpen, ["Reference"]],
+  ["General", Database, []],
+];
+
+const isChosen = ({ uses }: CollectionCard, own: readonly CollectionUse[]) =>
+  own.length ? own.every((use) => uses.includes(use)) : !uses.length;
+
+/** The ticked entries of Use as. */
+export function chosenUses(card: CollectionCard) {
+  return choices.flatMap(([name, , own]) =>
+    isChosen(card, own) ? [name] : [],
+  );
+}
+
+/** The card after a click on an entry of Use as. */
+export function chooseUse(card: CollectionCard, name: string): CollectionCard {
+  const own = choices.find(([choice]) => choice === name)?.[2] ?? [];
+  if (!own.length) return { ...card, uses: [] };
+  const others = card.uses.filter((use) => !own.includes(use));
+  return { ...card, uses: isChosen(card, own) ? others : [...others, ...own] };
+}
+
+/** The groups of a database. A repertoire for both colors is not listed for each color too. */
+function groupNames(card: CollectionCard) {
+  const names = chosenUses(card);
+  return isRepertoireForBoth(card)
+    ? names.filter((name) => !oneColor.includes(name))
+    : names;
+}
 
 type Props = {
   listing: ReturnType<typeof groupCollections>;
@@ -86,7 +120,7 @@ type Props = {
   tags: readonly CollectionTag[];
   busy: boolean;
   inspect: (path: string, background?: boolean) => void;
-  save: (path: string, card: CollectionCard) => void;
+  change: (path: string, change: CardChange) => void;
   editTags: (edit: TagEdit) => void;
   remove: (path: string) => void;
   compose: (paths: string[], name?: string, backup?: boolean) => void;
@@ -129,7 +163,7 @@ export function groupCollections(
   repertoire = false,
 ) {
   const names = new Map<string, number>();
-  const groups = new Map<CollectionRole, DatabaseEntry[]>();
+  const groups = new Map<string, DatabaseEntry[]>();
   let count = 0;
   const cardOf = ({ path }: DatabaseEntry) => cards[path] ?? blankCard;
   const favoritesFirst = entries.toSorted(
@@ -138,13 +172,15 @@ export function groupCollections(
   );
   for (const entry of favoritesFirst) {
     const card = cardOf(entry);
-    if (repertoire && !isRepertoire(card.role)) continue;
+    if (repertoire && !isRepertoire(card)) continue;
     const name = displayName(entry, card);
     names.set(name, (names.get(name) ?? 0) + 1);
     count++;
-    const group = groups.get(card.role) ?? [];
-    group.push(entry);
-    groups.set(card.role, group);
+    for (const group of groupNames(card)) {
+      if (repertoire && group !== bothColors && !oneColor.includes(group))
+        continue;
+      groups.set(group, [...(groups.get(group) ?? []), entry]);
+    }
   }
 
   return { groups, names, count, repertoire };
@@ -191,7 +227,7 @@ export function Library({
   tags,
   busy,
   inspect,
-  save,
+  change,
   editTags,
   remove,
   compose,
@@ -248,18 +284,22 @@ export function Library({
       <div
         className={`${pageGroups} ${repertoire ? "" : tiles ? pageTiles : pageColumns}`}
       >
-        {roles.map(([key, label]) => {
-          const group = groups.get(key) ?? [];
+        {choices.map(([label, Icon]) => {
+          // A tile names every use, so it stands once, in the first of its groups.
+          const group = (groups.get(label) ?? []).filter(
+            ({ path }) =>
+              !tiles || groupNames(cards[path] ?? blankCard)[0] === label,
+          );
           if (
             repertoire &&
             !busy &&
             groups.size === 1 &&
             !group.length &&
-            !groups.has("BothRepertoire") &&
-            (key === repertoireRoles.white || key === repertoireRoles.black)
+            !groups.has(bothColors) &&
+            oneColor.includes(label)
           )
             return (
-              <p key={key} className={filesLine}>
+              <p key={label} className={filesLine}>
                 In Files, open a database menu and choose Use as → {label}.
               </p>
             );
@@ -269,20 +309,11 @@ export function Library({
                 const { path } = entry;
                 const card = cards[path] ?? blankCard;
                 const name = card.title || entry.name;
-                const Icon =
-                  roles.find(([value]) => value === card.role)?.[2] ?? Database;
                 const display = displayName(entry, card);
                 const subtitle = (names.get(display) ?? 0) > 1 ? path : "";
                 const assigned = tagNames(tags, path);
                 const count = counts.get(path);
-                const facts = [
-                  ...(tiles ? [label] : []),
-                  ...(count === undefined
-                    ? []
-                    : [
-                        `${count.toLocaleString("en")} ${count === 1 ? "game" : "games"}`,
-                      ]),
-                ].join(" · ");
+                const usedAs = (tiles ? groupNames(card) : []).join(" · ");
                 const openButton = (
                   <button
                     type="button"
@@ -311,7 +342,17 @@ export function Library({
                         <small data-tags="">{assigned.join(" · ")}</small>
                       )}
                     </span>
-                    {facts && <small data-facts="">{facts}</small>}
+                    {(usedAs || count !== undefined) && (
+                      <small data-facts="">
+                        {usedAs}
+                        {usedAs && count !== undefined && " · "}
+                        {count !== undefined && (
+                          <data value={count}>
+                            {`${count.toLocaleString("en")} ${count === 1 ? "game" : "games"}`}
+                          </data>
+                        )}
+                      </small>
+                    )}
                   </button>
                 );
                 if (repertoire)
@@ -331,7 +372,10 @@ export function Library({
                     </li>
                   );
                 const favorite = () =>
-                  save(path, { ...card, favorite: !card.favorite });
+                  change(path, (card) => ({
+                    ...card,
+                    favorite: !card.favorite,
+                  }));
                 return (
                   <li key={path} onContextMenu={(event) => show(entry, event)}>
                     {openButton}
@@ -373,13 +417,13 @@ export function Library({
           if (tiles)
             return (
               group.length > 0 && (
-                <section key={key} aria-label={label}>
+                <section key={label} aria-label={label}>
                   {list}
                 </section>
               )
             );
           return (
-            <FileGroup key={key} label={label} count={group.length}>
+            <FileGroup key={label} label={label} count={group.length}>
               {list}
             </FileGroup>
           );
@@ -417,11 +461,14 @@ export function Library({
             },
             {
               name: "Use as",
-              entries: roles.map(([role, name]) => ({
+              entries: choices.map(([name, , own]) => ({
                 name,
-                checked: selectedCard.role === role,
-                disabled: busy,
-                run: () => save(selected.path, { ...selectedCard, role }),
+                checked: isChosen(selectedCard, own),
+                // While a choice is saved, a disabled entry would lose the focus.
+                disabled: false,
+                staysOpen: true,
+                run: () =>
+                  change(selected.path, (card) => chooseUse(card, name)),
               })),
             },
             {
@@ -527,10 +574,10 @@ export function Library({
               const form = new FormData(event.currentTarget);
               const path = edit.entry.path;
               if (edit.kind === "Rename")
-                save(path, {
-                  ...(cards[path] ?? blankCard),
+                change(path, (card) => ({
+                  ...card,
                   title: String(form.get("title") ?? ""),
-                });
+                }));
               else if (edit.kind === "Tag")
                 editTags({
                   Create: {
