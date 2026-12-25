@@ -1,6 +1,5 @@
 import "@fontsource-variable/inter";
 import "./web.css";
-import { LogOut } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -17,15 +16,12 @@ import {
   activityTextVersion as text,
 } from "../controls/ActivityQuestion";
 import { RecordActivity } from "../controls/activityEvents";
-import { IconButton } from "../controls/IconButton";
 import { ActivitySettings } from "../frame/ActivitySettings";
 import styles from "../frame/Frame.module.css";
-import { AccountDetails } from "./Accounts";
-import { Administration } from "./Administration";
-import { Analyses, type Editor, hasChanges } from "./Analyses";
+import { hasChanges } from "./Analyses";
 import { activityLog } from "./activityLog";
 import { type Client, message, readSession, type User } from "./api";
-import { discardGames, leaveBoards, openBoards } from "./boards";
+import { leaveBoards, openBoards } from "./boards";
 import { type Draft, FeedbackForm } from "./Feedback";
 import {
   type LockedDraft,
@@ -36,17 +32,14 @@ import {
   type Session,
 } from "./Login";
 import { sitePages, useSignOut } from "./pages";
-import { References } from "./References";
-import { keepSentGame, takeSentGame } from "./sentGame";
+import { keepSentGame } from "./sentGame";
 import { startWebTheme } from "./theme";
 
 const { closeAnswers, closeQuestion } = styles;
 const address = new URLSearchParams(location.search);
 const codeRequested = address.has("access-code");
-/** The frame of the desktop app, until it can take the place of this page. */
-const frameRequested = address.has("frame");
 const AppFrame = lazy(() => import("./AppFrame"));
-if (frameRequested) void openBoards().catch(() => {});
+void openBoards().catch(() => {});
 const initialError = loginMessage(address.get("login"));
 keepSentGame();
 if (initialError) history.replaceState(null, "", location.pathname);
@@ -80,17 +73,6 @@ function App() {
       };
     });
   }, []);
-  const edit = useCallback(
-    (editor?: Editor) => {
-      setSession((current) =>
-        current && "api" in current && current.api === api
-          ? { ...current, editor }
-          : current,
-      );
-    },
-    [api],
-  );
-
   const update = useCallback(
     (user: User) => {
       if (api && user.state !== "active") leaveBoards(api);
@@ -150,9 +132,7 @@ function App() {
           signOut={signOut}
         />
       );
-    return (
-      <Workspace {...session} edit={edit} update={update} signOut={signOut} />
-    );
+    return <Workspace {...session} update={update} signOut={signOut} />;
   }
   return (
     <Login
@@ -210,27 +190,17 @@ function OfflineNotice({ retry }: { retry: () => void }) {
 function Workspace({
   api,
   user,
-  editor,
-  edit,
   update,
   signOut,
 }: Session & {
-  edit: (editor?: Editor) => void;
   update: (user: User) => void;
   signOut: () => void;
 }) {
   const [generation, setGeneration] = useState(0);
-  const [closed, setClosed] = useState(false);
-  const active = editor ?? (closed ? undefined : { title: "", pgn: "*" });
-  const [pending, setPending] = useState(false);
-  const saving = !!editor?.saving || pending;
-  const [leaving, setLeaving] = useState(false);
-  const [expiring, setExpiring] = useState(false);
   const [status, setStatus] = useState<"ready" | "checking" | "offline">(
     "ready",
   );
   const [retry, setRetry] = useState(0);
-  const [collections, setCollections] = useState(user.collections);
   const [feedback, setFeedback] = useState<Draft>({ text: "" });
   const [activity] = useState(() => activityLog(api, user.id));
   const answer = useSyncExternalStore(activity.subscribe, activity.current);
@@ -245,14 +215,6 @@ function Workspace({
       activity.close();
     };
   }, [activity]);
-  const dirty = hasChanges(editor);
-  useEffect(() => {
-    // The frame opens the game on a board of its own.
-    if (frameRequested) return;
-    // Unsaved edits from before a new sign-in come first.
-    const game = editor ? undefined : takeSentGame();
-    if (game) edit(game);
-  }, [editor, edit]);
   useEffect(() => api.watchErrors(window), [api]);
   useEffect(
     () =>
@@ -262,7 +224,8 @@ function Workspace({
       }),
     [api, update],
   );
-  useEffect(() => api.watchSession(() => setExpiring(true)), [api]);
+  // The open games outlast the session, so its end needs no warning.
+  useEffect(() => api.watchSession(() => {}), [api]);
   useEffect(() => {
     if (!api.nonce) {
       const leave = () => {
@@ -287,7 +250,6 @@ function Workspace({
         const verified = await api.me(signal);
         if (signal.aborted) return;
         if (verified.state !== "active") return update(verified);
-        setCollections(verified.collections);
         setStatus("ready");
       } catch {
         if (!signal.aborted) setStatus("offline");
@@ -313,7 +275,6 @@ function Workspace({
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [api, retry, signOut, update]);
-  useUnloadWarning(dirty || saving);
   const { signingOut, question: signOutQuestion } = useSignOut({
     api,
     account: user.id,
@@ -341,116 +302,25 @@ function Workspace({
       forget={activity.forget}
     />
   );
-  if (frameRequested)
-    return (
-      <RecordActivity value={activity.record}>
-        {question}
-        {signOutQuestion}
-        {offline}
-        <div hidden={status !== "ready"}>
-          <AppFrame
-            key={generation}
-            api={api}
-            account={user.id}
-            site={sitePages({
-              api,
-              account: user,
-              signingOut,
-              feedback: (
-                <FeedbackForm
-                  api={api}
-                  draft={feedback}
-                  setDraft={setFeedback}
-                />
-              ),
-              privacy,
-            })}
-          />
-        </div>
-      </RecordActivity>
-    );
   return (
     <RecordActivity value={activity.record}>
       {question}
+      {signOutQuestion}
       {offline}
       <div hidden={status !== "ready"}>
-        {expiring && dirty && !saving && (
-          <p className="notice" role="alert">
-            Your session ends in less than a minute. Save your changes now.
-          </p>
-        )}
-        <Analyses
+        <AppFrame
           key={generation}
           api={api}
-          editor={active}
-          edit={edit}
-          shown={status === "ready"}
-          onPending={setPending}
-          onClose={() => setClosed(true)}
-          account={
-            <>
-              <span className="user truncate" title={user.name}>
-                {user.name}
-              </span>
-              <form action="/auth/logout" method="post" autoComplete="off">
-                {api.nonce && (
-                  <input type="hidden" name="nonce" value={api.nonce} />
-                )}
-                <IconButton
-                  name="Sign out"
-                  icon={LogOut}
-                  disabled={saving || leaving}
-                  onClick={async (event) => {
-                    const { form } = event.currentTarget;
-                    setLeaving(true);
-                    if (!(await discardGames(user.id, dirty)))
-                      return setLeaving(false);
-                    if (!api.nonce) return signOut();
-                    edit();
-                    api.notifySignOut();
-                    window.removeEventListener("beforeunload", warn);
-                    form?.requestSubmit();
-                  }}
-                />
-              </form>
-              <AccountDetails api={api} />
-            </>
-          }
-          feedback={
-            <FeedbackForm api={api} draft={feedback} setDraft={setFeedback} />
-          }
-          administration={user.administrator && <Administration api={api} />}
-          privacy={privacy}
-          collections={collections}
-          cloud={(panel) => (
-            <References
-              {...panel}
-              api={api}
-              collections={collections}
-              onRevoked={(id) =>
-                setCollections((current) =>
-                  current.filter((item) => item.id !== id),
-                )
-              }
-              analyze={(game, ply) => {
-                if (
-                  saving ||
-                  (dirty &&
-                    !window.confirm(
-                      "Discard unsaved changes and start a new analysis?",
-                    ))
-                )
-                  return;
-                window.scrollTo(0, 0);
-                edit({
-                  title: `${game.white} vs ${game.black}`,
-                  pgn: game.pgn,
-                  place: Array.from({ length: ply }, () => 0),
-                });
-                setGeneration(generation + 1);
-              }}
-            />
-          )}
+          account={user.id}
+          site={sitePages({
+            api,
+            account: user,
+            signingOut,
+            feedback: (
+              <FeedbackForm api={api} draft={feedback} setDraft={setFeedback} />
+            ),
+            privacy,
+          })}
         />
       </div>
     </RecordActivity>
