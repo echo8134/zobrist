@@ -28,4 +28,8 @@ model: string, } | { "type": "Ask",
 /**
  * The player's words.
  */
-question: string, } | { "type": "Stop" } | { "type": "Clear" };
+question: string, 
+/**
+ * The open game that goes along with the question.
+ */
+board?: number, } | { "type": "Stop" } | { "type": "Clear" };

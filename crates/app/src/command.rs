@@ -89,7 +89,7 @@ pub(crate) async fn answer(
                 request,
                 &directory,
                 &window.config().identifier,
-                || Knowledge::of(window.clone(), directory.clone()),
+                |board| Knowledge::of(window.clone(), directory.clone(), board),
             )
         }),
     };

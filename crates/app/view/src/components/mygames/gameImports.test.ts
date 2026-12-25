@@ -5,8 +5,11 @@ import {
   chessComSource,
   downloadLichessGames,
   importChessComGames,
+  importLichessGames,
   importReport,
   lichessDownload,
+  lichessImport,
+  openImported,
 } from "./gameImports";
 
 const ask = vi.hoisted(() => vi.fn());
@@ -232,5 +235,44 @@ test("a Lichess download asks for a PGN file first and tells who shows that file
   });
   expect(app.tell.mock.calls).toEqual([
     ["gamesWritten", { path: "/games/study.pgn" }],
+  ]);
+});
+
+test("a Lichess import runs once and leads to its database only when it holds games", async () => {
+  const rook = "/data/Databases/Lichess RookExample.zobrist";
+  const start = () =>
+    importLichessGames("RookExample", "2026-03-01", "2026-03-03", app);
+  const first = held();
+  const running = start();
+  await start();
+  expect(ask.mock.calls).toEqual([
+    [
+      {
+        type: "ImportLichessGames",
+        name: "RookExample",
+        from: "2026-03-01",
+        to: "2026-03-03",
+      },
+    ],
+  ]);
+  first.answer({ added: 0, skipped: 0, leftOut: 0, path: rook });
+  await running;
+  expect(lichessImport.current()).toEqual({
+    name: "RookExample",
+    busy: false,
+    failed: false,
+    message: "No new games.",
+  });
+
+  ask.mockResolvedValueOnce({ added: 0, skipped: 3, leftOut: 0, path: rook });
+  await start();
+  expect(lichessImport.current()?.path).toBe(rook);
+  app.tell.mockReset();
+  openImported(rook, app);
+  expect(app.tell.mock.calls).toEqual([
+    [
+      "openDatabase",
+      { path: rook, title: "Lichess RookExample", background: false },
+    ],
   ]);
 });

@@ -28,6 +28,7 @@ import {
   stripOf,
   type Tab,
   type TabKey,
+  tabName,
   tabOrigin,
 } from "../board/tabs";
 import {
@@ -50,7 +51,7 @@ import { Assistant } from "./Assistant";
 import { addStep, FeedbackSteps, noSteps, visitOf } from "./FeedbackSteps";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
-import { type Listed, PageArea } from "./PageArea";
+import { type FilesRequest, type Listed, PageArea } from "./PageArea";
 import { usePaneChanges } from "./PaneChanges";
 import { sidebarOpensAtStart } from "./SidebarSettings";
 import { SplitPicker } from "./SplitPicker";
@@ -303,6 +304,8 @@ export function Frame() {
     },
     [session, workspaces, visited],
   );
+  const [filesRequest, setFilesRequest] = useState<FilesRequest>();
+  const filesShown = useCallback(() => setFilesRequest(undefined), []);
   const { tell, app, pages } = useMemo(() => {
     const heard: {
       [Notice in keyof Notices]?: (detail: Notices[Notice]) => void;
@@ -316,6 +319,10 @@ export function Frame() {
       },
       trainRepertoire: () =>
         change({ type: "showPage", page: "Opening repertoire" }),
+      openImport: (choice) => {
+        setFilesRequest(choice);
+        change({ type: "showPage", page: "Home" });
+      },
       deletedGame: (file) => change({ type: "deletedGame", ...file }),
       gameFileChanged: (changed) =>
         change({ type: "updateGameFile", ...changed }),
@@ -624,6 +631,7 @@ export function Frame() {
     );
   }
   const { tabs, page, shownTab, documents = [], pages: pageTabs = [] } = shown;
+  const shownBoard = tabs.find(({ game }) => game === shownTab);
   const focus = focusOf(shown);
   const pair = activePair(shown);
   const share = pair?.share ?? 50;
@@ -659,6 +667,8 @@ export function Frame() {
     onAccountChange: () => tell("accountsChanged", undefined),
     onTablebaseFilesChange: () =>
       updateTablebaseFiles((revision) => revision + 1),
+    filesRequest,
+    onFilesShown: filesShown,
   } as const;
   const receiving = {
     boards: receivingBoards(shown).map(({ tab, name }) => ({
@@ -860,7 +870,10 @@ export function Frame() {
         }
         assistantOpen={!!assistantOpen}
         onAssistant={() => setAssistantOpen(!assistantOpen)}
-        onChoose={showPage}
+        onChoose={(chosen) => {
+          if (chosen === "Home") setFilesRequest("Overview");
+          showPage(chosen);
+        }}
         onOpen={(chosen) => change({ type: "openPage", page: chosen })}
         onDrag={(dragged, event) =>
           dragOver({ type: "placePage", page: dragged }, event)
@@ -1049,6 +1062,12 @@ export function Frame() {
       {assistantOpen !== undefined && (
         <Assistant
           open={assistantOpen}
+          board={
+            shownBoard && {
+              game: shownBoard.game,
+              name: tabName(shownBoard.picture),
+            }
+          }
           onClose={() => {
             setAssistantOpen(false);
             document

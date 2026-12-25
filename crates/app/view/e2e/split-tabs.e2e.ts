@@ -236,9 +236,13 @@ describe("split tabs and the sidebar preview", function () {
       await left
         .$('[role="menuitem"][aria-label="Import from Lichess"]')
         .click();
-      await left.$("aria/From").setValue("2026-03-01");
-      await left.$("aria/To").setValue("2026-03-03");
-      await left.$("button=Import games").click();
+      // The import stands on Files, in a tab of its own.
+      const files = app.$("main:not([hidden])");
+      await files.$("aria/From").setValue("2026-03-01");
+      await files.$("aria/To").setValue("2026-03-03");
+      await files.$("button=Import games").click();
+      await expect(files.$("button=Open database")).toBeDisplayed();
+      await app.$('header [role="tab"][aria-label="My games"]').click();
       await expect(left.$("button=Lichess RookExample")).toBeDisplayed();
       await expect(
         pane(app, "Right").$("button=Lichess RookExample"),
