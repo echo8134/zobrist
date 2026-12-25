@@ -33,4 +33,5 @@ pub mod game;
 pub mod openings;
 pub mod pgn;
 pub mod position;
+pub mod rules;
 pub mod shapes;
