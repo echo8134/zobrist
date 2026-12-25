@@ -16,10 +16,17 @@ export default defineConfig({
     nav: [
       { text: "Install", link: "/install" },
       { text: "First game", link: "/first-game" },
-      { text: "Databases", link: "/databases" },
-      { text: "Engines", link: "/engines" },
-      { text: "My games", link: "/my-games" },
-      { text: "Openings", link: "/repertoire" },
+      {
+        text: "Guide",
+        items: [
+          { text: "Databases", link: "/databases" },
+          { text: "Engines", link: "/engines" },
+          { text: "My games", link: "/my-games" },
+          { text: "Openings", link: "/repertoire" },
+          { text: "Settings", link: "/settings" },
+        ],
+      },
+      { text: "Changelog", link: "/changelog" },
     ],
     sidebar: [
       {
@@ -40,7 +47,10 @@ export default defineConfig({
       },
       {
         text: "Reference",
-        items: [{ text: "Settings and shortcuts", link: "/settings" }],
+        items: [
+          { text: "Settings and shortcuts", link: "/settings" },
+          { text: "Changelog", link: "/changelog" },
+        ],
       },
     ],
     socialLinks: [
