@@ -245,6 +245,16 @@ export function boardKeeper(games: Games, shelf: Shelf) {
     return write();
   }
 
+  /** Puts the unfinished comments into their games before the page takes the boards away. */
+  function putAway() {
+    const kept = settle();
+    // The record has them already. The games stay open, but the notation goes.
+    const refused = finishComments(games);
+    games.numbers().forEach(dropComment);
+    account?.comments.push(...refused);
+    return kept;
+  }
+
   return {
     /** How many open games have changes that the server does not have. */
     unsaved,
@@ -328,15 +338,16 @@ export function boardKeeper(games: Games, shelf: Shelf) {
      */
     async leave(api: Client) {
       if (session?.api !== api) return;
-      const kept = settle();
-      // The record has them already. The games stay open, but the notation goes.
-      const refused = finishComments(games);
-      games.numbers().forEach(dropComment);
-      account?.comments.push(...refused);
+      const kept = putAway();
       session?.abort();
       session = undefined;
       await kept.catch(() => {});
     },
+    /**
+     * Another view of the same games takes over. It knows only the games, so call this before the
+     * old one goes. The new one hears of the comments that no game could take.
+     */
+    changeView: () => putAway().catch(() => {}),
     /** Saves every game with changes. Resolves to the reason when one of them was not saved. */
     async saveAll() {
       if (!session) return ended;
