@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -26,6 +27,15 @@ import { NotationTools } from "./NotationTools";
 import type { Move, Shapes } from "./tabs";
 
 const { workspace, tiles, tile, boardTile } = styles;
+
+/** A move of the player. The revision is that of the picture that shows the answer to it. */
+type QueuedMove = Move & { revision?: number };
+
+function missingIn(picture: GamePicture, moves: readonly QueuedMove[]) {
+  return moves.filter(
+    ({ revision }) => revision === undefined || revision > picture.revision,
+  );
+}
 
 /**
  * The board, the notation and the comment of one game outside the desktop frame. The host keeps
@@ -64,7 +74,20 @@ export function AnalysisWorkspace({
     [],
   );
   const [restored, setRestored] = useState({ from: picture, picture });
-  const { game, onMove, onShapes } = useMemo(() => {
+  // The player can move faster than the host answers. The moves wait here in order, and each one
+  // goes to the host from the picture of the one before it.
+  const queue = useRef<readonly QueuedMove[]>([]);
+  const sending = useRef(false);
+  const [queued, setQueued] = useState(queue.current);
+  const keep = useCallback((next: readonly QueuedMove[]) => {
+    queue.current = next;
+    setQueued(next);
+  }, []);
+  const ahead = useMemo(
+    () => ({ moves: missingIn(picture, queued), drop: () => keep([]) }),
+    [picture, queued, keep],
+  );
+  const { game, play, onMove, onShapes } = useMemo(() => {
     // The board shows a move or a drawing before the answer. After a refusal it gets a new
     // copy of the picture, because it draws only a picture that it does not have yet.
     const show = async (intent: GameEdit) => {
@@ -74,14 +97,54 @@ export function AnalysisWorkspace({
       } finally {
         if (!answer) setRestored({ from: picture, picture: { ...picture } });
       }
+      return answer;
+    };
+    const play = async ({ from, to, promotion }: Move) => {
+      sending.current = true;
+      let answer: GamePicture | null = null;
+      try {
+        answer = await show({
+          type: "PlayMove",
+          revision: picture.revision,
+          from,
+          to,
+          promotion,
+        });
+      } finally {
+        sending.current = false;
+        const [move, ...later] = missingIn(picture, queue.current);
+        keep(
+          answer && move
+            ? [{ ...move, revision: answer.revision }, ...later]
+            : [],
+        );
+      }
     };
     return {
       game: { picture, edit: send },
-      onMove: (move: Move) =>
-        show({ type: "PlayMove", revision: picture.revision, ...move }),
+      play,
+      onMove: async (move: Move) => {
+        const before = missingIn(picture, queue.current);
+        // The board asks for the piece of a promotion only when that move is the next one.
+        const moves = move.promotion
+          ? [move, ...before.slice(1)]
+          : [...before, move];
+        keep(moves);
+        if (!sending.current && moves[0] === move) await play(move);
+      },
       onShapes: (shapes: Shapes) => show({ type: "SetShapes", ...shapes }),
     };
-  }, [picture, send]);
+  }, [picture, send, keep]);
+  useEffect(() => {
+    const [next] = missingIn(picture, queue.current);
+    // The picture of an answer can arrive here later than the answer itself.
+    if (sending.current || !next || next.revision !== undefined) return;
+    const legal = picture.legalMoves.find(
+      ({ from, to }) => from === next.from && to === next.to,
+    );
+    if (!legal) keep([]);
+    else if (!legal.promotion || next.promotion) play(next);
+  }, [picture, queued, play, keep]);
   const variations = variationTools(
     picture,
     (type) =>
@@ -155,7 +218,7 @@ export function AnalysisWorkspace({
                   focused={focused}
                   inert={false}
                   menuWithoutTile
-                  keepsNextMove
+                  ahead={ahead}
                   onFlip={turnBoard}
                   onMove={onMove}
                   onShapes={onShapes}

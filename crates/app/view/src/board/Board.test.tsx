@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { GamePicture } from "../generated/GamePicture";
 import { Board } from "./Board";
 import { PromotionChooser } from "./PromotionChooser";
+import type { Move } from "./tabs";
 
 // Tests run without a browser. The hooks keep their state between the calls of the view.
 const hooks = vi.hoisted(() => ({
@@ -20,14 +21,32 @@ vi.mock("react", async (original) => {
   }
   function useEffect(run: () => unknown, dependencies: readonly unknown[]) {
     const kept = cell(() => undefined);
-    const last = kept.value as readonly unknown[] | undefined;
-    if (last && dependencies.every((value, at) => Object.is(value, last[at])))
+    const last = kept.value as
+      | { dependencies: readonly unknown[]; stop: unknown }
+      | undefined;
+    if (
+      last &&
+      dependencies.every((value, at) => Object.is(value, last.dependencies[at]))
+    )
       return;
-    kept.value = dependencies;
-    hooks.due.push(run);
+    hooks.due.push(() => {
+      if (typeof last?.stop === "function") last.stop();
+      kept.value = { dependencies, stop: run() };
+    });
   }
   return {
     ...(await original<typeof import("react")>()),
+    useCallback: (run: unknown, dependencies: readonly unknown[]) => {
+      const kept = cell(() => ({ dependencies, run }));
+      const last = kept.value as { dependencies: unknown[]; run: unknown };
+      if (
+        !dependencies.every((value, at) =>
+          Object.is(value, last.dependencies[at]),
+        )
+      )
+        kept.value = { dependencies, run };
+      return (kept.value as { run: unknown }).run;
+    },
     use: () => undefined,
     useRef: (current: unknown) => cell(() => ({ current })).value,
     useState(initial: unknown) {
@@ -73,6 +92,7 @@ const afterE4 = {
 } as unknown as GamePicture;
 
 const onMove = vi.fn();
+const drop = vi.fn();
 const nothing = () => {};
 
 type Listener = (event: object) => void;
@@ -109,8 +129,18 @@ class PageElement {
   getBoundingClientRect() {
     return { left: 0, top: 0, width: 800, height: 800 };
   }
-  addEventListener(type: string, listener: Listener) {
+  addEventListener(
+    type: string,
+    listener: Listener,
+    options?: { signal?: AbortSignal },
+  ) {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+    options?.signal?.addEventListener("abort", () =>
+      this.listeners.set(
+        type,
+        (this.listeners.get(type) ?? []).filter((one) => one !== listener),
+      ),
+    );
   }
   removeEventListener() {}
   hear(type: string, event: object) {
@@ -132,8 +162,9 @@ function parts(node: ReactNode): Part[] {
   return [node, ...parts(node.props.children)];
 }
 
-/** Draws the board of a game whose answers can take a while, and returns what it shows. */
-function show(picture: GamePicture) {
+/** Draws the board with the moves that wait for an answer, and returns what it shows. */
+function show(picture: GamePicture, moves: Move[] = []) {
+  const ahead = { moves, drop };
   for (let drawings = 0; drawings < 10; drawings++) {
     hooks.changed = false;
     hooks.next = 0;
@@ -144,7 +175,7 @@ function show(picture: GamePicture) {
         bottomSide: "white",
         focused: true,
         inert: false,
-        keepsNextMove: true,
+        ahead,
         onFlip: nothing,
         onMove,
         onShapes: nothing,
@@ -167,8 +198,8 @@ function click(square: string) {
     preventDefault: nothing,
   };
   ground.all("CG-BOARD")[0]?.hear("mousedown", event);
+  page.hear("mousedown", event);
   page.hear("mouseup", { ...event, buttons: 0 });
-  vi.advanceTimersByTime(500);
 }
 
 function play(from: string, to: string) {
@@ -176,16 +207,6 @@ function play(from: string, to: string) {
   click(to);
 }
 
-/** The squares of the reply that waits for the answer. */
-const waiting = () =>
-  ground
-    .all("SQUARE")
-    .filter(
-      ({ className, style }) =>
-        className.includes("current-premove") && style.display !== "none",
-    )
-    .map(({ cgKey }) => cgKey)
-    .sort();
 const pieceOn = (square: string) =>
   ground.all("PIECE").find(({ cgKey }) => cgKey === square)?.className;
 
@@ -193,6 +214,7 @@ beforeEach(() => {
   hooks.cells.length = 0;
   hooks.due.length = 0;
   onMove.mockReset();
+  drop.mockReset();
   vi.useFakeTimers();
   page = new PageElement();
   ground = new PageElement();
@@ -217,62 +239,87 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const e4 = { from: "e2", to: "e4", promotion: null };
+const move = (
+  from: string,
+  to: string,
+  promotion: Move["promotion"] = null,
+) => ({
+  from,
+  to,
+  promotion,
+});
+const e4 = move("e2", "e4");
+const e5 = move("e7", "e5");
 
-test("a reply played before the answer waits for it and is then played", () => {
+test("the board shows the moves without an answer and takes the next one", () => {
   show(start);
   play("e2", "e4");
+  show(start, [e4]);
   play("e7", "e5");
-  expect(onMove.mock.calls).toEqual([[e4]]);
-  expect(waiting()).toEqual(["e5", "e7"]);
-  show(afterE4);
-  expect(onMove.mock.calls).toEqual([
-    [e4],
-    [{ from: "e7", to: "e5", promotion: null }],
-  ]);
-  expect(waiting()).toEqual([]);
+  show(start, [e4, e5]);
+  play("g1", "f3");
+  expect(onMove.mock.calls).toEqual([[e4], [e5], [move("g1", "f3")]]);
+  expect(pieceOn("e4")).toBe("white pawn");
   expect(pieceOn("e5")).toBe("black pawn");
+  play("d7", "d5");
+  expect(onMove).toHaveBeenCalledTimes(3);
+
+  show(afterE4, [e5]);
+  expect(pieceOn("e4")).toBe("white pawn");
+  expect(pieceOn("e5")).toBe("black pawn");
+  play("b1", "c3");
+  expect(onMove).toHaveBeenLastCalledWith(move("b1", "c3"));
 });
 
-test("a waiting reply that is not legal after the answer loses its mark", () => {
+test("moves that are dropped go back on the board", () => {
   show(start);
   play("e2", "e4");
-  play("e8", "d8");
-  expect(waiting()).toEqual(["d8", "e8"]);
+  show(start, [e4, e5]);
   show(afterE4);
-  expect(waiting()).toEqual([]);
-  expect(pieceOn("e8")).toBe("black king");
-  expect(onMove.mock.calls).toEqual([[e4]]);
+  expect(pieceOn("e4")).toBe("white pawn");
+  expect(pieceOn("e5")).toBeUndefined();
+  expect(pieceOn("e7")).toBe("black pawn");
+  play("e7", "e6");
+  expect(onMove).toHaveBeenLastCalledWith(move("e7", "e6"));
 });
 
-test("a refused move takes the waiting reply with it", () => {
-  show(start);
-  play("e2", "e4");
-  play("e7", "e5");
-  expect(waiting()).toEqual(["e5", "e7"]);
-  show({ ...start });
-  expect(waiting()).toEqual([]);
-  expect(pieceOn("e2")).toBe("white pawn");
-  expect(onMove.mock.calls).toEqual([[e4]]);
+test("before the answer a click on another piece of the same side chooses that piece", () => {
+  show(start, [e4]);
+  click("f8");
+  click("e7");
+  click("e5");
+  expect(onMove.mock.calls).toEqual([[e5]]);
 });
 
-test("a waiting promotion asks for its piece after the answer", () => {
-  const kingToMove = {
+test("castling before the answer moves the rook too", () => {
+  show(
+    { ...start, turn: "black", fen: "4k3/8/8/8/8/8/8/4K2R" } as GamePicture,
+    [move("e8", "e7"), move("e1", "g1")],
+  );
+  expect(pieceOn("g1")).toBe("white king");
+  expect(pieceOn("f1")).toBe("white rook");
+  expect(pieceOn("h1")).toBeUndefined();
+});
+
+test("a promotion ahead asks for its piece after the answer and then shows it", () => {
+  const promoting = {
     ...start,
-    fen: "4k3/P7/8/8/8/8/8/4K3",
-    turn: "black",
-    legalMoves: [{ from: "e8", to: "e7", promotion: false }],
-  } as GamePicture;
-  show(kingToMove);
-  play("e8", "e7");
-  play("a7", "a8");
-  const drawn = show({
-    ...kingToMove,
-    revision: 1,
     fen: "8/P3k3/8/8/8/8/8/4K3",
-    turn: "white",
     legalMoves: [{ from: "a7", to: "a8", promotion: true }],
-  });
-  expect(drawn.filter(({ type }) => type === PromotionChooser)).toHaveLength(1);
-  expect(onMove).toHaveBeenCalledTimes(1);
+  } as GamePicture;
+  const chooser = (drawn: Part[]) =>
+    drawn.find(({ type }) => type === PromotionChooser)?.props as
+      | Parameters<typeof PromotionChooser>[0]
+      | undefined;
+  const asked = chooser(show(promoting, [move("a7", "a8"), move("e7", "e6")]));
+  expect(asked?.targetSquare).toBe("a8");
+  asked?.onCancel();
+  expect(drop).toHaveBeenCalledOnce();
+  expect(onMove).not.toHaveBeenCalled();
+  asked?.onChoose("queen");
+  expect(onMove.mock.calls).toEqual([[move("a7", "a8", "queen")]]);
+  const chosen = [move("a7", "a8", "queen"), move("e7", "e6")];
+  expect(chooser(show(promoting, chosen))).toBeUndefined();
+  expect(pieceOn("a8")).toBe("white queen");
+  expect(pieceOn("e6")).toBe("black king");
 });
