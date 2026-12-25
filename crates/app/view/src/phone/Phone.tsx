@@ -109,8 +109,12 @@ function usePages() {
   }, []);
   useEffect(() => {
     history.replaceState(0, "");
-    const goBack = ({ state }: PopStateEvent) =>
-      show(newest.current.slice(0, Number(state)));
+    const goBack = ({ state }: PopStateEvent) => {
+      const steps = Number(state) - newest.current.length;
+      // A browser can go forward again, but the page of that step is gone.
+      if (steps > 0) history.go(-steps);
+      else show(newest.current.slice(0, Number(state)));
+    };
     addEventListener("popstate", goBack);
     return () => removeEventListener("popstate", goBack);
   }, [show]);
@@ -122,9 +126,12 @@ function usePages() {
       history.pushState(newest.current.length, "");
     },
     back: () => history.back(),
-    // Going no step back would load the page again.
+    // The player can have gone back before an answer came. Going no step back would load the page
+    // again, and one too many would leave the app.
     toBoard: () => {
-      if (pages.length > 0) history.go(-pages.length);
+      const steps = newest.current.length;
+      show([]);
+      if (steps > 0) history.go(-steps);
     },
   };
 }
@@ -141,8 +148,7 @@ const belowBoard = ["Notation", "Position search", "Cloud"] as const;
 type Asked = { question: string; answer: string; run: () => void };
 
 /** Where a game without a file goes, as the frame of the desktop asks for it. */
-const saveTarget = () =>
-  listed.find((component) => component.saveTarget)?.saveTarget?.();
+const saveTarget = listed.find((component) => component.saveTarget)?.saveTarget;
 
 async function pgnOf(game: number) {
   await answersOnTheirWay(game);
@@ -164,6 +170,15 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     shownTab: undefined,
   });
   const [problem, setProblem] = useState<string>();
+  /** What the player must not miss, so it stays until they close it. */
+  const [warning, setWarning] = useState<string>();
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
   // A change can come before React has drawn the one before it.
   const newest = useRef(shown);
   const session = useMemo(
@@ -172,6 +187,8 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
   );
   const change = useCallback(
     (next: Change) => {
+      // The frame of a wide window can have taken over before an answer came.
+      if (left.current) return;
       const before = newest.current;
       newest.current = apply(before, next);
       setShown(newest.current);
@@ -186,7 +203,8 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     try {
       const restored = await ask({ type: "RestoreBoards" });
       change(restored);
-      if (restored.warning) setProblem(restored.warning);
+      if (restored.warning)
+        (inBrowser ? setWarning : setProblem)(restored.warning);
       const [kept] = restored.boards;
       if (newest.current.shownTab === undefined) {
         if (kept) change({ type: "showTab", game: kept.game });
@@ -195,26 +213,46 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     } catch (error) {
       setProblem(`Cannot open the board. ${errorText(error)}`);
     }
-  }, [change]);
+  }, [change, inBrowser]);
   useLayoutEffect(() => void open(), [open]);
 
   const tab = shown.tabs.find(({ game }) => game === shown.shownTab);
-  /** The notation keeps an unfinished comment under this object, so each game has its own. */
-  const identity = useMemo(() => ({ game: tab?.game }), [tab?.game]);
+  /** The notation keeps an unfinished comment under this object, so each game keeps its own. */
+  const identities = useMemo(() => new Map<number | undefined, object>(), []);
+  const identityOf = (game: number | undefined) => {
+    const identity = identities.get(game) ?? { game };
+    identities.set(game, identity);
+    return identity;
+  };
+  const identity = identityOf(tab?.game);
+  /** Tells later whether the player has gone on with the game since. */
+  const watchGame = (game: number) => {
+    const state = () => {
+      const open = newest.current.tabs.find((other) => other.game === game);
+      const draft = hasDraft(identityOf(game), true);
+      return `${open?.picture.editRevision} ${draft}`;
+    };
+    const before = state();
+    return () => state() !== before;
+  };
   const { pages, open: openPage, back, toBoard } = usePages();
   const answered = use(Answered);
-  const saves = inBrowser && answered("SaveGameAs");
+  const saves = inBrowser && !!saveTarget && answered("SaveGameAs");
   const lists = inBrowser && answered("GetFileCollection");
   const databases = useDatabases(() => openPage("Databases"));
   const cloud = useCloud();
   const [asked, setAsked] = useState<Asked>();
   const replace = async (openNext: () => Promise<unknown>, failed: string) => {
     setProblem(undefined);
+    setWarning(undefined);
     try {
       const old = newest.current.shownTab;
+      const wentOn = old !== undefined && watchGame(old);
       await openNext();
       // Rust and the web app answer with the open game when it is that one again.
-      if (old === undefined || old === newest.current.shownTab) return;
+      if (!wentOn || old === newest.current.shownTab) return;
+      // The website can answer late. What the player entered since stays open under Files.
+      if (inBrowser && wentOn()) return;
       change({ type: "closeTab", game: old });
       await ask({ type: "CloseGame", game: old });
     } catch (error) {
@@ -306,7 +344,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
           const { opened } = await ask({ type: "OpenPgnText", text });
           if (!opened) throw new Error("This text holds no game.");
           change({ type: "openTab", ...opened });
-          if (opened.problem) setProblem(opened.problem);
+          if (opened.problem) setWarning(opened.problem);
           toBoard();
         }, "Cannot open the game."),
     );
@@ -345,7 +383,9 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       answer: "Restore",
       run: async () => {
         setProblem(undefined);
-        let failed = `Cannot restore State ${state}.`;
+        setWarning(undefined);
+        const wentOn = watchGame(game);
+        let restored = false;
         try {
           const { stamp } = await ask({
             type: "PreparePgnRestore",
@@ -353,7 +393,14 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
             number: state,
           });
           await ask({ type: "RestorePgnState", path, number: state, stamp });
-          failed = `State ${state} is restored, but the game cannot be opened.`;
+          restored = true;
+          if (left.current) return;
+          if (wentOn()) {
+            setWarning(
+              `State ${state} is restored. The game on the board keeps what you have entered since.`,
+            );
+            return;
+          }
           change({ type: "closeTab", game });
           await ask({ type: "CloseGame", game });
           const { answer } = await ask({ type: "OpenGame", path, number: 1 });
@@ -362,7 +409,11 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
           change({ ...answer, type: "openTab" });
           toBoard();
         } catch (error) {
-          setProblem(`${failed} ${errorText(error)}`);
+          if (restored)
+            setWarning(
+              `State ${state} is restored, but the game cannot be opened. ${errorText(error)}`,
+            );
+          else setProblem(`Cannot restore State ${state}. ${errorText(error)}`);
           if (newest.current.shownTab === undefined) await openTab(change);
         }
       },
@@ -372,7 +423,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     ? [
         {
           name: "New game",
-          disabled: tab.picture.notation.length === 0,
+          disabled: tab.picture.notation.length === 0 && !file,
           run: startAgain,
         },
         {
@@ -434,7 +485,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
                     save(
                       tab.game,
                       tool,
-                      saveTarget(),
+                      saveTarget?.(),
                       (game) =>
                         newest.current.tabs.find((open) => open.game === game),
                       change,
@@ -476,6 +527,18 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       {problem && (
         <p className={message} role="alert">
           {problem}
+        </p>
+      )}
+      {warning && (
+        <p className={message} role="alert">
+          {warning}{" "}
+          <button
+            type="button"
+            className="actionButton"
+            onClick={() => setWarning(undefined)}
+          >
+            Close
+          </button>
         </p>
       )}
       {copied && !problem && <output className={message}>Copied PGN</output>}
@@ -675,7 +738,7 @@ function PhoneBoard({
           onSetTag={(tag, text) => setTag(game, tag, text)}
           onSetResult={(result) => game.edit({ type: "SetResult", result })}
           source={picture.file?.path ?? picture.database}
-          target={picture.file?.path ?? saveTarget()}
+          target={picture.file?.path ?? saveTarget?.()}
           onSave={async (_, fields) =>
             void (await saveGame("ConfirmSave", fields))
           }

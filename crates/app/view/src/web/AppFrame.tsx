@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
@@ -9,6 +9,8 @@ import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
+import { finishComments } from "./drafts";
+import type { Games } from "./games";
 import { answered } from "./invoke";
 import { usePhoneView } from "./phone";
 import { takeSentGame } from "./sentGame";
@@ -46,13 +48,17 @@ export default function AppFrame({
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
-  const phone = usePhoneView();
+  const open = useRef<Games>(undefined);
+  const phone = usePhoneView(() => {
+    if (open.current) finishComments(open.current);
+  });
   useEffect(() => {
     let left = false;
     let stop = () => {};
     async function begin() {
       const { games, keeper } = await openBoards();
       if (left) return;
+      open.current = games;
       hearRefusals(setProblem);
       const answers = await keeper.signIn(api, account);
       if (left) return;
