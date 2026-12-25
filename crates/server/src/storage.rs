@@ -595,13 +595,6 @@ impl Storage {
         }
     }
 
-    /// Whether the account may use collections and analyses.
-    pub(super) fn is_active(&self, id: &str) -> bool {
-        self.accounts()
-            .get(id)
-            .is_some_and(|account| matches!(account.record.standing, Standing::Active { .. }))
-    }
-
     /// What an account sees of itself.
     pub(super) fn account(&self, id: &str) -> Option<Overview> {
         let mut own = self

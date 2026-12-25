@@ -29,8 +29,9 @@ pub(super) const NONCE: &str = "x-zobrist-session";
 
 const ATTEMPT_SECONDS: u64 = 600;
 const USED_ATTEMPT_LIMIT: usize = 1024;
-const ACTIVE_SESSION_LIMIT: usize = 128;
 const ACCOUNT_SESSION_LIMIT: usize = 4;
+// Every account keeps its name in memory, and WorkOS states no limit.
+const NAME_CHARS: usize = 200;
 
 pub(super) struct WorkOs {
     client_id: String,
@@ -70,27 +71,6 @@ impl Method {
                 Self::Google => method == "GoogleOAuth",
                 Self::Email => matches!(method, "Password" | "MagicAuth" | "GoogleOAuth"),
             }
-    }
-}
-
-impl Browsers {
-    fn count(&self, matches: impl Fn(&Session) -> bool) -> usize {
-        self.sessions
-            .values()
-            .filter(|session| matches(session))
-            .count()
-    }
-
-    fn end_oldest(&mut self, matches: impl Fn(&Session) -> bool) {
-        let oldest = self
-            .sessions
-            .iter()
-            .filter(|(_, session)| matches(session))
-            .min_by_key(|(_, session)| session.opened)
-            .map(|(id, _)| id.clone());
-        if let Some(oldest) = oldest {
-            self.sessions.remove(&oldest);
-        }
     }
 }
 
@@ -366,14 +346,18 @@ async fn callback(
     if lifetime == 0 {
         return Err(Failure::Failed);
     }
-    let own = |open: &Session| open.user.id == session.user.id;
-    if browsers.count(own) >= ACCOUNT_SESSION_LIMIT {
-        browsers.end_oldest(own);
-    }
-    let active = |open: &Session| workos.storage.is_active(&open.user.id);
-    // The number of accounts that may wait limits the sessions of waiting accounts.
-    if active(&session) && browsers.count(active) >= ACTIVE_SESSION_LIMIT {
-        return Err(Failure::Failed);
+    // The number of accounts limits the sessions of all of them together.
+    let own = browsers
+        .sessions
+        .iter()
+        .filter(|(_, open)| open.user.id == session.user.id);
+    if own.clone().count() >= ACCOUNT_SESSION_LIMIT {
+        let oldest = own
+            .min_by_key(|(_, open)| open.opened)
+            .map(|(id, _)| id.clone());
+        if let Some(oldest) = oldest {
+            browsers.sessions.remove(&oldest);
+        }
     }
     browsers.sessions.insert(id.clone(), session);
     Ok(workos.redirect("/", &id, lifetime))
@@ -476,7 +460,9 @@ impl WorkOs {
             } else {
                 name
             }
-            .to_owned(),
+            .chars()
+            .take(NAME_CHARS)
+            .collect(),
             collections: self.collections.clone(),
         };
         self.storage

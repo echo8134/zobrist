@@ -57,6 +57,7 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
             response["authentication_method"] = json!("MagicAuth");
             response["user"]["first_name"] = json!(null);
         }
+        "Long" => response["user"]["first_name"] = json!("é".repeat(100_000)),
         "Unverified" => {
             response["authentication_method"] = json!("Password");
             response["user"]["email_verified"] = json!(false);
@@ -706,6 +707,36 @@ async fn a_fifth_sign_in_replaces_only_the_oldest_session_of_the_same_account() 
     for browser in browsers[1..].iter().chain([&fifth, &other]) {
         preview.api(browser.get("/api/me"), StatusCode::OK).await;
     }
+}
+
+#[tokio::test]
+async fn any_number_of_approved_accounts_leaves_room_for_the_next_one() {
+    let mut preview = Preview::google(json!({"clientId":"client_preview"}));
+    let path = preview.directory.path().join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["signUp"] = json!("open");
+    config["storage"] = json!({"totalBytes":0,"accountBytes":0});
+    fs::write(&path, config.to_string()).unwrap();
+    preview.app = router(&path, None).unwrap();
+    let mut browsers = Vec::new();
+    for member in 0..33 {
+        for _ in 0..4 {
+            browsers.push(preview.login(&format!("Member{member}")).await);
+        }
+    }
+    browsers.push(preview.login("One").await);
+    for browser in &browsers {
+        let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+        assert_eq!(profile["state"], "active");
+    }
+}
+
+#[tokio::test]
+async fn a_long_name_is_cut_to_200_characters() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let browser = preview.login("Long").await;
+    let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(profile["name"], "é".repeat(200));
 }
 
 #[tokio::test]
