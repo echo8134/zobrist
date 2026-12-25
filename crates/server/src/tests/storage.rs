@@ -30,7 +30,7 @@ impl Preview {
         self.app = router(&path, None).unwrap();
     }
 
-    pub(super) async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
+    async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
         let request = Request::put(format!("{ACCOUNTS}/{id}"))
             .header(header::AUTHORIZATION, format!("Bearer {}", self.alice))
             .header(header::CONTENT_TYPE, "application/json")

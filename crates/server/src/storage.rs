@@ -11,11 +11,11 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 const RECORD: &str = "account.json";
-/// The folder of an account that holds its feedback, which does not count as used storage.
-pub(super) const FEEDBACK: &str = "feedback";
 const MAX_WAITING: usize = 100;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
 const BLOCK: u64 = 4096;
+/// The folder of an account that holds its feedback, which does not count as used storage.
+pub(super) const FEEDBACK: &str = "feedback";
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -171,8 +171,12 @@ async fn an_account_that_waits_or_is_blocked_sends_no_feedback() {
         .body(Body::from(message("Hello").to_string()))
         .unwrap();
     preview.api(anonymous, StatusCode::UNAUTHORIZED).await;
-    let blocked = json!({"state":"blocked","storageBytes":0});
-    preview.decide("bob", &blocked, StatusCode::OK).await;
+    let block = Request::put("/api/admin/accounts/bob")
+        .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"state":"blocked","storageBytes":0}"#))
+        .unwrap();
+    preview.api(block, StatusCode::OK).await;
     assert_eq!(
         preview
             .api(
