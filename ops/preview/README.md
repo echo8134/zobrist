@@ -146,6 +146,11 @@ nothing. Changes need no restart.
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
 changes with `{"tier":"plus"}`. It is only a label that the player sees.
 
+`POST /api/admin/accounts` with `{"email":"new@example.org","storageBytes":1073741824}`
+creates an account for somebody who has not signed up yet. It is active as soon as
+they sign up with this address. Until then, `DELETE
+/api/admin/accounts/invited/new@example.org` removes it again.
+
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
 account and does not count towards the storage limit. An administrator reads all
