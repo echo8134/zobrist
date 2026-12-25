@@ -80,6 +80,7 @@ type Part = ReactElement<{
   run?: () => void;
   entries?: { name?: string; run?: () => void }[];
   picture?: { place: number[] };
+  edit?: (intent: object) => void;
   focused?: boolean;
   panel?: { content: ReactNode };
   active?: boolean;
@@ -348,6 +349,21 @@ test("a refused save says so between the title and the board", async () => {
     "Your storage is full. This version was not saved.",
     "board",
   ]);
+});
+
+test("a refused comment says how to reach its field while Cloud covers it", async () => {
+  editor = { title: "Mine", pgn: "1. d4 *", pendingComment: "Try }" };
+  await settle();
+  editAnalysis.mockRejectedValueOnce(new ApiError(422, "Remove the }."));
+  workspace()?.edit?.({ type: "SetComment", text: "Try }" });
+  await settle();
+  expect(alerts()).toEqual(["Remove the }."]);
+  await clickCloud();
+  expect(alerts()).toEqual([
+    "Remove the }. Close Cloud to change your comment.",
+  ]);
+  await clickCloud();
+  expect(alerts()).toEqual(["Remove the }."]);
 });
 
 test("a saved analysis that cannot open says so in the list and leaves the draft alone", async () => {

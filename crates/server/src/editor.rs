@@ -34,6 +34,14 @@ const REFUSED: ApiError = ApiError(
     StatusCode::UNPROCESSABLE_ENTITY,
     "This edit cannot be applied to the game.",
 );
+const COMMENT_WITH_BRACE: ApiError = ApiError(
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "Your comment contains }, which PGN cannot store. Remove it to go on.",
+);
+const UNWRITABLE_COMMENT: ApiError = ApiError(
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "Your comment is too long or contains text that PGN cannot store. Change it to go on.",
+);
 const TOO_LARGE: ApiError = ApiError(StatusCode::PAYLOAD_TOO_LARGE, "Analysis too large.");
 const FAILED: ApiError = ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Cannot edit the game.");
 
@@ -214,7 +222,8 @@ fn answer(request: EditorRequest) -> Result<Answer, ApiError> {
     }
     let mut editor = GameEditor::new(read_game(&pgn).ok_or(INVALID_GAME)?);
     editor.go_to(Place(place)).map_err(|NoSuchPlace| REFUSED)?;
-    action.apply(&mut editor).ok_or(REFUSED)?;
+    let refusal = action.refusal();
+    action.apply(&mut editor).ok_or(refusal)?;
     // Selecting or replaying a move keeps the player's bytes. Only an edit rewrites them.
     if editor.edit_revision() > 0 {
         pgn = write_game(editor.game()).ok_or(REFUSED)?;
@@ -278,6 +287,18 @@ fn notation_fits(game: &Game) -> bool {
 }
 
 impl Action {
+    /// What the player reads when the editor refuses the action.
+    fn refusal(&self) -> ApiError {
+        let Self::SetComment { text } = self else {
+            return REFUSED;
+        };
+        if text.contains('}') {
+            COMMENT_WITH_BRACE
+        } else {
+            UNWRITABLE_COMMENT
+        }
+    }
+
     /// Returns nothing when the editor refuses the action.
     fn apply(self, editor: &mut GameEditor) -> Option<()> {
         match self {

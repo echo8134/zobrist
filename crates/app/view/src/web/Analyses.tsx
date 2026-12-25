@@ -1087,7 +1087,14 @@ export function Analyses({
                   {editor.pendingComment}
                 </p>
               )}
-              {error && <p role="alert">{error}</p>}
+              {error && (
+                <p role="alert">
+                  {error}
+                  {showsCloud &&
+                    editor.pendingComment !== undefined &&
+                    " Close Cloud to change your comment."}
+                </p>
+              )}
               {editor.conflict && (
                 <p role="alert">
                   A newer version exists. {editor.conflict} Save a copy or
