@@ -680,6 +680,26 @@ test("a phone held sideways brings the engine panel into view although it is wid
   expect(seen).toEqual(['[aria-label="Engine analysis"]']);
 });
 
+test("on a phone a refused comment brings its message into view, and again when it holds back a move", async () => {
+  openWindow(390);
+  const seen: string[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+  Object.assign(document, {
+    querySelector: (selector: string) => ({
+      scrollIntoView: () => seen.push(selector),
+    }),
+  });
+  editor = { title: "Mine", pgn: "1. d4 *", pendingComment: "Try }" };
+  await settle();
+  editAnalysis.mockRejectedValueOnce(new ApiError(422, "Remove the }."));
+  workspace()?.edit?.({ type: "SetComment", text: "Try }" });
+  await settle();
+  expect(seen).toEqual([".alerts"]);
+  workspace()?.edit?.({ type: "GoTo", place: [] });
+  await settle();
+  expect(seen).toEqual([".alerts", ".alerts"]);
+});
+
 test("in a wide window Engine opens its panel without scrolling", async () => {
   const frame = vi.fn();
   vi.stubGlobal("requestAnimationFrame", frame);
