@@ -3,6 +3,7 @@ mod analyses;
 mod anonymous;
 mod cases;
 mod deletion;
+mod deletion_list;
 mod diagnostics;
 mod downloads;
 mod editor;

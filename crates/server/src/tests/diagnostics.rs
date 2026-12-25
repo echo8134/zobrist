@@ -178,7 +178,7 @@ async fn a_failed_first_save_gets_its_own_classification() {
     let diagnostics = private_folder();
     let mut preview = Preview::new();
     preview.diagnose(diagnostics.path(), Reports::default());
-    fs::write(preview.directory.path().join("config.json.analyses"), b"").unwrap();
+    fs::write(preview.alice_folder(), b"").unwrap();
     let draft = json!({"title":"Alapin","pgn":PGN});
     let answer = preview
         .api(

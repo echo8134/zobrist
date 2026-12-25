@@ -34,12 +34,12 @@ impl Preview {
         response["id"].as_str().unwrap().to_owned()
     }
 
+    pub(super) fn alice_folder(&self) -> PathBuf {
+        self.accounts().join(hex::encode(Sha256::digest("alice")))
+    }
+
     pub(super) fn alice_analysis(&self, id: &str) -> PathBuf {
-        self.directory
-            .path()
-            .join("config.json.analyses")
-            .join(hex::encode(Sha256::digest("alice")))
-            .join(id)
+        self.alice_folder().join(id)
     }
 }
 
@@ -412,13 +412,7 @@ async fn invalid_input_does_not_create_history() {
         preview.get(LIST, &preview.alice, StatusCode::OK).await,
         json!({"items":[]})
     );
-    assert!(
-        !preview
-            .directory
-            .path()
-            .join("config.json.analyses")
-            .exists()
-    );
+    assert!(!preview.alice_folder().exists());
     let uri = format!("{LIST}/{}", preview.create_analysis().await);
     let invalid = json!({"title":"Study","version":1,"pgn":"1. e4 e5 *\n1. Nf3 Nc6 *"});
     preview

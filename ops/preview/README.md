@@ -149,10 +149,10 @@ training results, its feedback, its engine hours and the entries of what it used
 log then names only its ID. If a step fails, for example because `engine.json` is
 damaged, the account stays and can be deleted again. Its files lie in
 `preview.json.analyses/deleted` until they are gone, and what is left there after a
-stop goes at the next start. Older backups keep what they have, so if you put one
-back, delete the account again. An account in `users` has to leave the configuration
-first, because the next start would give it access again. The person stays known to
-the sign-in service, so they can sign up anew.
+stop goes at the next start. Older backups keep what they have, until you put one
+back and [repeat the deletions](#deletions-after-a-restore). An account in `users`
+has to leave the configuration first, because the next start would give it access
+again. The person stays known to the sign-in service, so they can sign up anew.
 
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
 changes with `{"tier":"plus"}`. An administrator sets what the plans include, and
@@ -453,7 +453,7 @@ verified root certificate. Stop with Ctrl+C. Never bypass certificate verificati
 
 3. Check each exit status before continuing. The archive contains the full
    configuration, references and all owners and versions under
-   `preview.json.analyses/`. It is plaintext. SHA-256 detects accidental damage.
+   `preview.json.analyses/`, but not the key of the list of deletions. It is plaintext. SHA-256 detects accidental damage.
    Only restore trusted sets, since someone able to replace both files could
    also replace the checksum. Never use a partial destination. Retain multiple
    generations and an independently protected off-host copy. Start with daily
@@ -465,7 +465,7 @@ verified root certificate. Stop with Ctrl+C. Never bypass certificate verificati
    In a separate copy of the unit replace **every** occurrence of
    `/var/lib/zobrist` with `/srv/recovery/trial-001`. This updates
    `RequiresMountsFor`, `ExecStart` and `ReadWritePaths` together. Keep Sentry
-   unset. Verify and start only that test unit. Check allowed and denied reads,
+   unset. Repeat the deletions as below, then verify and start only that test unit. Check allowed and denied reads,
    older versions and a new synthetic save, then stop the test unit.
    Repeat periodically on separate media and measure recovery time.
 5. For a move, freeze writes and take a final backup. Restore a fresh copy at the
@@ -474,6 +474,46 @@ verified root certificate. Stop with Ctrl+C. Never bypass certificate verificati
    restarting the untouched source. After new writes, preserve the target state
    and reconcile it before switching back. Never run two writers. Reissue TLS
    material for a new host and review client trust separately.
+
+### Deletions after a restore
+
+A backup still has what players and administrators deleted later. The server keeps a
+list of these deletions in `preview.json.analyses/deletions.jsonl` for 35 days. Fetch
+it often, for example every 15 minutes, and keep the newest one apart from the
+backups. It names accounts only by the SHA-256 of their ID.
+
+`snapshot.py restore` puts an empty file `restored` into `preview.json.analyses/`. If
+you restore in another way, create it yourself before anything starts. The server
+refuses to start with it. While it is stopped, repeat the deletions as its account:
+
+```sh
+/opt/zobrist/zobrist-server --config /srv/recovery/trial-001/preview.json \
+  --repeat-deletions /mnt/backup/deletions.jsonl
+```
+
+The call prints how many accounts and training results it deleted, such as
+`{"accounts":1,"training":0}`, puts the list in place and removes `restored`. If it
+stops before that, run it again. For a move, use the list in the backup itself.
+
+A copy older than 35 days can lack deletions that the list does not have any more. The
+call then changes nothing and names their numbers. What they deleted stays in the copy
+if you go on with `--without FIRST-LAST`.
+
+The server signs the list after each deletion and once an hour. The first line has its
+public key, `next` for the number of the next entry and the time. To notice a list that
+somebody changed, write the key down once, compare it, and check the signature in the
+last line over everything before it:
+
+```sh
+head -n -1 deletions.jsonl > content
+tail -n 1 deletions.jsonl | cut -d '"' -f 4 | xxd -r -p > signature
+(printf '302a300506032b6570032100' && head -n 1 deletions.jsonl | cut -d '"' -f 6) \
+  | xxd -r -p > key
+openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey key -in content -sigfile signature
+```
+
+The private key lies in `deletions.key`. Leave it out of every backup. The server makes
+a new one after a restore, so its public key changes then.
 
 ## Before any remote access
 

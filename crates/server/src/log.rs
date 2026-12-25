@@ -21,6 +21,7 @@ use tokio::task::spawn_blocking;
 
 use crate::ApiError;
 use crate::administration::authorize;
+use crate::restored::Repeated;
 use crate::storage::{Person, PlanLimits, Storage, Tier, is_false};
 
 const DAY: u64 = 24 * 60 * 60;
@@ -69,6 +70,7 @@ pub(super) enum Event {
         account: String,
     },
     LimitsChanged(PlanLimits),
+    DeletionsRepeated(Repeated),
     EmailsOn {
         to: String,
     },
@@ -98,6 +100,7 @@ impl Entry {
             Event::SignedUp
             | Event::SignedIn
             | Event::LimitsChanged(_)
+            | Event::DeletionsRepeated(_)
             | Event::EmailsOn { .. }
             | Event::EmailsOff => None,
         };
