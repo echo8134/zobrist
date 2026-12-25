@@ -50,6 +50,15 @@ export function waitingResults(owner: string, storage: Storage): Waiting {
   };
 }
 
+/**
+ * The account knows a puzzle by its position. An entry there never changes again, so the name and the
+ * rating on Lichess, which only this browser keeps, do not go along.
+ */
+function forAccount({ id, body }: TrainingResult): TrainingResult {
+  const { lichess, ...rest } = body as { lichess?: unknown };
+  return { id, body: rest };
+}
+
 function newId() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return btoa(String.fromCharCode(...bytes))
@@ -108,7 +117,7 @@ export function trainingResults(
         .filter((id) => !refused.has(id))
         .slice(0, entriesAtATime)
         .flatMap((id) => known.get(id) ?? []);
-      const news = await api.syncTraining(marker, sent);
+      const news = await api.syncTraining(marker, sent.map(forAccount));
       if (news.restart === "forget") forget();
       if (news.restart) listed = new Set();
       marker = news.marker;
