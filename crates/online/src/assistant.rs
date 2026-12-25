@@ -3,17 +3,22 @@
 //! An answer can take minutes, so these requests do not wait for the chess sites, and the chess
 //! sites do not wait for them.
 
-use std::io::{BufRead, BufReader, Read as _};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::io::{self, BufRead, BufReader, Read};
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::ACCEPT;
+use reqwest::{Client, RequestBuilder, Response};
 use serde_json::{Value, json};
+use tokio::runtime::Runtime;
 
 use super::{REQUEST_TIMEOUT, origin};
 
 const ANSWER_TIMEOUT: Duration = Duration::from_mins(15);
+/// How long a stop can go unnoticed while the provider is silent.
+const STOP_CHECK: Duration = Duration::from_millis(100);
 const MAX_ANSWER_BYTES: u64 = 16 << 20;
 const MAX_LIST_BYTES: u64 = 4 << 20;
 const MAX_ERROR_BYTES: u64 = 64 << 10;
@@ -126,17 +131,18 @@ pub fn list_assistant_models(
         AssistantProvider::Anthropic => "/v1/models?limit=1000",
         AssistantProvider::OpenAi => "/v1/models",
     };
-    let client = client()?;
-    let request = client.get(format!("{}{path}", host(provider)?));
-    let response = send(request.timeout(REQUEST_TIMEOUT), provider, key)?;
+    let runtime = runtime()?;
+    let request = client()?.get(format!("{}{path}", host(provider)?));
+    let request = request.timeout(REQUEST_TIMEOUT);
+    let response = send(&runtime, request, provider, key, &|| false)?;
     let list: Value = serde_json::from_reader(response.take(MAX_LIST_BYTES))
         .map_err(|_| AssistantError::Interrupted)?;
     Ok(read_models(provider, &list))
 }
 
 /// Asks the model and hands over its answer piece by piece, until it is complete or
-/// `on_text` breaks off. While the model thinks, `on_text` gets empty text, so that a player who
-/// stops then does not pay for the rest.
+/// `on_text` breaks off, which closes the connection. While the provider is silent, `on_text`
+/// gets empty text, so that a player who stops then does not pay for the rest.
 pub fn ask_assistant(
     provider: AssistantProvider,
     key: &ApiKey,
@@ -144,23 +150,32 @@ pub fn ask_assistant(
     instructions: &str,
     earlier: &[AnsweredQuestion<'_>],
     question: &str,
-    on_text: impl FnMut(&str) -> ControlFlow<()>,
+    mut on_text: impl FnMut(&str) -> ControlFlow<()>,
 ) -> Result<(), AssistantError> {
+    let broken_off = Cell::new(false);
+    let on_text = RefCell::new(|text: &str| {
+        let flow = on_text(text);
+        broken_off.set(flow.is_break());
+        flow
+    });
+    let stopped = || on_text.borrow_mut()("").is_break();
     let (path, body) = question_body(provider, model, instructions, earlier, question);
-    let client = client()?;
-    let request = client
+    let runtime = runtime()?;
+    let request = client()?
         .post(format!("{}{path}", host(provider)?))
         .timeout(ANSWER_TIMEOUT)
         .header(ACCEPT, "text/event-stream")
         .header("content-type", "application/json")
         .body(body.to_string());
-    let response = send(request, provider, key)?;
-    read_answer(
-        provider,
-        key,
-        BufReader::new(response.take(MAX_ANSWER_BYTES)),
-        on_text,
-    )
+    let end = send(&runtime, request, provider, key, &stopped).and_then(|response| {
+        read_answer(
+            provider,
+            key,
+            BufReader::new(response.take(MAX_ANSWER_BYTES)),
+            |text| on_text.borrow_mut()(text),
+        )
+    });
+    if broken_off.get() { Ok(()) } else { end }
 }
 
 fn host(provider: AssistantProvider) -> Result<String, AssistantError> {
@@ -183,19 +198,76 @@ fn client() -> Result<Client, AssistantError> {
     client.build().map_err(|_| AssistantError::Unreachable)
 }
 
-fn send(
+/// Drives one request. The blocking client could not leave a request before the provider sends
+/// something.
+fn runtime() -> Result<Runtime, AssistantError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| AssistantError::Unreachable)
+}
+
+/// Waits for the next step of a request, but not beyond a stop.
+fn wait<T>(
+    runtime: &Runtime,
+    stopped: &impl Fn() -> bool,
+    step: impl Future<Output = reqwest::Result<T>>,
+) -> io::Result<T> {
+    runtime.block_on(async {
+        let mut step = std::pin::pin!(step);
+        loop {
+            match tokio::time::timeout(STOP_CHECK, step.as_mut()).await {
+                Ok(result) => return result.map_err(io::Error::other),
+                Err(_) if stopped() => return Err(io::Error::other("Stopped.")),
+                Err(_) => {}
+            }
+        }
+    })
+}
+
+/// The body of a response, readable until the player stops.
+struct Body<'a, S> {
+    runtime: &'a Runtime,
+    stopped: &'a S,
+    response: Response,
+    arrived: VecDeque<u8>,
+}
+
+impl<S: Fn() -> bool> Read for Body<'_, S> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        while self.arrived.is_empty() {
+            match wait(self.runtime, self.stopped, self.response.chunk())? {
+                Some(piece) => self.arrived.extend(piece),
+                None => break,
+            }
+        }
+        self.arrived.read(buffer)
+    }
+}
+
+fn send<'a, S: Fn() -> bool>(
+    runtime: &'a Runtime,
     request: RequestBuilder,
     provider: AssistantProvider,
     key: &ApiKey,
-) -> Result<Response, AssistantError> {
+    stopped: &'a S,
+) -> Result<Body<'a, S>, AssistantError> {
     let request = match provider {
         AssistantProvider::Anthropic => request
             .header("anthropic-version", ANTHROPIC_VERSION)
             .header("x-api-key", key.secret()),
         AssistantProvider::OpenAi => request.bearer_auth(key.secret()),
     };
-    let response = request.send().map_err(|_| AssistantError::Unreachable)?;
+    // The request starts its clock right away, which only works inside the runtime.
+    let response = wait(runtime, stopped, async { request.send().await })
+        .map_err(|_| AssistantError::Unreachable)?;
     let status = response.status();
+    let response = Body {
+        runtime,
+        stopped,
+        response,
+        arrived: VecDeque::new(),
+    };
     if status.is_success() {
         return Ok(response);
     }
@@ -635,5 +707,89 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
                     "instructions": "Be brief.", "input": messages})
             )
         );
+    }
+
+    // Without this feature, a build cannot reach a provider that stands in for the real ones.
+    #[cfg(feature = "fixture")]
+    mod provider {
+        use std::io::Write as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::process::Command;
+
+        use super::*;
+
+        const CHILD: &str = "ZOBRIST_ASSISTANT_TEST_CHILD";
+
+        type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+        /// Asks a provider that sends `start` and then nothing more, and stops at the second sign
+        /// of life. Fails unless the connection closes long before the answer would time out.
+        fn stop_after(start: &[u8]) -> TestResult {
+            if std::env::var_os(CHILD).is_some() {
+                let mut heard = 0;
+                let end = ask_assistant(
+                    AssistantProvider::OpenAi,
+                    &key(),
+                    "m",
+                    "Be brief.",
+                    &[],
+                    "What is a pin?",
+                    |text| {
+                        assert_eq!(text, "");
+                        heard += 1;
+                        if heard < 2 {
+                            ControlFlow::Continue(())
+                        } else {
+                            ControlFlow::Break(())
+                        }
+                    },
+                );
+                assert_eq!((heard, end), (2, Ok(())));
+                return Ok(());
+            }
+            // Only the child uses the fixture port, so concurrent tests keep their own origin.
+            let provider = TcpListener::bind(("127.0.0.1", 0))?;
+            let port = provider.local_addr()?.port();
+            let thread = std::thread::current();
+            let test_name = thread.name().ok_or("Missing test name")?;
+            let mut child = Command::new(std::env::current_exe()?)
+                .args(["--exact", test_name])
+                .env(CHILD, "1")
+                .env("ZOBRIST_TEST_EXPORT_PORT", port.to_string())
+                .spawn()?;
+            let (mut connection, _) = provider.accept()?;
+            let closed = closes_after(&mut connection, start);
+            drop(connection);
+            let status = child.wait()?;
+            closed?;
+            assert!(status.success());
+            Ok(())
+        }
+
+        fn closes_after(connection: &mut TcpStream, start: &[u8]) -> TestResult {
+            let mut request = Vec::new();
+            while !request.ends_with(b"}") {
+                let mut piece = [0; 4096];
+                let length = connection.read(&mut piece)?;
+                request.extend_from_slice(&piece[..length]);
+            }
+            connection.write_all(start)?;
+            connection.set_read_timeout(Some(Duration::from_secs(10)))?;
+            assert_eq!(connection.read(&mut [0; 1])?, 0, "more than one request");
+            Ok(())
+        }
+
+        #[test]
+        fn a_stop_closes_the_connection_while_the_model_thinks_in_silence() -> TestResult {
+            stop_after(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+                data: {\"type\":\"response.created\"}\n\n",
+            )
+        }
+
+        #[test]
+        fn a_stop_closes_the_connection_before_the_provider_has_answered() -> TestResult {
+            stop_after(b"")
+        }
     }
 }

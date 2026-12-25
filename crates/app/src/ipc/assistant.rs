@@ -224,8 +224,8 @@ impl AssistantState {
                 self.conversation().connect(provider, key, saved, models);
             }
             AssistantAction::Disconnect { provider } => {
-                keys.remove(provider.secret())?;
-                self.conversation().disconnect(provider);
+                let removed = keys.remove(provider.secret());
+                self.conversation().disconnect(provider, removed)?;
             }
             AssistantAction::Choose { provider, model } => {
                 self.conversation().choose(provider, &model, directory)?;
@@ -358,11 +358,25 @@ impl Conversation {
         );
     }
 
-    fn disconnect(&mut self, provider: AssistantProvider) {
+    /// A key that the key store keeps stays until it is gone there, or it would come back with
+    /// the next start.
+    fn disconnect(
+        &mut self,
+        provider: AssistantProvider,
+        removed: io::Result<()>,
+    ) -> io::Result<()> {
+        let unsaved = self
+            .connections
+            .get(&provider)
+            .is_some_and(|connection| !connection.saved);
+        if !unsaved {
+            removed?;
+        }
         self.connections.remove(&provider);
         if self.chosen().is_none() {
             self.stop();
         }
+        Ok(())
     }
 
     fn choose(
@@ -630,6 +644,37 @@ mod tests {
                 .unwrap()["connections"],
             json!([])
         );
+    }
+
+    #[test]
+    fn a_locked_key_store_holds_back_only_the_removal_of_a_key_that_it_keeps() {
+        let computer = computer(true);
+        let store = computer.store.as_ref().unwrap();
+        let entry = store.build("zobrist-test", "Anthropic API key", None);
+        let entry = entry.unwrap();
+        let entry: &keyring_core::mock::Cred = entry.as_any().downcast_ref().unwrap();
+        // The next access fails.
+        let lock_store = || entry.set_error(keyring_core::Error::NoStorageAccess("locked".into()));
+        let disconnect = json!({"type": "Disconnect", "provider": "Anthropic"});
+
+        let app = computer.start();
+        computer.ask(&app, &json!({"type": "State"})).unwrap();
+        lock_store();
+        computer.connect(&app);
+        lock_store();
+        assert_eq!(
+            computer.ask(&app, &disconnect).unwrap()["connections"],
+            json!([])
+        );
+
+        computer.connect(&app);
+        lock_store();
+        assert_eq!(
+            computer.ask(&app, &disconnect).unwrap_err(),
+            "Zobrist could not delete from the key store of this computer. Unlock the key store and try again."
+        );
+        let state = computer.ask(&app, &json!({"type": "State"})).unwrap();
+        assert_eq!(state["connections"][0]["saved"], json!(true));
     }
 
     #[test]
