@@ -16,6 +16,7 @@ const kinds = {
     "deleted",
     "deletionsRepeated",
   ],
+  Feedback: ["feedbackDeleted"],
   Email: ["emailsOn", "emailsOff"],
 } satisfies Record<string, LogEntry["kind"][]>;
 
@@ -45,6 +46,8 @@ function described(entry: LogEntry, name: (id: string) => string) {
       const count = entry.accounts + entry.training;
       return `repeated ${count} ${count === 1 ? "deletion" : "deletions"} after a backup was restored`;
     }
+    case "feedbackDeleted":
+      return `deleted a message without a name from case ${entry.case}`;
     case "emailsOn":
       return `turned on emails to ${entry.to}`;
     case "emailsOff":

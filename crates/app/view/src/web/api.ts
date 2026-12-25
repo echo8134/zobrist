@@ -89,6 +89,7 @@ export type LogEntry = {
   | { kind: "tierChanged"; account: string; tier: Tier }
   | { kind: "invited"; email: string; storageBytes: number }
   | { kind: "uninvited"; email: string }
+  | { kind: "feedbackDeleted"; case: number }
   | { kind: "emailsOn"; to: string }
 );
 export type LogPage = {
@@ -356,6 +357,11 @@ export function client(
         : request<CasePage>(`admin/cases/${number}/messages/${id}`, {
             method: "PUT",
           }),
+    /** Only for a message without a name. */
+    deleteMessage: (number: number, id: string) =>
+      request<CasePage>(`admin/cases/${number}/messages/${id}`, {
+        method: "DELETE",
+      }),
     destination: (signal?: AbortSignal) =>
       request<Destination>("admin/email", { signal: signal ?? null }),
     sendEmails: (to: string, key: string) =>

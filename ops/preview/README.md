@@ -190,7 +190,8 @@ Each message starts a case with the next number. An administrator reads all case
 notes lie in `preview.json.analyses/cases`. When a case loses its last message, its
 notes move along, or go if the account was deleted. Notes in a case that others share
 stay, with a line that asks to remove what they say about the deleted player. While a
-message is damaged, all notes stay.
+message is damaged, all notes stay. `DELETE /api/admin/cases/1/messages/ID` deletes a
+message without a name, and the notes too if it was the last one of the case.
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
 about accounts and changes of the email settings. The entries lie in

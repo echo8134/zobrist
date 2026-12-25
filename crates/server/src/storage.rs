@@ -404,7 +404,7 @@ impl Storage {
         Ok(())
     }
 
-    fn writing(&self) -> MutexGuard<'_, ()> {
+    pub(super) fn writing(&self) -> MutexGuard<'_, ()> {
         self.0
             .writing
             .lock()
@@ -490,8 +490,8 @@ impl Storage {
         email: &str,
         now: SignedUp,
     ) -> io::Result<()> {
-        let counted = used(&self.folder(id))?;
         let _writing = self.writing();
+        let counted = used(&self.folder(id))?;
         let accounts = self.accounts();
         let free = self.free(&accounts);
         let email_key = email.to_ascii_lowercase();
