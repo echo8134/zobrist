@@ -33,6 +33,7 @@ import {
   gameEntries,
   gamesFor,
 } from "../../controls/GameRows";
+import { firstPage, noFilters } from "../../controls/gameQuery";
 import type { MenuGroup } from "../../controls/Menu";
 import { PrintGames } from "../../controls/PrintGames";
 import type { CollectionCard } from "../../generated/CollectionCard";
@@ -42,12 +43,7 @@ import type { OpeningLine } from "../../generated/OpeningLine";
 import type { Side } from "../../generated/Side";
 import { errorText } from "../../ipc";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
-import {
-  activeFilters,
-  FilterBar,
-  FilterGames,
-  noFilters,
-} from "./FilterGames";
+import { activeFilters, FilterBar, FilterGames } from "./FilterGames";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
 import { isRepertoireFor } from "./Library";
 import { type Prepared, PreparePlayer, withoutNames } from "./PreparePlayer";
@@ -66,12 +62,6 @@ const sortedColumns: Partial<Record<GameColumn, DatabaseGameColumn>> = {
   result: "Result",
   date: "Date",
   event: "Event",
-};
-export const firstPage: DatabaseGameQuery = {
-  ...noFilters,
-  sort: "Number",
-  descending: false,
-  page: 1,
 };
 export const pageSize = 100;
 

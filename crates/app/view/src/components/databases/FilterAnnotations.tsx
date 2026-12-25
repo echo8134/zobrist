@@ -5,12 +5,6 @@ import styles from "./FilterGames.module.css";
 
 const { choices, wide } = styles;
 
-export const noAnnotations: AnnotationFilters = {
-  text: "",
-  kinds: [],
-  symbols: [],
-};
-
 const kindNames: [AnnotationKind, string][] = [
   ["Comments", "Comments"],
   ["Variations", "Variations"],

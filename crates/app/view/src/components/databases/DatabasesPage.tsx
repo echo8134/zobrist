@@ -10,6 +10,8 @@ import type {
 } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import documentStyles from "../../controls/DocumentPage.module.css";
+import { firstPage } from "../../controls/gameQuery";
+import { PgnProgress } from "../../controls/PgnProgress";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionTag } from "../../generated/CollectionTag";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
@@ -27,12 +29,7 @@ import type { Side } from "../../generated/Side";
 import type { TagEdit } from "../../generated/TagEdit";
 import { ask, errorText } from "../../ipc";
 import { ChessBaseImport, type Choice } from "./ChessBaseImport";
-import {
-  DatabaseBar,
-  DatabaseGames,
-  firstPage,
-  pageSize,
-} from "./DatabaseGames";
+import { DatabaseBar, DatabaseGames, pageSize } from "./DatabaseGames";
 import page from "./DatabasesPage.module.css";
 import { activeFilters } from "./FilterGames";
 import {
@@ -44,7 +41,6 @@ import {
   Library,
 } from "./Library";
 import { useLichessStudies } from "./LichessStudies";
-import { PgnProgress } from "./PgnProgress";
 import { RepertoireTraining } from "./RepertoireTraining";
 
 const { refresh: pageRefresh } = page;

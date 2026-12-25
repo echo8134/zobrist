@@ -13,8 +13,10 @@ use crate::ipc::{AccountConnection, CloudState, SharedGames, ZobristAccount};
     reason = "Without its window the app has no other way to report a failure than the system log"
 )]
 fn start() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(crate::ipc::picked_files::plugin());
+    builder
         .manage(AccountConnection::default())
         .manage(ZobristAccount::from_environment())
         .manage(CloudState::new(None))

@@ -21,6 +21,7 @@ import {
 import { type App, FaceIdentity, type Game } from "../../component";
 import { GamePreview } from "../../controls/GamePreview";
 import { GameLine } from "../../controls/GameRows";
+import { firstPage } from "../../controls/gameQuery";
 import { ReferenceGame, referenceResult } from "../../controls/ReferenceGame";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
 import type { DatabaseComparisonAnswer } from "../../generated/DatabaseComparisonAnswer";
@@ -30,7 +31,7 @@ import { errorText } from "../../ipc";
 import { CloudChoices } from "./CloudPane";
 import styles from "./Comparison.module.css";
 import { Choices } from "./DatabaseChoices";
-import { DatabaseGames, firstPage, pageSize } from "./DatabaseGames";
+import { DatabaseGames, pageSize } from "./DatabaseGames";
 import {
   databaseCreated,
   openDatabaseGame,

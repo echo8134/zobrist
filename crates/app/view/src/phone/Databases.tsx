@@ -1,0 +1,306 @@
+import { ArrowLeft, FilePlus2 } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { firstPage } from "../controls/gameQuery";
+import { IconButton } from "../controls/IconButton";
+import { PgnProgress } from "../controls/PgnProgress";
+import type { DatabaseEntry } from "../generated/DatabaseEntry";
+import type { DatabaseImport } from "../generated/DatabaseImport";
+import type { Response } from "../generated/Response";
+import { ask, errorText } from "../ipc";
+import styles from "./Phone.module.css";
+
+const { page, bar, rows, row, detail, text, refusal, search, turning } = styles;
+
+type Listed = DatabaseEntry & {
+  /** None for a file that cannot be read. */
+  games: number | null;
+};
+type GamePage = Extract<Response, { type: "ListDatabaseGames" }>;
+
+const pageSize = 100;
+
+const counted = (count: number, one: string) =>
+  `${count.toLocaleString("en")} ${one}${count === 1 ? "" : "s"}`;
+
+/** The name of a database as the player reads it. */
+export const titleOf = (name: string) => name.replace(/\.zobrist$/i, "");
+
+/** What the player reads after an import. */
+export function importReport({
+  path,
+  games,
+  problems,
+  firstProblem,
+}: Pick<DatabaseImport, "path" | "games" | "problems" | "firstProblem">) {
+  const name = titleOf(path.slice(path.lastIndexOf("/") + 1));
+  const report = `Imported ${counted(games, "game")} into ${name}.`;
+  if (problems === 0) return report;
+  return `${report} ${counted(problems, "problem")}, the first in ${firstProblem}.`;
+}
+
+/** The databases of the phone. An import goes on while the player is back at the board. */
+export function useDatabases() {
+  const [databases, setDatabases] = useState<readonly Listed[]>();
+  const [choosing, setChoosing] = useState(false);
+  const [destination, setDestination] = useState<string>();
+  const [report, setReport] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+
+  const load = useCallback(async () => {
+    try {
+      const { entries } = await ask({ type: "ListDatabases" });
+      const paths = entries.map(({ path }) => path);
+      const { games } = await ask({ type: "CountGames", paths });
+      setDatabases(
+        entries.map((entry, index) => ({
+          ...entry,
+          games: games[index] ?? null,
+        })),
+      );
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }, []);
+
+  async function importPgn() {
+    setChoosing(true);
+    setReport(undefined);
+    setProblem(undefined);
+    try {
+      const { path: source } = await ask({ type: "PickDatabaseSource" });
+      if (!source) return;
+      const { path } = await ask({ type: "PickNewDatabasePath", source });
+      if (!path) return;
+      setDestination(path);
+      setReport(
+        importReport(
+          await ask({ type: "ImportDatabase", source, destination: path }),
+        ),
+      );
+      await load();
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setChoosing(false);
+      setDestination(undefined);
+    }
+  }
+  return {
+    databases,
+    busy: choosing,
+    destination,
+    report,
+    problem,
+    load,
+    importPgn,
+  };
+}
+
+function Page({
+  title,
+  back,
+  tools,
+  children,
+}: {
+  title: string;
+  back: () => void;
+  tools?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className={page} aria-label={title}>
+      <header className={bar}>
+        <IconButton name="Back" icon={ArrowLeft} onClick={back} />
+        <h1>{title}</h1>
+        {tools}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/** The list of all databases, where a PGN file becomes a new one. */
+export function DatabaseList({
+  state,
+  back,
+  open,
+}: {
+  state: ReturnType<typeof useDatabases>;
+  back: () => void;
+  open: (database: DatabaseEntry) => void;
+}) {
+  const { databases, busy, destination, report, problem, load } = state;
+  useEffect(() => void load(), [load]);
+  return (
+    <Page
+      title="Databases"
+      back={back}
+      tools={
+        <IconButton
+          name="Import PGN"
+          icon={FilePlus2}
+          disabled={busy}
+          onClick={() => void state.importPgn()}
+        />
+      }
+    >
+      {problem && (
+        <p className={`${text} ${refusal}`} role="alert">
+          {problem}
+        </p>
+      )}
+      {(report || busy) && (
+        <div className={text} role="status">
+          {report ?? (destination ? "Importing…" : "Opening the file…")}
+          {destination && <PgnProgress destination={destination} />}
+        </div>
+      )}
+      {databases?.length === 0 && !busy && (
+        <div className={text}>
+          <p>
+            There are no databases yet. Import a PGN file to make one. It stays
+            on this device.
+          </p>
+          <button
+            type="button"
+            className="actionButton mainButton"
+            onClick={() => void state.importPgn()}
+          >
+            Import PGN
+          </button>
+        </div>
+      )}
+      <ul className={rows}>
+        {databases?.map((database) => (
+          <li key={database.path}>
+            <button
+              type="button"
+              className={row}
+              disabled={database.games === null}
+              onClick={() => open(database)}
+            >
+              <span>{titleOf(database.name)}</span>
+              <span className={detail}>
+                {database.games === null
+                  ? "Cannot be read"
+                  : counted(database.games, "game")}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Page>
+  );
+}
+
+/** The games of one database. */
+export function GameList({
+  database,
+  back,
+  open,
+}: {
+  database: DatabaseEntry;
+  back: () => void;
+  open: (number: number) => void;
+}) {
+  const { path } = database;
+  const [player, setPlayer] = useState("");
+  const [number, setNumber] = useState(1);
+  const [answer, setAnswer] = useState<GamePage | string>();
+  useEffect(() => {
+    let current = true;
+    const show = (next: GamePage | string) => {
+      if (current) setAnswer(next);
+    };
+    const query = {
+      ...firstPage,
+      player: player.trim() || null,
+      page: number,
+    };
+    // Each search can read the whole database, so it waits until the player stops typing.
+    const timer = setTimeout(
+      () =>
+        ask({ type: "ListDatabaseGames", path, query }).then(show, (error) =>
+          show(errorText(error)),
+        ),
+      player ? 250 : 0,
+    );
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [path, player, number]);
+  const found = typeof answer === "string" ? undefined : answer;
+  const first = (number - 1) * pageSize + 1;
+  return (
+    <Page title={titleOf(database.name)} back={back}>
+      <input
+        type="search"
+        className={search}
+        aria-label="Find a player"
+        placeholder="Find a player"
+        value={player}
+        onChange={(event) => {
+          setPlayer(event.target.value);
+          setNumber(1);
+        }}
+      />
+      {typeof answer === "string" && (
+        <p className={`${text} ${refusal}`} role="alert">
+          {answer}
+        </p>
+      )}
+      {found?.total === 0 && (
+        <p className={text} role="status">
+          {player.trim() ? "No game matches." : "This database has no games."}
+        </p>
+      )}
+      <ul className={rows}>
+        {found?.rows.map((game) => (
+          <li key={game.number}>
+            <button
+              type="button"
+              className={row}
+              onClick={() => open(game.number)}
+            >
+              <span>
+                {game.white} – {game.black}
+              </span>
+              <span className={detail}>{game.result}</span>
+              <span className={detail}>
+                {[game.event, game.date]
+                  .filter((part) => /[^?.\s]/.test(part))
+                  .join(", ")}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {found && found.total > pageSize && (
+        <footer className={turning}>
+          <button
+            type="button"
+            className="actionButton"
+            disabled={number === 1}
+            onClick={() => setNumber(number - 1)}
+          >
+            Previous
+          </button>
+          <span>
+            {first.toLocaleString("en")}–
+            {(first + found.rows.length - 1).toLocaleString("en")} of{" "}
+            {found.total.toLocaleString("en")}
+          </span>
+          <button
+            type="button"
+            className="actionButton"
+            disabled={number * pageSize >= found.total}
+            onClick={() => setNumber(number + 1)}
+          >
+            Next
+          </button>
+        </footer>
+      )}
+    </Page>
+  );
+}

@@ -123,6 +123,10 @@ fn configured(directory: &Path) -> io::Result<Option<PathBuf>> {
 }
 
 fn documents(directory: &Path) -> Option<PathBuf> {
+    // No other app can reach the folder of an app on a phone, and it needs no permission.
+    if cfg!(mobile) {
+        return Some(directory.to_owned());
+    }
     // A test build must never create a folder in the player's Documents.
     if directory.file_name()? != NIGHTLY || cfg!(feature = "webdriver") {
         return None;

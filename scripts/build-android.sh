@@ -26,7 +26,7 @@ export "RANLIB_${target}_linux_android=$(echo "$NDK_HOME"/toolchains/llvm/prebui
   sed -i "s|listOf(\"tauri\", |listOf(\"$tauri\", |" "$(find "$project/buildSrc" -name BuildTask.kt)"
   # The app works offline, so it does not ask for the network.
   sed -i '/android.permission.INTERNET/d' "$project/app/src/main/AndroidManifest.xml"
-  cp android/MainActivity.kt "$(find "$project/app" -name MainActivity.kt)"
+  cp android/*.kt "$(dirname "$(find "$project/app" -name MainActivity.kt)")"
   node "$tauri" icon icons/icon.svg --output ../../target/phone-icons
   cp -r ../../target/phone-icons/android/. "$project/app/src/main/res/"
 
