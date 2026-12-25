@@ -30,6 +30,7 @@ function trainingServer() {
   let saving = true;
   let updated = false;
   let refused = 0;
+  let busy = 0;
   const entries: Entry[] = [];
   const deleteAll = () => {
     round += 1;
@@ -58,6 +59,10 @@ function trainingServer() {
     if (!updated && url?.startsWith("/api/sync")) {
       refused += 1;
       response.writeHead(404).end();
+      return;
+    }
+    if (busy && url === "/api/sync/training") {
+      response.writeHead(busy).end();
       return;
     }
     switch (`${method} ${url}`) {
@@ -98,6 +103,10 @@ function trainingServer() {
     deleteAll,
     /** How often an earlier server was asked for what it does not know. */
     refused: () => refused,
+    /** Answers with this status, or as usual again. */
+    beBusy(status: 408 | 429 | 0) {
+      busy = status;
+    },
     /** Until then the server is one from before the training results. */
     update() {
       updated = true;
@@ -250,8 +259,16 @@ describe("training results in the Zobrist account", () => {
         await expect(verdict(app)).toHaveText("");
         await expect(solvedBefore(app)).not.toBeDisplayed();
 
+        // The app sends a result again by itself when the server was busy.
+        server.beBusy(429);
         await solve(app);
-        await app.waitUntil(() => server.entries.length === 1);
+        await app.pause(5000);
+        expect(server.entries).toEqual([]);
+        await expect(app.$('[role="alert"]')).not.toExist();
+        server.beBusy(0);
+        await app.waitUntil(() => server.entries.length === 1, {
+          timeout: 15_000,
+        });
         await app.$("nav").$("aria/User").click();
         await remove(app).click();
         await account(app).$("button=Delete results").click();

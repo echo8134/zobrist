@@ -4,6 +4,7 @@
 //! server keeps a list of entries that it does not read. This module sends what the list lacks and
 //! takes over what other devices added.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -21,7 +22,7 @@ use zobrist_board::{PuzzleTry, TrainingEntry};
 use super::puzzles::PuzzleResults;
 use super::training::{Progress, Recall, now};
 use crate::ipc::Response;
-use crate::ipc::cloud::CloudAccess;
+use crate::ipc::cloud::{CloudAccess, CloudRefusal};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::workos::ZobristAccount;
 
@@ -383,6 +384,25 @@ pub struct TrainingAccount {
     bytes: u64,
 }
 
+/// Why results wait on this computer. They are sent again after a while.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+pub enum TrainingDelay {
+    /// The server was not reached.
+    Offline,
+    /// The server could not take the request now.
+    Busy,
+}
+
+impl TrainingDelay {
+    fn after(answer: Result<u16, CloudRefusal>) -> Option<Self> {
+        match answer {
+            Err(CloudRefusal::Offline) => Some(Self::Offline),
+            Ok(408 | 429 | 500..=599) => Some(Self::Busy),
+            _ => None,
+        }
+    }
+}
+
 const NOT_NOW: &str = "Your Zobrist account did not answer. Try again later.";
 
 /// A signed-in player with an account that is open.
@@ -391,11 +411,13 @@ struct Session<'a> {
     access: CloudAccess,
     /// Names the account in files and folders without telling its ID.
     name: String,
+    delay: &'a Cell<Option<TrainingDelay>>,
 }
 
 impl<'a> Session<'a> {
-    /// Nothing without a sign-in, a connection or an account that is open.
-    fn open(account: &'a ZobristAccount) -> Option<Self> {
+    /// Nothing without a sign-in, a connection or an account that is open. `delay` learns whether
+    /// a request can work later.
+    fn open(account: &'a ZobristAccount, delay: &'a Cell<Option<TrainingDelay>>) -> Option<Self> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Me {
@@ -407,6 +429,7 @@ impl<'a> Session<'a> {
             account,
             access: account.cloud_access().ok()?,
             name: String::new(),
+            delay,
         };
         let me: Me = session.send("GET", &["api", "me"], None::<()>)?;
         if let Some(expires) = me.expires_at {
@@ -431,7 +454,11 @@ impl<'a> Session<'a> {
             .map(|body| serde_json::to_vec(&body))
             .transpose()
             .ok()?;
-        let (status, answer) = self.access.send(method, path, body, ANSWER_LIMIT).ok()?;
+        let answer = self.access.send(method, path, body, ANSWER_LIMIT);
+        let status = answer.as_ref().map(|(status, _)| *status);
+        self.delay
+            .set(TrainingDelay::after(status.map_err(|refusal| *refusal)));
+        let (status, answer) = answer.ok()?;
         if status == 401 {
             self.access.refused_by(self.account);
         }
@@ -446,13 +473,17 @@ pub(in crate::ipc) fn synchronize(
     directory: &Path,
     account: &ZobristAccount,
 ) -> io::Result<Response> {
-    let changed = match Session::open(account) {
+    let delay = Cell::new(None);
+    let changed = match Session::open(account, &delay) {
         Some(session) => sync(directory, &session.name, now()?, |news| {
             session.send("POST", &["api", "sync", "training"], Some(news))
         })?,
         None => false,
     };
-    Ok(Response::SyncTraining { changed })
+    Ok(Response::SyncTraining {
+        changed,
+        delay: delay.get(),
+    })
 }
 
 /// Gives nothing while there is no account whose results could be shown.
@@ -465,7 +496,8 @@ pub(in crate::ipc) fn apply(
     struct Overview {
         training: TrainingAccount,
     }
-    let Some(session) = Session::open(account) else {
+    let delay = Cell::new(None);
+    let Some(session) = Session::open(account, &delay) else {
         return match action {
             TrainingAccountAction::State => Ok(Response::TrainingAccount { training: None }),
             TrainingAccountAction::Save { .. } | TrainingAccountAction::DeleteAll => {
@@ -537,6 +569,20 @@ mod tests {
     const MATE: &str = "6k1/5ppp/8/8/8/8/5PPP/RR4K1 w - -";
     const OPENINGS: &str = "repertoire-training.json";
     const PUZZLES: &str = "puzzle-training.json";
+
+    #[test]
+    fn only_an_answer_that_can_change_soon_is_asked_for_again() {
+        for status in [408, 429, 500, 502, 503] {
+            assert_eq!(TrainingDelay::after(Ok(status)), Some(TrainingDelay::Busy));
+        }
+        assert_eq!(
+            TrainingDelay::after(Err(CloudRefusal::Offline)),
+            Some(TrainingDelay::Offline)
+        );
+        for status in [200, 401, 403, 404, 413] {
+            assert_eq!(TrainingDelay::after(Ok(status)), None);
+        }
+    }
 
     /// The rules of issue 850 for one account. A marker is the round and the number of entries.
     struct Server {

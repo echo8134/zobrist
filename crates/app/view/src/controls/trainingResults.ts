@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import type { TrainingDelay } from "../generated/TrainingDelay";
 import { ask } from "../ipc";
 
 /** Goes up when training results were deleted, or came from another device. */
@@ -20,8 +21,31 @@ export function trainingResultsChanged() {
 let running = false;
 let again = false;
 
+/** The first pause and the longest one before the results are sent again, in milliseconds. */
+const firstPause = 10_000;
+const longestPause = 15 * 60_000;
+let pause = firstPause;
+let retry: ReturnType<typeof setTimeout> | undefined;
+/** A busy server is asked only after the pause, also when the player opens a page. */
+let busy = false;
+
+function plan(delay: TrainingDelay | null) {
+  clearTimeout(retry);
+  busy = delay === "Busy";
+  if (delay === null) {
+    pause = firstPause;
+    return;
+  }
+  retry = setTimeout(() => {
+    busy = false;
+    void syncTraining();
+  }, pause);
+  pause = Math.min(2 * pause, longestPause);
+}
+
 /** Brings the results of this computer and of the Zobrist account together. */
 export async function syncTraining() {
+  if (busy) return;
   if (running) {
     again = true;
     return;
@@ -30,12 +54,13 @@ export async function syncTraining() {
   do {
     again = false;
     try {
-      const { changed } = await ask({ type: "SyncTraining" });
+      const { changed, delay } = await ask({ type: "SyncTraining" });
       if (changed) trainingResultsChanged();
+      plan(delay);
     } catch {
       // The page that reads a damaged file reports it.
     }
-  } while (again);
+  } while (again && !busy);
   running = false;
 }
 
