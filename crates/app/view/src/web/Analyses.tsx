@@ -1168,7 +1168,6 @@ export function Analyses({
                           value={current.version - index}
                         >
                           v{current.version - index}
-                          {index === 0 ? " (current)" : ""}
                         </option>
                       ))}
                     </select>
