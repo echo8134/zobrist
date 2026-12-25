@@ -1,8 +1,10 @@
 //! The open games and the board analysis of the web client. The page runs the engine in a worker and only carries its
 //! lines here and the commands back.
 
+mod cloud;
 mod games;
 
+pub use cloud::{CloudMove, cloud_move, reaches_position};
 pub use games::{BrowserGame, describe_position};
 
 use shakmaty::{Chess, Position as _};
