@@ -193,6 +193,7 @@ fn parse_games(bytes: &[u8]) -> Result<Vec<Game>, FetchError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zobrist_core::game::Outcome;
 
     #[test]
     fn previews_keep_live_rounds_and_the_last_week_of_completed_rounds() {
@@ -281,7 +282,7 @@ mod tests {
             games[0].tag("GameURL"),
             Some("https://lichess.org/broadcast/open/2/round002/board001")
         );
-        assert!(games[0].result().is_unknown());
+        assert_eq!(games[0].result(), Outcome::Unknown);
         let first = games[0].steps().next().unwrap();
         assert_eq!(first.node().comments_after(), ["[%clk 0:05:01]"]);
         assert_eq!(games[1].result().to_string(), "1-0");

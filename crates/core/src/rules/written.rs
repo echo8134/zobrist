@@ -29,6 +29,14 @@ pub struct WrittenPosition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnreadablePosition;
 
+impl fmt::Display for UnreadablePosition {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("not a position in FEN")
+    }
+}
+
+impl std::error::Error for UnreadablePosition {}
+
 /// Why a position cannot be played, or cannot come from a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fault {
@@ -292,7 +300,8 @@ impl FromStr for WrittenPosition {
             None | Some("-") => None,
             Some(square) => Some(square.parse().map_err(|_| UnreadablePosition)?),
         };
-        let mut rest: Vec<_> = fields.collect();
+        // Two counters and the checks can follow. One field more shows that the text is no FEN.
+        let mut rest: Vec<_> = fields.take(4).collect();
         if rest.first().is_some_and(|field| counts_checks(field)) {
             rest.remove(0);
         } else if rest.last().is_some_and(|field| counts_checks(field)) {

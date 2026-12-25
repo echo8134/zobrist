@@ -8,11 +8,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Color, EnPassantMode, Position as _, fen::Epd};
 use ts_rs::TS;
 use zobrist_core::game::{Game, Move};
 use zobrist_core::puzzle::judged_wrong;
 use zobrist_core::recall;
+use zobrist_core::rules::{ChessMove, ChessPosition, Color};
 
 use super::exercises::numbered_move;
 use super::{database_error, library, open_database};
@@ -222,20 +222,20 @@ enum Standing {
 }
 
 struct Continuation {
-    played: shakmaty::Move,
+    played: ChessMove,
     to: usize,
     /// Marked as a mistake wherever the repertoire holds it.
     wrong: bool,
 }
 
 struct Place {
-    position: Chess,
+    position: ChessPosition,
     moves: Vec<Continuation>,
 }
 
 impl Place {
     fn key(&self) -> String {
-        Epd::from_position(&self.position, EnPassantMode::Legal).to_string()
+        self.position.epd()
     }
 
     /// The moves that a player of this side learns or meets here.
@@ -261,12 +261,12 @@ impl Place {
 /// Places in the order of the repertoire, each with the way to it.
 struct Walk {
     order: Vec<usize>,
-    came_from: HashMap<usize, (usize, shakmaty::Move)>,
+    came_from: HashMap<usize, (usize, ChessMove)>,
 }
 
 impl Walk {
     /// The place where the walk began and the moves from there.
-    fn way_to(&self, mut place: usize) -> (usize, Vec<shakmaty::Move>) {
+    fn way_to(&self, mut place: usize) -> (usize, Vec<ChessMove>) {
         let mut moves = Vec::new();
         while let Some(&(before, played)) = self.came_from.get(&place) {
             moves.push(played);
@@ -281,7 +281,7 @@ impl Walk {
 #[derive(Default)]
 struct Lines {
     places: Vec<Place>,
-    by_position: HashMap<Chess, usize>,
+    by_position: HashMap<ChessPosition, usize>,
     starts: Vec<usize>,
 }
 
@@ -318,7 +318,7 @@ impl Lines {
         Ok(())
     }
 
-    fn place(&mut self, position: &Chess) -> usize {
+    fn place(&mut self, position: &ChessPosition) -> usize {
         if let Some(&place) = self.by_position.get(position) {
             return place;
         }
@@ -357,7 +357,7 @@ impl Lines {
         walk
     }
 
-    fn question(&self, place: usize, (start, moves): (usize, Vec<shakmaty::Move>)) -> TrainingStep {
+    fn question(&self, place: usize, (start, moves): (usize, Vec<ChessMove>)) -> TrainingStep {
         let mut position = self.places[start].position.clone();
         let mut line = Vec::new();
         let mut last_move = None;
@@ -365,10 +365,10 @@ impl Lines {
             line.push(if index == 0 || position.turn() == Color::White {
                 numbered_move(&position, played)
             } else {
-                shakmaty::san::SanPlus::from_move(position.clone(), played).to_string()
+                position.notation(played)
             });
-            last_move = MoveSquares::from_move(played, position.turn());
-            position.play_unchecked(played);
+            last_move = Some(MoveSquares::from_move(played));
+            position.play(played);
         }
         let place = &self.places[place];
         TrainingStep::Question {
@@ -428,7 +428,7 @@ impl Course {
 #[derive(Clone, Copy)]
 struct Found {
     from: usize,
-    played: shakmaty::Move,
+    played: ChessMove,
     to: usize,
 }
 
@@ -723,7 +723,7 @@ impl TrainingMove {
                     .collect(),
                 position: ExercisePosition::new(
                     &course.lines.places[chosen.to].position,
-                    MoveSquares::from_move(chosen.played, side),
+                    Some(MoveSquares::from_move(chosen.played)),
                 ),
                 training: Box::new(training),
             },

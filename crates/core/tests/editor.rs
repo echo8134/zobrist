@@ -1,25 +1,30 @@
 //! Editing and navigating a game through board moves and PGN.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a helper that cannot read its square fails the test"
+)]
+
 use std::io;
 
-use shakmaty::Square::{
-    self, A1, A7, A8, B1, C1, C2, C3, C4, C5, C7, D1, D2, D4, D5, D7, E1, E2, E3, E4, E5, E7, F3,
-    G1, H1, H5,
-};
-use shakmaty::fen::Fen;
-use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, Role};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{
     AnnotationError, EditVariationError, EditableTag, GameEditor, InsertGameError, MoveSymbol,
     NoSuchPlace, Place, PlayError, PositionSymbol, TagError,
 };
 use zobrist_core::ending::Ending;
-use zobrist_core::game::{Game, MAX_VARIATION_DEPTH, Tag};
+use zobrist_core::game::{Game, MAX_VARIATION_DEPTH, Outcome, Tag};
 use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::rules::{
+    CastlingRules, ChessPosition, Color, Coordinates, Piece, Square, WrittenPosition,
+};
 use zobrist_core::shapes::Color::{self as ShapeColor, Green, Red};
 use zobrist_core::shapes::{Arrow, ColoredSquare, Shapes};
+
+fn at(name: &str) -> Square {
+    name.parse().unwrap()
+}
 
 fn read_games(source: &[u8]) -> io::Result<Vec<Game>> {
     let mut games = Vec::new();
@@ -47,11 +52,11 @@ fn assert_state(editor: &GameEditor, choices: &[usize], expected: &str) -> io::R
     Ok(())
 }
 
-fn start_position(fen: &str) -> io::Result<Chess> {
-    fen.parse::<Fen>()
+fn start_position(fen: &str) -> io::Result<ChessPosition> {
+    fen.parse::<WrittenPosition>()
         .map_err(io::Error::other)?
-        .into_position(CastlingMode::Standard)
-        .map_err(io::Error::other)
+        .check(CastlingRules::Standard, &[])
+        .map_err(|faults| io::Error::other(format!("{faults:?}")))
 }
 
 #[test]
@@ -64,20 +69,17 @@ fn resetting_the_start_position_replaces_the_moves_and_undo_restores_them() -> i
     let tags = format!("[White \"Alpha\"]\n[SetUp \"1\"]\n[FEN \"{fen}\"]\n\n");
     editor.set_start_position(start_position(fen)?).unwrap();
     assert_state(&editor, &[], &format!("{tags}*\n"))?;
-    assert_eq!(
-        Fen::from_position(editor.position(), EnPassantMode::Always).to_string(),
-        fen
-    );
+    assert_eq!(editor.position().written().to_string(), fen);
     assert!(editor.undo());
     assert_state(&editor, &[0, 0], original)?;
     assert_eq!(editor.position(), &previous);
     assert!(editor.redo());
     assert_state(&editor, &[], &format!("{tags}*\n"))?;
-    editor.play(E2, E4, None).unwrap();
+    editor.play(at("e2"), at("e4"), None).unwrap();
     assert_state(&editor, &[0], &format!("{tags}1. e4 *\n"))?;
-    editor.set_start_position(Chess::default()).unwrap();
+    editor.set_start_position(ChessPosition::default()).unwrap();
     assert_state(&editor, &[], "[White \"Alpha\"]\n\n*\n")?;
-    assert_eq!(editor.position(), &Chess::default());
+    assert_eq!(editor.position(), &ChessPosition::default());
     Ok(())
 }
 
@@ -86,7 +88,7 @@ fn setting_the_start_keeps_fullmove_numbers_and_en_passant_targets() -> io::Resu
     let mut editor = open("*")?;
     let fen = "4k3/4p3/8/8/8/8/8/4K3 b - - 0 12";
     editor.set_start_position(start_position(fen)?).unwrap();
-    editor.play(E7, E5, None).unwrap();
+    editor.play(at("e7"), at("e5"), None).unwrap();
     assert_state(
         &editor,
         &[0],
@@ -147,7 +149,7 @@ fn refuses_a_setup_edit_that_would_split_the_game_on_export() -> io::Result<()> 
     let mut editor = open(original)?;
     assert!(editor.forward());
     assert_eq!(
-        editor.set_start_position(Chess::default()),
+        editor.set_start_position(ChessPosition::default()),
         Err(TagError::RepeatedFirstTag)
     );
     assert_state(&editor, &[0], original)?;
@@ -159,11 +161,11 @@ fn refuses_a_setup_edit_that_would_split_the_game_on_export() -> io::Result<()> 
 fn plays_the_game_and_its_variations_one_board_move_at_a_time() -> io::Result<()> {
     let mut editor = open("*")?;
     assert_state(&editor, &[], "*\n")?;
-    editor.play(E2, E4, None).unwrap();
+    editor.play(at("e2"), at("e4"), None).unwrap();
     assert_state(&editor, &[0], "1. e4 *\n")?;
-    editor.play(E7, E5, None).unwrap();
+    editor.play(at("e7"), at("e5"), None).unwrap();
     assert_state(&editor, &[0, 0], "1. e4 e5 *\n")?;
-    editor.play(G1, F3, None).unwrap();
+    editor.play(at("g1"), at("f3"), None).unwrap();
     let main = "1. e4 e5 2. Nf3 *\n";
     assert_state(&editor, &[0, 0, 0], main)?;
 
@@ -171,26 +173,26 @@ fn plays_the_game_and_its_variations_one_board_move_at_a_time() -> io::Result<()
     assert_state(&editor, &[0, 0], main)?;
     editor.back();
     assert_state(&editor, &[0], main)?;
-    editor.play(C7, C5, None).unwrap();
+    editor.play(at("c7"), at("c5"), None).unwrap();
     assert_state(&editor, &[0, 1], "1. e4 e5 (1... c5) 2. Nf3 *\n")?;
-    editor.play(G1, F3, None).unwrap();
+    editor.play(at("g1"), at("f3"), None).unwrap();
     let sicilian = "1. e4 e5 (1... c5 2. Nf3) 2. Nf3 *\n";
     assert_state(&editor, &[0, 1, 0], sicilian)?;
     editor.back();
     assert_state(&editor, &[0, 1], sicilian)?;
-    editor.play(B1, C3, None).unwrap();
+    editor.play(at("b1"), at("c3"), None).unwrap();
     let nested = "1. e4 e5 (1... c5 2. Nf3 (2. Nc3)) 2. Nf3 *\n";
     assert_state(&editor, &[0, 1, 1], nested)?;
 
     editor.go_to(Place::default()).unwrap();
     assert_state(&editor, &[], nested)?;
-    editor.play(E2, E4, None).unwrap();
+    editor.play(at("e2"), at("e4"), None).unwrap();
     assert_state(&editor, &[0], nested)?;
-    editor.play(C7, C5, None).unwrap();
+    editor.play(at("c7"), at("c5"), None).unwrap();
     assert_state(&editor, &[0, 1], nested)?;
     editor.go_to(Place::default()).unwrap();
     assert_state(&editor, &[], nested)?;
-    editor.play(D2, D4, None).unwrap();
+    editor.play(at("d2"), at("d4"), None).unwrap();
     assert_state(
         &editor,
         &[1],
@@ -199,7 +201,7 @@ fn plays_the_game_and_its_variations_one_board_move_at_a_time() -> io::Result<()
     Ok(())
 }
 
-fn uci_line(moves: &str) -> io::Result<Vec<UciMove>> {
+fn uci_line(moves: &str) -> io::Result<Vec<Coordinates>> {
     moves
         .split_whitespace()
         .map(|text| text.parse().map_err(io::Error::other))
@@ -215,7 +217,7 @@ fn adding_a_line_reuses_shared_moves_and_has_one_undo_at_the_original_position()
     assert_eq!(editor.add_variation(&line), Ok(true));
     assert_eq!(editor.add_variation(&line), Ok(false));
     assert_state(&editor, &[], after)?;
-    assert_eq!(editor.position(), &Chess::default());
+    assert_eq!(editor.position(), &ChessPosition::default());
     assert!(editor.undo());
     assert_state(&editor, &[], before)?;
     assert!(!editor.can_undo());
@@ -362,33 +364,33 @@ fn refusing_a_line_or_repeating_one_preserves_the_game_and_both_history_stacks()
 fn numbers_first_moves_in_reading_order_and_keeps_their_nesting() -> io::Result<()> {
     let text = "1. e4 (1. d4 (1. c4)) (1. Nf3) *\n";
     let mut editor = open(text)?;
-    for (choice, square, role) in [
-        (0, E4, Role::Pawn),
-        (1, D4, Role::Pawn),
-        (2, C4, Role::Pawn),
-        (3, F3, Role::Knight),
+    for (choice, square, piece) in [
+        (0, at("e4"), Piece::Pawn),
+        (1, at("d4"), Piece::Pawn),
+        (2, at("c4"), Piece::Pawn),
+        (3, at("f3"), Piece::Knight),
     ] {
         editor.go_to(Place(vec![choice])).unwrap();
         assert_state(&editor, &[choice], text)?;
         assert_eq!(
-            editor.position().board().piece_at(square),
-            Some(role.of(Color::White))
+            editor.position().board().at(square),
+            Some((Color::White, piece))
         );
     }
     editor.back();
-    editor.play(C2, C4, None).unwrap();
+    editor.play(at("c2"), at("c4"), None).unwrap();
     assert_state(&editor, &[2], text)?;
-    editor.play(E7, E5, None).unwrap();
+    editor.play(at("e7"), at("e5"), None).unwrap();
     assert_state(&editor, &[2, 0], "1. e4 (1. d4 (1. c4 e5)) (1. Nf3) *\n")?;
     editor.go_to(Place::default()).unwrap();
-    editor.play(B1, C3, None).unwrap();
+    editor.play(at("b1"), at("c3"), None).unwrap();
     let extended = "1. e4 (1. d4 (1. c4 e5)) (1. Nf3) (1. Nc3) *\n";
     assert_state(&editor, &[4], extended)?;
     editor.go_to(Place(vec![2])).unwrap();
     assert!(editor.forward());
     assert_state(&editor, &[2, 0], extended)?;
     assert_eq!(
-        Fen::from_position(editor.position(), EnPassantMode::Legal).to_string(),
+        editor.position().fen(),
         "rnbqkbnr/pppp1ppp/8/4p3/2P5/8/PP1PPPPP/RNBQKBNR w KQkq - 0 2"
     );
     Ok(())
@@ -398,10 +400,10 @@ fn numbers_first_moves_in_reading_order_and_keeps_their_nesting() -> io::Result<
 fn follows_the_first_copy_of_a_move_in_reading_order() -> io::Result<()> {
     let text = "1. e4 (1. e4) (1. d4 (1. c4 {first})) (1. c4 {second}) *\n";
     let mut editor = open(text)?;
-    editor.play(E2, E4, None).unwrap();
+    editor.play(at("e2"), at("e4"), None).unwrap();
     assert_state(&editor, &[0], text)?;
     editor.back();
-    editor.play(C2, C4, None).unwrap();
+    editor.play(at("c2"), at("c4"), None).unwrap();
     assert_state(&editor, &[3], text)?;
     Ok(())
 }
@@ -413,9 +415,12 @@ fn an_illegal_move_an_unknown_place_and_the_ends_leave_the_editor_in_place() -> 
     let original = editor.game().clone();
     assert!(!editor.back());
     assert_state(&editor, &[], text)?;
-    assert_eq!(editor.play(E2, E5, None), Err(PlayError::IllegalMove));
+    assert_eq!(
+        editor.play(at("e2"), at("e5"), None),
+        Err(PlayError::IllegalMove)
+    );
     assert_state(&editor, &[], text)?;
-    assert_eq!(editor.position(), &Chess::default());
+    assert_eq!(editor.position(), &ChessPosition::default());
     editor.go_to(Place(vec![1])).unwrap();
     assert!(!editor.forward());
     assert_state(&editor, &[1], text)?;
@@ -432,17 +437,27 @@ fn an_illegal_move_an_unknown_place_and_the_ends_leave_the_editor_in_place() -> 
 #[test]
 fn either_castling_gesture_plays_and_selects_the_same_move() -> io::Result<()> {
     for (fen, king_target, rook, notation) in [
-        ("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", G1, H1, "O-O"),
-        ("4k3/8/8/8/8/8/8/1R2K3 w B - 0 1", C1, B1, "O-O-O"),
+        (
+            "4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1",
+            at("g1"),
+            at("h1"),
+            "O-O",
+        ),
+        (
+            "4k3/8/8/8/8/8/8/1R2K3 w B - 0 1",
+            at("c1"),
+            at("b1"),
+            "O-O-O",
+        ),
     ] {
         let header = format!("[FEN \"{fen}\"]\n\n");
         let expected = format!("{header}1. {notation} *\n");
         for (first, second) in [(king_target, rook), (rook, king_target)] {
             let mut editor = open(&format!("{header}*"))?;
-            editor.play(E1, first, None).unwrap();
+            editor.play(at("e1"), first, None).unwrap();
             assert_state(&editor, &[0], &expected)?;
             editor.back();
-            editor.play(E1, second, None).unwrap();
+            editor.play(at("e1"), second, None).unwrap();
             assert_state(&editor, &[0], &expected)?;
         }
     }
@@ -454,16 +469,16 @@ fn plays_en_passant_and_underpromotion_from_the_given_start_position() -> io::Re
     for (fen, from, to, promotion, notation) in [
         (
             "8/8/8/8/3pP3/8/8/k6K b - e3 0 32",
-            D4,
-            E3,
+            at("d4"),
+            at("e3"),
             None,
             "32... dxe3",
         ),
         (
             "7k/P7/8/8/8/8/8/7K w - - 0 1",
-            A7,
-            A8,
-            Some(Role::Knight),
+            at("a7"),
+            at("a8"),
+            Some(Piece::Knight),
             "1. a8=N",
         ),
     ] {
@@ -471,7 +486,7 @@ fn plays_en_passant_and_underpromotion_from_the_given_start_position() -> io::Re
         let start = format!("{header}*\n");
         let mut editor = open(&start)?;
         assert_eq!(
-            editor.play(from, to, Some(Role::King)),
+            editor.play(from, to, Some(Piece::King)),
             Err(PlayError::IllegalMove)
         );
         assert_state(&editor, &[], &start)?;
@@ -484,7 +499,7 @@ fn plays_en_passant_and_underpromotion_from_the_given_start_position() -> io::Re
 #[test]
 fn the_first_move_keeps_the_comments_of_an_empty_game() -> io::Result<()> {
     let mut editor = open("{First} {Second} 1-0")?;
-    editor.play(E2, E4, None).unwrap();
+    editor.play(at("e2"), at("e4"), None).unwrap();
     assert_state(&editor, &[0], "{First} {Second} 1. e4 1-0\n")?;
     Ok(())
 }
@@ -494,10 +509,10 @@ fn can_continue_after_an_imported_null_move() -> io::Result<()> {
     let mut editor = open("1. e4 -- *")?;
     editor.go_to(Place(vec![0, 0])).unwrap();
     assert_eq!(
-        Fen::from_position(editor.position(), EnPassantMode::Legal).to_string(),
+        editor.position().fen(),
         "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 1 2"
     );
-    editor.play(D2, D4, None).unwrap();
+    editor.play(at("d2"), at("d4"), None).unwrap();
     assert_state(&editor, &[0, 0, 0], "1. e4 -- 2. d4 *\n")?;
     Ok(())
 }
@@ -513,8 +528,8 @@ fn enforces_the_actual_variation_depth_even_when_a_place_is_short() -> io::Resul
     let mut editor = open(&before)?;
     editor.go_to(Place(vec![depth])).unwrap();
     assert_state(&editor, &[depth], &before)?;
-    editor.play(D7, D5, None).unwrap();
-    editor.play(G1, F3, None).unwrap();
+    editor.play(at("d7"), at("d5"), None).unwrap();
+    editor.play(at("g1"), at("f3"), None).unwrap();
     let limit = format!(
         "1. e4 {}e5 (1... d5 2. Nf3){} *\n",
         "(1. d4 ".repeat(depth),
@@ -523,7 +538,10 @@ fn enforces_the_actual_variation_depth_even_when_a_place_is_short() -> io::Resul
     assert_state(&editor, &[depth, 1, 0], &limit)?;
     editor.back();
     let at_limit = editor.game().clone();
-    assert_eq!(editor.play(B1, C3, None), Err(PlayError::TooDeep));
+    assert_eq!(
+        editor.play(at("b1"), at("c3"), None),
+        Err(PlayError::TooDeep)
+    );
     assert_eq!(
         editor.add_variation(&uci_line("b1c3")?),
         Err(PlayError::TooDeep)
@@ -533,7 +551,7 @@ fn enforces_the_actual_variation_depth_even_when_a_place_is_short() -> io::Resul
         Err(InsertGameError::TooDeep)
     );
     assert_state(&editor, &[depth, 1], &limit)?;
-    editor.play(G1, F3, None).unwrap();
+    editor.play(at("g1"), at("f3"), None).unwrap();
     assert_state(&editor, &[depth, 1, 0], &limit)?;
     assert_eq!(editor.into_game(), at_limit);
     Ok(())
@@ -610,15 +628,15 @@ fn promotion_swaps_only_two_choices_among_first_move_variations() -> io::Result<
     editor.promote().unwrap();
     let expected = "1. d4 (1. e4) (1. c4) (1. Nf3) *\n";
     assert_state(&editor, &[0], expected)?;
-    for (choice, square, role) in [
-        (1, E4, Role::Pawn),
-        (2, C4, Role::Pawn),
-        (3, F3, Role::Knight),
+    for (choice, square, piece) in [
+        (1, at("e4"), Piece::Pawn),
+        (2, at("c4"), Piece::Pawn),
+        (3, at("f3"), Piece::Knight),
     ] {
         editor.go_to(Place(vec![choice])).unwrap();
         assert_eq!(
-            editor.position().board().piece_at(square),
-            Some(role.of(Color::White))
+            editor.position().board().at(square),
+            Some((Color::White, piece))
         );
     }
     Ok(())
@@ -639,7 +657,7 @@ fn editing_another_branch_keeps_an_unaffected_choice_or_the_nearest_parent() -> 
         editor.delete_variation_at(&Place(vec![1])).unwrap();
         assert_state(&editor, after, "1. e4 (1. Nf3) *\n")?;
         if after.is_empty() {
-            assert_eq!(editor.position(), &Chess::default());
+            assert_eq!(editor.position(), &ChessPosition::default());
         } else {
             assert_eq!(editor.position(), &selected);
         }
@@ -963,9 +981,9 @@ fn undo_and_redo_restore_moves_variations_and_places() -> io::Result<()> {
     let first = "1. e4 *\n";
     let main = "1. e4 e5 *\n";
     let variation = "1. e4 e5 (1... c5) *\n";
-    editor.play(E2, E4, None).unwrap();
+    editor.play(at("e2"), at("e4"), None).unwrap();
     assert_state(&editor, &[0], first)?;
-    editor.play(E7, E5, None).unwrap();
+    editor.play(at("e7"), at("e5"), None).unwrap();
     assert_state(&editor, &[0, 0], main)?;
 
     assert!(editor.undo());
@@ -984,11 +1002,11 @@ fn undo_and_redo_restore_moves_variations_and_places() -> io::Result<()> {
 
     assert!(editor.back());
     assert_state(&editor, &[0], main)?;
-    editor.play(C7, C5, None).unwrap();
+    editor.play(at("c7"), at("c5"), None).unwrap();
     assert_state(&editor, &[0, 1], variation)?;
     assert!(editor.undo());
     assert_state(&editor, &[0], main)?;
-    editor.play(E7, E5, None).unwrap();
+    editor.play(at("e7"), at("e5"), None).unwrap();
     assert_state(&editor, &[0, 0], main)?;
     assert!(editor.can_redo());
     assert!(editor.redo());
@@ -998,8 +1016,8 @@ fn undo_and_redo_restore_moves_variations_and_places() -> io::Result<()> {
 #[test]
 fn undo_after_walking_restores_the_place_from_before_the_edit() -> io::Result<()> {
     let mut editor = open("*")?;
-    editor.play(E2, E4, None).unwrap();
-    editor.play(E7, E5, None).unwrap();
+    editor.play(at("e2"), at("e4"), None).unwrap();
+    editor.play(at("e7"), at("e5"), None).unwrap();
     assert!(editor.back());
     assert!(editor.back());
     assert!(editor.undo());
@@ -1007,10 +1025,10 @@ fn undo_after_walking_restores_the_place_from_before_the_edit() -> io::Result<()
 
     assert!(editor.redo());
     assert_state(&editor, &[], "1. e4 e5 *\n")?;
-    editor.play(E2, E4, None).unwrap();
+    editor.play(at("e2"), at("e4"), None).unwrap();
     assert!(editor.undo());
     assert_state(&editor, &[0], "1. e4 *\n")?;
-    editor.play(C7, C5, None).unwrap();
+    editor.play(at("c7"), at("c5"), None).unwrap();
     assert!(!editor.can_redo());
     assert!(!editor.redo());
     assert_state(&editor, &[0, 0], "1. e4 c5 *\n")
@@ -1019,15 +1037,18 @@ fn undo_after_walking_restores_the_place_from_before_the_edit() -> io::Result<()
 #[test]
 fn refused_and_unchanged_edits_leave_history_alone() -> io::Result<()> {
     let mut editor = open("*")?;
-    editor.play(E2, E4, None).unwrap();
-    assert_eq!(editor.play(E2, E5, None), Err(PlayError::IllegalMove));
+    editor.play(at("e2"), at("e4"), None).unwrap();
+    assert_eq!(
+        editor.play(at("e2"), at("e5"), None),
+        Err(PlayError::IllegalMove)
+    );
     assert!(editor.undo());
     assert_state(&editor, &[], "*\n")?;
 
     let annotated = "1. e4 $1 $14 {test} *\n";
     let mut editor = open(annotated)?;
     assert!(editor.forward());
-    editor.play(E7, E5, None).unwrap();
+    editor.play(at("e7"), at("e5"), None).unwrap();
     assert!(editor.undo());
     editor.set_comment(" test ").unwrap();
     editor.set_move_symbol(Some(MoveSymbol::Good)).unwrap();
@@ -1152,9 +1173,7 @@ fn edits_the_players_event_and_result_at_the_current_place() -> io::Result<()> {
     editor.set_tag(EditableTag::Event, "Example").unwrap();
     let before_result = "[Event \"Example\"]\n[White \"Alpha\"]\n[Black \"Beta\"]\n\n1. e4 *\n";
     assert_state(&editor, &[0], before_result)?;
-    editor.set_result(Outcome::Known(KnownOutcome::Decisive {
-        winner: Color::White,
-    }));
+    editor.set_result(Outcome::WhiteWin);
     assert_state(
         &editor,
         &[0],
@@ -1214,7 +1233,7 @@ fn inserts_editable_tags_and_result_around_imported_tags() -> io::Result<()> {
         "[Annotator \"N\"]\n[Event \"E\"]\n[White \"A\"]\n[ECO \"C20\"]\n\n*\n",
     )?;
     editor.set_tag(EditableTag::Black, "B").unwrap();
-    editor.set_result(Outcome::Known(KnownOutcome::Draw));
+    editor.set_result(Outcome::Draw);
     assert_state(
         &editor,
         &[],
@@ -1250,9 +1269,7 @@ fn updating_repeated_tags_keeps_their_first_line_and_clearing_removes_all() -> i
         &[],
         "[Annotator \"N\"]\n[ECO \"C20\"]\n[Result \"*\"]\n[BlackElo \"1800\"]\n[Result \"1-0\"]\n\n*\n",
     )?;
-    editor.set_result(Outcome::Known(KnownOutcome::Decisive {
-        winner: Color::Black,
-    }));
+    editor.set_result(Outcome::BlackWin);
     assert_state(
         &editor,
         &[],
@@ -1343,8 +1360,8 @@ fn edits_and_clears_shapes_and_comment_text_independently() -> io::Result<()> {
     let with_text = "1. e4 {Center} 1... e5 *\n";
     let with_both = "1. e4 {Center [%csl Gd4] [%cal Ge2e4]} 1... e5 *\n";
     let mut shapes = Shapes::default();
-    shapes.add_square(square(Green, D4));
-    shapes.add_arrow(Arrow::new(Green, E2, E4).unwrap());
+    shapes.add_square(square(Green, at("d4")));
+    shapes.add_arrow(Arrow::new(Green, at("e2"), at("e4")).unwrap());
     let mut editor = open(game)?;
     assert!(editor.forward());
     editor.set_shapes(&shapes).unwrap();
@@ -1378,7 +1395,7 @@ fn edits_and_clears_shapes_and_comment_text_independently() -> io::Result<()> {
 #[test]
 fn sets_shapes_at_the_start_with_and_without_moves() -> io::Result<()> {
     let mut shapes = Shapes::default();
-    shapes.add_arrow(Arrow::new(Red, D1, H5).unwrap());
+    shapes.add_arrow(Arrow::new(Red, at("d1"), at("h5")).unwrap());
     for (source, expected) in [
         ("1. e4 e5 *", "{[%cal Rd1h5]} 1. e4 e5 *\n"),
         ("*", "{[%cal Rd1h5]} *\n"),
@@ -1397,11 +1414,14 @@ fn replacing_imported_shapes_keeps_the_text_from_every_comment_part() -> io::Res
     assert!(editor.forward());
     let (text, shapes) = editor.comment();
     assert_eq!(text, "Plan more");
-    assert_eq!(shapes.squares(), [square(Green, D4)]);
-    assert_eq!(shapes.arrows(), [Arrow::new(Green, E2, E4).unwrap()]);
+    assert_eq!(shapes.squares(), [square(Green, at("d4"))]);
+    assert_eq!(
+        shapes.arrows(),
+        [Arrow::new(Green, at("e2"), at("e4")).unwrap()]
+    );
 
     let mut replacement = Shapes::default();
-    replacement.add_square(square(Red, A1));
+    replacement.add_square(square(Red, at("a1")));
     editor.set_shapes(&replacement).unwrap();
     assert_state(&editor, &[0], "1. e4 {Plan more [%csl Ra1]} *\n")
 }
@@ -1413,7 +1433,7 @@ fn typed_shape_commands_extend_the_shapes_in_order_without_duplicates() -> io::R
     editor.set_comment("Idea [%csl Gd4]").unwrap();
     let (text, shapes) = editor.comment();
     assert_eq!(text, "Idea");
-    assert_eq!(shapes.squares(), [square(Green, D4)]);
+    assert_eq!(shapes.squares(), [square(Green, at("d4"))]);
     assert_eq!(shapes.arrows(), []);
     assert_state(&editor, &[0], "1. e4 {Idea [%csl Gd4]} *\n")?;
 
@@ -1437,7 +1457,7 @@ fn typed_shape_commands_extend_the_shapes_in_order_without_duplicates() -> io::R
 fn refuses_shape_and_text_edits_when_the_combined_comment_is_too_long() -> io::Result<()> {
     let text = "x".repeat(1 << 20);
     let mut shapes = Shapes::default();
-    shapes.add_square(square(Green, D4));
+    shapes.add_square(square(Green, at("d4")));
     let mut editor = open("1. e4 *")?;
     assert!(editor.forward());
     editor.set_comment(&text).unwrap();
@@ -1483,7 +1503,7 @@ fn a_novelty_is_marked_once_beside_what_the_move_already_has() -> io::Result<()>
 #[test]
 fn a_mistake_gets_its_symbol_and_the_better_line_in_one_step() -> io::Result<()> {
     let mut editor = open("1. e4 {Centre.} e5 (1... c5 {Sharp.}) 2. Nf3 $5 *")?;
-    let line = |moves: &str| -> Vec<UciMove> {
+    let line = |moves: &str| -> Vec<Coordinates> {
         moves
             .split(' ')
             .map(|coordinates| coordinates.parse().unwrap())
@@ -1526,7 +1546,7 @@ fn takes_back_the_marks_that_the_player_left_alone() -> io::Result<()> {
     let played = "1. e4 e5 (1... c5 {Sharp.}) 2. Nf3 Nc6 $6 *\n";
     let mut editor = open(played)?;
     let mark = |editor: &mut GameEditor, ply, moves: &str| {
-        let better: Vec<UciMove> = moves.split(' ').map(|text| text.parse().unwrap()).collect();
+        let better: Vec<Coordinates> = moves.split(' ').map(|text| text.parse().unwrap()).collect();
         let evaluation = Some(Evaluation::Centipawns(20));
         editor
             .mark_mistake(ply, MoveSymbol::Mistake, &better, evaluation)
@@ -1553,7 +1573,7 @@ fn takes_back_the_marks_that_the_player_left_alone() -> io::Result<()> {
         .set_move_comment_at(&Place(vec![0, 2, 0]), "Solid.")
         .unwrap();
     editor.go_to(Place(vec![0, 0, 1, 0])).unwrap();
-    editor.play(Square::D2, Square::D3, None).unwrap();
+    editor.play(at("d2"), at("d3"), None).unwrap();
     // The board stands on a move that goes.
     editor.go_to(Place(vec![0, 0, 0, 1, 0])).unwrap();
     editor.take_back_mistakes();

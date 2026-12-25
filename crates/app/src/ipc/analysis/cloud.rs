@@ -1,8 +1,8 @@
 //! Stored evaluations belong to a position independently of any local search.
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position, fen::Fen, uci::UciMove};
 use ts_rs::TS;
+use zobrist_core::rules::{CastlingRules, ChessPosition, Color, Coordinates};
 use zobrist_engine::Score;
 use zobrist_online::{
     CloudEvaluation, CloudProvider, CloudScore, FetchError, TablebaseOutcome, lookup_cloud,
@@ -55,7 +55,7 @@ impl CloudAnswer {
     fn from_lookup(
         provider: CloudEngine,
         result: Result<Option<CloudEvaluation>, FetchError>,
-        position: &Chess,
+        position: &ChessPosition,
     ) -> Self {
         let (site, service) = provider.names();
         let reason = match result {
@@ -154,14 +154,14 @@ impl Games {
             return FirstStep::Answer(Box::new(changed()));
         };
         let position = open.editor.position().clone();
-        if position.castles().mode() != CastlingMode::Standard {
+        if position.castling_rules() != CastlingRules::Standard {
             return FirstStep::Answer(Box::new(Response::LookupCloud {
                 answer: CloudAnswer::Refused {
                     reason: format!("{} supports standard chess here.", provider.names().1),
                 },
             }));
         }
-        let fen = Fen::from_position(&position, EnPassantMode::Legal).to_string();
+        let fen = position.fen();
         let site = match provider {
             CloudEngine::Lichess => CloudProvider::Lichess,
             CloudEngine::ChessDb => CloudProvider::ChessDb,
@@ -216,7 +216,7 @@ impl Games {
         }
         let Ok(moves) = moves
             .iter()
-            .map(|text| text.parse::<UciMove>())
+            .map(|text| text.parse::<Coordinates>())
             .collect::<Result<Vec<_>, _>>()
         else {
             return VariationAnswer::Refused;
@@ -228,13 +228,14 @@ impl Games {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use zobrist_core::rules::WrittenPosition;
 
     use super::*;
     use crate::ipc::{MoveSquares, Request};
     use zobrist_board::LineStep;
 
-    fn stored(position: &Chess, depth: u32, lines: &serde_json::Value) -> CloudEvaluation {
-        let fen = Fen::from_position(position, EnPassantMode::Legal).to_string();
+    fn stored(position: &ChessPosition, depth: u32, lines: &serde_json::Value) -> CloudEvaluation {
+        let fen = position.fen();
         let reply = json!({"fen":fen, "depth":depth, "knodes":100, "pvs":lines});
         CloudEvaluation::from_response(reply.to_string().as_bytes(), &fen).unwrap()
     }
@@ -253,9 +254,9 @@ mod tests {
     #[test]
     fn black_to_move_keeps_white_scores_and_replays_lichess_castling() {
         let position = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         let evaluation = stored(
             &position,
@@ -294,9 +295,9 @@ mod tests {
     #[test]
     fn mate_and_missing_evaluations_are_distinct() {
         let position = "8/8/8/8/8/5kq1/8/7K b - - 0 1"
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         let evaluation = stored(&position, 1, &json!([{"moves":"g3g2","mate":-1}]));
         assert_eq!(
@@ -335,9 +336,9 @@ mod tests {
     #[test]
     fn chessdb_replays_standard_castling_and_names_itself_in_every_refusal() {
         let position = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         let line = |moves: &str| {
             let evaluation = stored(&position, 36, &json!([{"moves":moves,"cp":1}]));
@@ -424,9 +425,9 @@ mod tests {
     fn a_chessdb_endgame_names_the_tablebase_result_and_shows_no_depth() {
         let answer = |fen: &str, reply: &str| {
             let position = fen
-                .parse::<Fen>()
+                .parse::<WrittenPosition>()
                 .unwrap()
-                .into_position::<Chess>(CastlingMode::Standard)
+                .check(CastlingRules::Standard, &[])
                 .unwrap();
             let evaluation = CloudEvaluation::from_chessdb(reply.as_bytes(), fen);
             CloudAnswer::from_lookup(CloudEngine::ChessDb, evaluation, &position)
@@ -530,11 +531,11 @@ mod tests {
             CloudAnswer::from_lookup(
                 provider,
                 Ok(Some(stored(
-                    &Chess::default(),
+                    &ChessPosition::default(),
                     20,
                     &json!([{"moves":moves,"cp":23}]),
                 ))),
-                &Chess::default(),
+                &ChessPosition::default(),
             )
         };
         let add = |provider, moves: &[&str]| {
@@ -595,11 +596,11 @@ mod tests {
             CloudAnswer::from_lookup(
                 CloudEngine::Lichess,
                 Ok(Some(stored(
-                    &Chess::default(),
+                    &ChessPosition::default(),
                     20,
                     &json!([{"moves":"e2e4 c7c5","cp":23}]),
                 ))),
-                &Chess::default(),
+                &ChessPosition::default(),
             )
         };
         let add = |game, moves| {
@@ -633,9 +634,9 @@ mod tests {
                 game,
                 fen: Some(
                     "8/8/8/8/8/5kq1/8/7K b - - 0 1"
-                        .parse::<Fen>()
+                        .parse::<WrittenPosition>()
                         .unwrap()
-                        .into_position(CastlingMode::Standard)
+                        .check(CastlingRules::Standard, &[])
                         .unwrap(),
                 ),
             }),

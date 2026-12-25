@@ -24,6 +24,21 @@ impl Color {
         }
     }
 
+    /// The letter of this side in a FEN, `w` or `b`.
+    #[must_use]
+    pub const fn letter(self) -> char {
+        self.choose('w', 'b')
+    }
+
+    /// The first value for White and the second for Black.
+    #[must_use]
+    pub const fn choose<T: Copy>(self, white: T, black: T) -> T {
+        match self {
+            Self::White => white,
+            Self::Black => black,
+        }
+    }
+
     /// The rank where the king and the rooks of this side start, from 0 to 7.
     #[must_use]
     pub const fn home_rank(self) -> u8 {
@@ -50,6 +65,14 @@ pub struct Square(u8);
 /// The text or the number names no square.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NoSuchSquare;
+
+impl fmt::Display for NoSuchSquare {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("not a square of the board")
+    }
+}
+
+impl std::error::Error for NoSuchSquare {}
 
 impl Square {
     /// The square with this number, counted from a1 with 0 over b1 with 1 to h8 with 63.

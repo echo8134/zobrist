@@ -1,11 +1,8 @@
 //! Games that start from a set position as puzzles, whose solution the player finds move by move.
 
-use shakmaty::fen::{Epd, Fen};
-use shakmaty::san::SanPlus;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position as _, Role};
-
 use crate::editor::{MoveSymbol, board_target};
 use crate::game::{Game, Move, Step, move_number};
+use crate::rules::{CastlingRules, ChessMove, ChessPosition, Color, Piece};
 
 /// Who plays the first move of a game that is a puzzle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +68,7 @@ pub struct LegalMove {
 #[derive(Clone, Debug)]
 pub struct Puzzle<'game> {
     /// The position in which the player looks for the first move.
-    start: Chess,
+    start: ChessPosition,
     /// The move of the opponent that led there.
     last_move: Option<[String; 2]>,
     /// The first move is one that the player has to find.
@@ -117,8 +114,8 @@ impl<'game> Puzzle<'game> {
             FirstMove::Opponent if line.is_empty() => return None,
             FirstMove::Opponent => played_squares(&line.remove(0)),
         };
-        (*set != Chess::default()
-            && set.castles().mode() == CastlingMode::Standard
+        (*set != ChessPosition::default()
+            && set.castling_rules() == CastlingRules::Standard
             && !right_lines(&line).is_empty())
         .then_some(Self {
             start: line.first()?.position_before().clone(),
@@ -146,7 +143,7 @@ impl<'game> Puzzle<'game> {
     /// en passant square is part of it only if a legal move captures there.
     #[must_use]
     pub fn key(&self) -> String {
-        Epd::from_position(&self.start, EnPassantMode::Legal).to_string()
+        self.start.epd()
     }
 
     /// Judges the next move after the right moves of the player so far. The replies follow from
@@ -178,10 +175,9 @@ impl<'game> Puzzle<'game> {
             return over(next, rest, None);
         };
         let choice = played.find(&before)?;
-        let san = SanPlus::from_move(before.clone(), choice);
-        let notation = format!("{} {san}", move_number(&before));
+        let notation = format!("{} {}", move_number(&before), before.notation(choice));
         let mut after = before.clone();
-        after.play_unchecked(choice);
+        after.play(choice);
         if let Some(right) = right_line(&line, choice) {
             match (right.first(), reply(&right)) {
                 (Some(first), Some((reply, _))) => Some(Judgement::Reply {
@@ -192,7 +188,7 @@ impl<'game> Puzzle<'game> {
                 (first, _) => over(notation, first.cloned().into_iter().collect(), None),
             }
         } else if after.is_checkmate() {
-            let end = Shown::new(&after, squares(choice, before.turn()));
+            let end = Shown::new(&after, Some(squares(choice)));
             over(notation, solution(&line), Some(end))
         } else {
             Some(Judgement::Wrong { notation })
@@ -202,39 +198,39 @@ impl<'game> Puzzle<'game> {
 
 impl BoardMove {
     /// The legal move that the player made on the board.
-    fn find(&self, position: &Chess) -> Option<shakmaty::Move> {
+    fn find(&self, position: &ChessPosition) -> Option<ChessMove> {
         let promotion = self.promotion.map(|piece| match piece {
-            Promotion::Queen => Role::Queen,
-            Promotion::Rook => Role::Rook,
-            Promotion::Bishop => Role::Bishop,
-            Promotion::Knight => Role::Knight,
+            Promotion::Queen => Piece::Queen,
+            Promotion::Rook => Piece::Rook,
+            Promotion::Bishop => Piece::Bishop,
+            Promotion::Knight => Piece::Knight,
         });
         position.legal_moves().into_iter().find(|candidate| {
             candidate.promotion() == promotion
-                && squares(*candidate, position.turn())
-                    .is_some_and(|[from, to]| from == self.from && to == self.to)
+                && squares(*candidate) == [self.from.as_str(), self.to.as_str()]
         })
     }
 }
 
 impl Shown {
-    fn new(position: &Chess, last_move: Option<[String; 2]>) -> Self {
-        let legal_moves = position
-            .legal_moves()
-            .into_iter()
-            .filter(|candidate| candidate.promotion().is_none_or(|role| role == Role::Queen));
+    fn new(position: &ChessPosition, last_move: Option<[String; 2]>) -> Self {
+        let legal_moves = position.legal_moves().into_iter().filter(|candidate| {
+            candidate
+                .promotion()
+                .is_none_or(|piece| piece == Piece::Queen)
+        });
         Self {
-            fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
+            fen: position.fen(),
             white_to_move: position.turn() == Color::White,
-            in_check: position.is_check(),
+            in_check: position.in_check(),
             legal_moves: legal_moves
-                .filter_map(|candidate| {
-                    let [from, to] = squares(candidate, position.turn())?;
-                    Some(LegalMove {
+                .map(|candidate| {
+                    let [from, to] = squares(candidate);
+                    LegalMove {
                         from,
                         to,
-                        promotion: candidate.is_promotion(),
-                    })
+                        promotion: candidate.promotion().is_some(),
+                    }
                 })
                 .collect(),
             last_move,
@@ -247,14 +243,14 @@ impl Shown {
 }
 
 fn played_squares(step: &Step<'_>) -> Option<[String; 2]> {
-    legal(step).and_then(|played| squares(played, step.position_before().turn()))
+    legal(step).map(squares)
 }
 
-fn squares(chess_move: shakmaty::Move, turn: Color) -> Option<[String; 2]> {
-    Some([
-        chess_move.from()?.to_string(),
-        board_target(chess_move, turn).to_string(),
-    ])
+fn squares(chess_move: ChessMove) -> [String; 2] {
+    [
+        chess_move.from().to_string(),
+        board_target(chess_move).to_string(),
+    ]
 }
 
 /// The lines that go on with a right move, the main one first.
@@ -272,13 +268,13 @@ fn right_lines<'game>(line: &[Step<'game>]) -> Vec<Vec<Step<'game>>> {
 }
 
 /// The line that goes on with this move, if it is right.
-fn right_line<'game>(line: &[Step<'game>], choice: shakmaty::Move) -> Option<Vec<Step<'game>>> {
+fn right_line<'game>(line: &[Step<'game>], choice: ChessMove) -> Option<Vec<Step<'game>>> {
     right_lines(line)
         .into_iter()
         .find(|line| line.first().and_then(legal) == Some(choice))
 }
 
-fn legal(step: &Step<'_>) -> Option<shakmaty::Move> {
+fn legal(step: &Step<'_>) -> Option<ChessMove> {
     match step.node().played() {
         Move::Legal(played) => Some(played),
         Move::Null => None,
@@ -344,7 +340,7 @@ pub fn line_text(line: &[Step<'_>]) -> String {
             if index == 0 || step.position_before().turn() == Color::White {
                 numbered_step(step)
             } else {
-                step.notation().to_string()
+                step.notation()
             }
         })
         .collect();

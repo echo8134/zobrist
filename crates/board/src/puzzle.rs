@@ -1,10 +1,9 @@
 //! The puzzles that a player solves on a board of the page Tactics.
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, EnPassantMode, Position as _, Square, fen::Fen};
 use ts_rs::TS;
-use zobrist_core::editor::board_target;
 use zobrist_core::puzzle::{BoardMove, Judgement, Promotion as PuzzlePromotion, Shown};
+use zobrist_core::rules::{ChessMove, ChessPosition, Square};
 
 use crate::edit::Promotion;
 use crate::picture::{LegalMove, MoveSquares, Side};
@@ -25,11 +24,11 @@ pub struct ExercisePosition {
 impl ExercisePosition {
     /// The position with the move that led to it.
     #[must_use]
-    pub fn new(position: &Chess, last_move: Option<MoveSquares>) -> Self {
+    pub fn new(position: &ChessPosition, last_move: Option<MoveSquares>) -> Self {
         Self {
-            fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
+            fen: position.fen(),
             turn: position.turn().into(),
-            in_check: position.is_check(),
+            in_check: position.in_check(),
             legal_moves: LegalMove::all(position),
             last_move,
         }
@@ -68,12 +67,8 @@ pub struct ExerciseMove {
 impl ExerciseMove {
     /// The legal move that the player made on the board.
     #[must_use]
-    pub fn find(self, position: &Chess) -> Option<shakmaty::Move> {
-        position.legal_moves().into_iter().find(|candidate| {
-            candidate.from() == Some(self.from)
-                && candidate.promotion() == self.promotion.map(Into::into)
-                && board_target(*candidate, position.turn()) == self.to
-        })
+    pub fn find(self, position: &ChessPosition) -> Option<ChessMove> {
+        position.legal_move(self.from, self.to, self.promotion.map(Into::into))
     }
 }
 
