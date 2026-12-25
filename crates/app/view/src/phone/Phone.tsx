@@ -324,7 +324,6 @@ function PhoneBoard({
             inert={false}
             picture={picture}
             preview={preview}
-            repertoire={undefined}
             bottomSide={bottomSide}
             onFlip={turn.run}
             onMove={(move) => game.edit({ type: "PlayMove", ...move })}
