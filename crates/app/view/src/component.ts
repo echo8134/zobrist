@@ -159,6 +159,8 @@ type Beside = {
     targets: readonly AnalysisTarget[];
     add: (() => object | undefined) | undefined;
     close: (tiles: readonly object[]) => void;
+    /** Shows the page of the component. */
+    showPage: () => void;
   }) => ReactNode;
   /**
    * The face beside the board, which is also the content of a tile. It lives while its board
