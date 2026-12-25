@@ -85,6 +85,22 @@ async function choose(file: string) {
   });
 }
 
+/** The part of the system or of an app that has the screen. */
+const front = () =>
+  adb("shell", "dumpsys activity activities | grep -i resumedactivity");
+
+/** Leaves the picker of the system without a choice. */
+async function closePicker() {
+  const open = () => /documentsui/i.test(front());
+  await until("the picker", async () => open());
+  await until("the app after the picker", async () => {
+    // The first press can close no more than the keyboard.
+    if (open()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    else return true;
+    return false;
+  });
+}
+
 /** Opens the app and connects to its page through the developer tools of the WebView. */
 async function open() {
   adb("shell", "am", "start", "-W", "-n", `${app}/.MainActivity`);
@@ -327,9 +343,7 @@ await page.press("Import PGN");
 await choose("notes.txt");
 await says("the refusal", list, /Choose a \.pgn, \.zip or \.pgn\.zst file/);
 await page.press("Import PGN");
-await until("the picker", async () => tapOutside("Show roots"));
-adb("shell", "input", "keyevent", "KEYCODE_BACK");
-adb("shell", "input", "keyevent", "KEYCODE_BACK");
+await closePicker();
 await until("the list after the closed picker", async () =>
   page.count('button[aria-label="Import PGN"]:enabled'),
 );
