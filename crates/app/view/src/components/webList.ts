@@ -1,6 +1,8 @@
 import type { Component } from "../component";
 import { watchDrafts } from "../web/drafts";
+import { newAnalysisPath } from "../web/saving";
 import { comments } from "./comments";
+import { files } from "./files";
 import { notation } from "./notation";
 
 /**
@@ -9,6 +11,8 @@ import { notation } from "./notation";
  * browser shows nowhere.
  */
 export const components = [
+  // A file of the web app holds one analysis, so a new game never joins the file on the page.
+  { ...files, saveTarget: () => newAnalysisPath },
   watchDrafts(notation),
   comments,
 ] as const satisfies readonly Component[];

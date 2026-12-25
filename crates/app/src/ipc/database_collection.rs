@@ -20,7 +20,7 @@ pub use exercises::{
 };
 pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
-pub use library::{CitedGame, CollectionCard, CollectionTag, PreviewPosition, TagEdit};
+pub use library::{CitedGame, CollectionCard, CollectionTag, TagEdit};
 pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult};
 #[cfg(target_os = "android")]
 pub(super) use selection::write_pgn;
