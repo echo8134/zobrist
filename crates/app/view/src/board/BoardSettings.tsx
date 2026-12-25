@@ -15,7 +15,7 @@ import type { PieceSet } from "../generated/PieceSet";
 import { ask } from "../ipc";
 import board from "./Board.module.css";
 import styles from "./BoardSettings.module.css";
-import { chooseOwnBoard, useOwnBoard } from "./ownBoard";
+import { chooseOwnBoard, useOwnBoard } from "./boardChoice";
 
 const { squares } = board;
 const {
