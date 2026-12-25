@@ -70,6 +70,7 @@ type Shown = {
     title?: string;
     disabled?: boolean;
     onClick?: (event: object) => void;
+    ref?: { current: unknown };
     fen?: string;
     bottomSide?: string;
     "aria-label"?: string;
@@ -478,6 +479,30 @@ test("the game controls visit the next and the previous match of the page, each 
   expect(button("#12 · Cy vs ? · Open").props.disabled).toBe(false);
   expect(position.mock.calls).toHaveLength(asked);
   expect(position.mock.lastCall?.slice(0, 3)).toEqual(["rapid", 2, knight.fen]);
+});
+
+test("Back to matches shows the list where the player left it", async () => {
+  /** Stands in for the panel on the page, which every drawing asks for again. */
+  function scrollPanel(scrollTop: number) {
+    const panel = { scrollTop };
+    const drawn = all(view).find(
+      ({ props }) => props["aria-label"] === "Zobrist Cloud",
+    );
+    if (!drawn?.props.ref) throw new Error("Zobrist Cloud panel");
+    drawn.props.ref.current = panel;
+    return panel;
+  }
+  const scrollTo = vi.fn();
+  vi.stubGlobal("window", { scrollY: 651, scrollTo });
+  await secondPage();
+  scrollPanel(2403);
+  await open(11, "Ada vs Ben", "Cup");
+  scrollPanel(0);
+  await press("Next game");
+  const panel = scrollPanel(0);
+  await press("Back to matches");
+  expect(panel.scrollTop).toBe(2403);
+  expect(scrollTo.mock.calls).toEqual([[0, 651]]);
 });
 
 test("White sits below and Black above until the board is flipped, and the turn marker follows the position on the board", async () => {
