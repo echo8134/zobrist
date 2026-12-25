@@ -2,9 +2,11 @@
 
 mod engine;
 mod games;
+mod stored;
 
 pub use engine::{BrowserEngine, EngineControls};
 pub use games::{BrowserGame, describe_position};
+pub use stored::saved_game;
 
 use wasm_bindgen::prelude::wasm_bindgen;
 

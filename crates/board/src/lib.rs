@@ -1,4 +1,4 @@
-//! What the desktop app and the web client draw of an open game, and the edits they send.
+//! What the desktop app and the web client draw of a game, and the edits they send.
 //!
 //! The desktop app keeps its open games in its own process and the web client keeps them in the
 //! browser. Both draw the same picture and the same lines of an engine and send the same edits, so
@@ -10,6 +10,7 @@ mod edit;
 mod engine_option;
 mod picture;
 mod position;
+mod stored;
 
 pub use analysis::{AnalysisLine, AnalysisState, LineStep};
 pub use drawing::{BoardShapes, ShapeEdit, ShapeEditFields};
@@ -21,3 +22,4 @@ pub use picture::{
     pgn_text,
 };
 pub use position::{PositionDraft, PositionFields, PositionInput, square, start_position};
+pub use stored::{DatabaseGame, Diagram, PreviewPosition};

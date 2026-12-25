@@ -51,8 +51,8 @@ pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
     ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    NewPositions, PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult,
-    Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    NewPositions, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training,
+    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -77,7 +77,7 @@ pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
 pub use preparation::{PreparationQuery, PreparedSide};
-pub use printing::{DatabaseGame, Diagram, Paper};
+pub use printing::Paper;
 pub use session::{BoardPicture, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
 pub use tablebase_files::{TablebaseFiles, TablebaseFilesAction};
@@ -96,13 +96,14 @@ use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, GameBuilder};
 
-use zobrist_board::{
-    BoardShapes, CurrentPlace, EditorPicture, LegalMove, MoveSquares, NotationMove, Side, Tag,
-    comment_texts, first_game, pgn_text, square, start_position,
-};
 pub use zobrist_board::{
-    EditableTag, GameResult, MoveAction, MoveEdit, MoveSymbol, PositionDraft, PositionFields,
-    PositionInput, PositionSymbol, Promotion, ShapeEdit,
+    DatabaseGame, Diagram, EditableTag, GameResult, MoveAction, MoveEdit, MoveSymbol,
+    PositionDraft, PositionFields, PositionInput, PositionSymbol, PreviewPosition, Promotion,
+    ShapeEdit,
+};
+use zobrist_board::{
+    EditorPicture, LegalMove, MoveSquares, Side, comment_texts, first_game, pgn_text, square,
+    start_position,
 };
 
 mod cloud;
