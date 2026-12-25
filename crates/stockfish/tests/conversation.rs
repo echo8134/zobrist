@@ -57,20 +57,20 @@ fn stockfish_answers_and_makes_room_for_the_next() -> io::Result<()> {
     let mut answers = BufReader::new(answers);
     answer(&mut answers, "readyok")?;
 
-    // Each search that is told to stop names its move once, however soon the next command follows.
+    // Each search that is told to stop names its move once, also while Stockfish reads commands.
     let (send, receive) = mpsc::channel();
     let reader = thread::spawn(move || {
         for line in answers.lines().map_while(Result::ok) {
             drop(send.send(line));
         }
     });
-    for round in 0..2000 {
+    for round in 0..500 {
         writeln!(commands, "position startpos")?;
         writeln!(commands, "go infinite")?;
         let first = receive.recv_timeout(Duration::from_secs(10));
         let first = first.map_err(io::Error::other)?;
         assert!(first.starts_with("info "), "{first} in round {round}");
-        writeln!(commands, "stop")?;
+        commands.write_all("stop\n".repeat(5000).as_bytes())?;
         loop {
             let line = receive.recv_timeout(Duration::from_secs(10));
             let line = line.map_err(|_| io::Error::other(format!("No move in round {round}")))?;
