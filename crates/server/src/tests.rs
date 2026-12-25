@@ -9,6 +9,7 @@ mod mail;
 mod reports;
 mod storage;
 mod tiers;
+mod training;
 mod workos;
 
 use std::fs;
