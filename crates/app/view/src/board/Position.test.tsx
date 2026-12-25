@@ -74,7 +74,7 @@ test("draws a circle on its square and an arrow from beside its piece to its tar
     <Position {...ending} bottomSide="white" drawn={drawn} />,
   );
   expect(page).toMatch(
-    /<circle [^>]*data-drawing="red e5" cx="4.5" cy="3.5" [^>]*stroke="var\(--drawing-red\)"/,
+    /<circle [^>]*data-drawing="red e5" cx="4.5" cy="3.5" [^>]*stroke="var\(--board-drawing-red\)"/,
   );
   // The short arrow comes last and so lies on top.
   const arrows = [

@@ -34,7 +34,7 @@
 
   /* A thin light edge tells arrows apart that lie on the same line. */
   polygon {
-    stroke: var(--drawing-edge);
+    stroke: var(--board-drawing-edge);
     stroke-width: 0.025;
     stroke-linejoin: round;
   }

@@ -71,7 +71,7 @@ export function Drawings({
             cy={y}
             r={circle.radius}
             fill="none"
-            stroke={`var(--drawing-${color})`}
+            stroke={`var(--board-drawing-${color})`}
             strokeWidth={circle.line}
           />
         );
@@ -81,7 +81,7 @@ export function Drawings({
           key={`${color} ${from}-${to}`}
           data-drawing={`${color} ${from}-${to}`}
           points={arrowOutline({ from, to }, bottomSide)}
-          fill={`var(--drawing-${color})`}
+          fill={`var(--board-drawing-${color})`}
         />
       ))}
     </svg>
