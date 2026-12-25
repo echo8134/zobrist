@@ -1,11 +1,15 @@
 //! Board analysis for the web client. The page runs the engine in a worker and only carries its
 //! lines here and the commands back.
 
-use shakmaty::{Chess, Position as _};
+use std::collections::BTreeMap;
+
+use shakmaty::Chess;
 use wasm_bindgen::prelude::wasm_bindgen;
+use zobrist_board::{AnalysisState, Comfortable, EngineOption};
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_core::pgn::{self, Entry};
-use zobrist_engine::{Conversation, LineCount, Position, ending, numbered_moves};
+use zobrist_engine::{Conversation, LineCount, Position, read_options, validate_options};
+
+use crate::games::read_game;
 
 /// One engine from its start until the page ends its worker.
 #[wasm_bindgen]
@@ -17,47 +21,25 @@ pub struct BrowserEngine {
     root: Chess,
 }
 
-/// What the engine panel shows for the position on the board.
-#[wasm_bindgen(getter_with_clone)]
-pub struct EnginePicture {
-    /// Most recent search depth in plies.
-    pub depth: Option<u32>,
-    /// Most recent search speed, in positions per second.
-    #[wasm_bindgen(js_name = nodesPerSecond)]
-    pub nodes_per_second: Option<u32>,
-    /// Number of lines that the engine searches for.
-    #[wasm_bindgen(js_name = lineCount)]
-    pub line_count: u8,
-    /// Largest number of lines that the engine offers.
-    #[wasm_bindgen(js_name = maximumLines)]
-    pub maximum_lines: u8,
-    /// The lines so far, the best one first.
-    pub lines: Vec<EngineLine>,
-    /// How the game ended, if the position has no legal move. The engine then has no line.
-    pub ending: Option<String>,
-}
-
-/// One line that the engine expects.
-#[wasm_bindgen(getter_with_clone)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EngineLine {
-    /// The evaluation from White's point of view.
-    pub evaluation: String,
-    /// The moves in numbered notation.
-    pub notation: String,
-}
-
 #[wasm_bindgen]
 impl BrowserEngine {
-    /// Begins to analyse the position at this place in a PGN game.
+    /// Begins to analyse the position at this place in a PGN game, or what its opponent threatens
+    /// there. The settings are those that `EngineControls` wrote for the page to keep.
     #[wasm_bindgen(constructor)]
-    pub fn new(pgn: &str, place: Vec<usize>, line_count: u8) -> Result<Self, String> {
-        let (search, root) = position_at(pgn, place)?;
+    pub fn new(
+        pgn: &str,
+        place: Vec<usize>,
+        threat: bool,
+        line_count: u8,
+        settings: &str,
+    ) -> Result<Self, String> {
+        let (search, root) = position_at(pgn, place, threat)?;
         let (conversation, commands) = Conversation::start(
             "Engine",
             0,
             search.clone(),
             LineCount::try_from(line_count)?,
+            kept(settings),
         );
         Ok(Self {
             conversation,
@@ -69,9 +51,15 @@ impl BrowserEngine {
     }
 
     /// Follows the board. An edit that leaves the moves up to this place alone changes nothing.
-    pub fn follow(&mut self, pgn: &str, place: Vec<usize>, line_count: u8) -> Result<(), String> {
+    pub fn follow(
+        &mut self,
+        pgn: &str,
+        place: Vec<usize>,
+        threat: bool,
+        line_count: u8,
+    ) -> Result<(), String> {
         let line_count = LineCount::try_from(line_count)?;
-        let (search, root) = position_at(pgn, place)?;
+        let (search, root) = position_at(pgn, place, threat)?;
         if search != self.search {
             self.revision = self.revision.strict_add(1);
             self.search = search;
@@ -103,45 +91,90 @@ impl BrowserEngine {
         self.conversation.identified()
     }
 
-    /// The analysis of the position that the engine follows.
-    pub fn picture(&self) -> Result<EnginePicture, String> {
+    /// The analysis of the position that the engine follows, as the JSON of `AnalysisState`.
+    pub fn picture(&self) -> Result<String, String> {
         let snapshot = self.conversation.snapshot()?;
-        let lines = snapshot.lines.into_iter().filter_map(|line| {
-            Some(EngineLine {
-                evaluation: line.score.for_white(self.root.turn()),
-                notation: numbered_moves(&line.moves, &self.root)?,
-            })
-        });
-        Ok(EnginePicture {
-            depth: snapshot.depth,
-            nodes_per_second: snapshot
-                .nodes_per_second
-                .and_then(|speed| u32::try_from(speed).ok()),
-            line_count: snapshot.line_count.into(),
-            maximum_lines: snapshot.maximum_lines.into(),
-            lines: lines.collect(),
-            ending: ending(&self.root).map(str::to_owned),
-        })
+        json(&AnalysisState::searching(snapshot, &self.root))
     }
 }
 
-fn position_at(pgn: &str, place: Vec<usize>) -> Result<(Position, Chess), String> {
-    let mut single = None;
-    pgn::read_complete_games(pgn.as_bytes(), |entry| {
-        if let Entry::Game {
-            game,
-            problem: None,
-            ..
-        } = entry
-        {
-            single = Some(*game);
+/// The settings that the engine offers in a browser.
+#[wasm_bindgen]
+pub struct EngineControls {
+    options: Vec<zobrist_engine::EngineOption>,
+}
+
+#[wasm_bindgen]
+impl EngineControls {
+    /// Reads them from what the engine said up to `uciok`.
+    #[wasm_bindgen(constructor)]
+    #[must_use]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "JavaScript hands over an array of texts only as a whole."
+    )]
+    pub fn new(output: Vec<String>) -> Self {
+        let mut options = read_options(output.iter().map(String::as_str));
+        for option in &mut options {
+            match option.name.as_str() {
+                "Hash" => option.max = option.max.map(|max| max.min(MOST_HASH)),
+                "EvalFile" => {
+                    option.managed = Some("The engine brings its network with it.".to_owned());
+                }
+                _ => {}
+            }
         }
-    })
-    .map_err(|error| error.to_string())?;
-    let mut editor = GameEditor::new(single.ok_or("The engine cannot read this game.")?);
+        Self { options }
+    }
+
+    /// The settings with the values that the page kept, as the JSON of a list of `EngineOption`.
+    pub fn show(&self, settings: &str) -> Result<String, String> {
+        json(&self.with_values(&kept(settings)).0)
+    }
+
+    /// Checks the player's values, a JSON object of names and values. Answers what the page has to
+    /// keep of them.
+    pub fn save(&self, values: &str) -> Result<String, String> {
+        let values = serde_json::from_str(values).map_err(|error| error.to_string())?;
+        validate_options(&self.options, &values).map_err(|error| error.to_string())?;
+        json(&self.with_values(&values).1)
+    }
+
+    fn with_values(
+        &self,
+        values: &BTreeMap<String, String>,
+    ) -> (Vec<EngineOption>, BTreeMap<String, String>) {
+        let comfortable = Comfortable {
+            threads: 1,
+            hash: 256,
+        };
+        EngineOption::with_values(self.options.clone(), values, None, comfortable)
+    }
+}
+
+/// Megabytes of hash table that fit into the memory of one WebAssembly module. The engine claims
+/// to support more and ends when it gets 2048.
+const MOST_HASH: i32 = 1024;
+
+/// Reads what the page kept. A page can lose or damage it, and the engine then starts with its
+/// own settings.
+fn kept(settings: &str) -> BTreeMap<String, String> {
+    serde_json::from_str(settings).unwrap_or_default()
+}
+
+fn json(value: &impl serde::Serialize) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|error| error.to_string())
+}
+
+fn position_at(pgn: &str, place: Vec<usize>, threat: bool) -> Result<(Position, Chess), String> {
+    let game = read_game(pgn).map_err(|_| "The engine cannot read this game.")?;
+    let mut editor = GameEditor::new(game);
     editor
         .go_to(Place(place))
         .map_err(|_| "The engine cannot find this move.")?;
+    if threat && let Some(threat) = Position::threat(editor.position()) {
+        return Ok(threat);
+    }
     let search = Position::after(
         editor.game().start_position(),
         &editor.moves_to_place(),

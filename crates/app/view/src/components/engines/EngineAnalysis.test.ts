@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   AnalysisTile,
+  Answered,
   BoardIdentity,
   FaceIdentity,
   PublishAnalysis,
@@ -61,18 +62,32 @@ const engine = {
   is_default: true,
 };
 
-function stoppedTile(entries: (typeof engine)[] | undefined, error = "") {
+function stoppedTile(
+  entries: (typeof engine)[] | undefined,
+  error = "",
+  answered = (_: string) => true,
+) {
   vi.mocked(useSyncExternalStore).mockReturnValueOnce({ entries, error });
+  const tile = createElement(EngineAnalysis, {
+    game: 7,
+    origin: { revision: 10, place: [] },
+    draw: vi.fn(),
+    inCheck: false,
+    focused: false,
+  });
   return renderToStaticMarkup(
-    createElement(EngineAnalysis, {
-      game: 7,
-      origin: { revision: 10, place: [] },
-      draw: vi.fn(),
-      inCheck: false,
-      focused: false,
-    }),
+    createElement(Answered, { value: answered }, tile),
   );
 }
+
+test("the web app shows the license of its engine and no cloud engine", () => {
+  const web = stoppedTile([engine], "", (type) => type === "Analysis");
+  expect(web).toContain('href="/assets/stockfish-license.txt"');
+  expect(web).not.toContain("Lichess");
+  const desktop = stoppedTile([engine]);
+  expect(desktop).not.toContain("license");
+  expect(desktop).toContain('aria-label="Show Lichess line"');
+});
 
 test("a download leaves analysis available on the board and toolbar", () => {
   const state = {

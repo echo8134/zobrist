@@ -1,5 +1,5 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { takeLichessTurn } from "../../component";
+import { use, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { Answered, takeLichessTurn } from "../../component";
 import type { CloudAnswer } from "../../generated/CloudAnswer";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import { ask } from "../../ipc";
@@ -93,6 +93,7 @@ function subscribe(notify: () => void) {
 }
 
 export function useCloudEngines() {
+  const answered = use(Answered)("LookupCloud");
   const off = useSyncExternalStore(
     subscribe,
     () => removed,
@@ -100,7 +101,7 @@ export function useCloudEngines() {
   );
   return {
     removed: off,
-    available: order.filter((engine) => !off.includes(engine)),
+    available: order.filter((engine) => answered && !off.includes(engine)),
   };
 }
 

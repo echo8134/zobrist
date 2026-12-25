@@ -3,7 +3,7 @@
 mod engine;
 mod games;
 
-pub use engine::{BrowserEngine, EngineLine, EnginePicture};
+pub use engine::{BrowserEngine, EngineControls};
 pub use games::{BrowserGame, describe_position};
 
 use wasm_bindgen::prelude::wasm_bindgen;

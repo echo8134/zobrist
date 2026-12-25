@@ -14,6 +14,7 @@ import {
 import type { BoardPlace, Game } from "../../component";
 import {
   AnalysisTile,
+  Answered,
   BoardIdentity,
   FaceIdentity,
   PublishAnalysis,
@@ -276,6 +277,8 @@ export function EngineAnalysis({
   const [program, setProgram] =
     useState<Pick<EngineEntry, "name" | "path" | "test">>();
   const { available } = useCloudEngines();
+  // The web app brings one engine with it, whose license every visitor has to find.
+  const builtIn = !use(Answered)("PickEnginePath");
   const display = useEngineDisplay();
   // Without a choice, or when the chosen engine is gone, the tile follows the default.
   const [chosen, setChosen] = useState(() => chosenEngines.get(identity));
@@ -707,6 +710,20 @@ export function EngineAnalysis({
             {service
               ? cloudDisclosure(service)
               : "Start the engine to analyse this position."}
+            {builtIn && (
+              <>
+                {" "}
+                It runs on your device. Its{" "}
+                <a
+                  href="/assets/stockfish-license.txt"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  license and source
+                </a>{" "}
+                are open.
+              </>
+            )}
           </p>
         )}
         {searching && localLines.length === 0 && (

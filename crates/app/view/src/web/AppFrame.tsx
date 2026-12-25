@@ -4,6 +4,7 @@ import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
 import styles from "./AppFrame.module.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
+import { engineAnswers } from "./engineAnswers";
 import { openGames } from "./games";
 import { answered } from "./invoke";
 
@@ -27,9 +28,15 @@ export default function AppFrame() {
     openGames(setProblem).then(
       (games) => {
         if (left) return;
-        const stop = answerWhileSignedIn({ ...start, ...games.answers });
+        const engine = engineAnswers(games);
+        const stop = answerWhileSignedIn({
+          ...start,
+          ...games.answers,
+          ...engine.answers,
+        });
         leave = () => {
           stop();
+          engine.stop();
           games.clear();
         };
         setReady(true);

@@ -453,6 +453,16 @@ pub fn engine_options(path: &Path) -> io::Result<Vec<EngineOption>> {
     Ok(options.into_list())
 }
 
+/// Reads the controls from what a program said up to `uciok`.
+#[must_use]
+pub fn read_options<'line>(output: impl IntoIterator<Item = &'line str>) -> Vec<EngineOption> {
+    let mut options = Options::default();
+    for line in output {
+        options.observe(line);
+    }
+    options.into_list()
+}
+
 fn handshake(path: &Path, mut observe: impl FnMut(&str)) -> io::Result<(Program, Identity)> {
     let program = Program::launch(path).map_err(|error| {
         io::Error::new(
