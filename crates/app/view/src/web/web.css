@@ -805,6 +805,9 @@ pre {
   color: var(--muted);
   font-size: var(--analysis-subtitle-size);
 }
+.inbox .sender > .missing {
+  color: var(--refusal-color);
+}
 .inbox p {
   max-width: 70ch;
   overflow-wrap: anywhere;
@@ -824,6 +827,11 @@ pre {
 }
 .feedback textarea {
   padding: var(--gap);
+}
+.feedback .choices {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
 }
 .feedback p:not([role="alert"]) {
   color: var(--muted);

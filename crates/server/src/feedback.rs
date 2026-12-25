@@ -3,8 +3,9 @@
 
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::ops::Not;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
@@ -18,6 +19,7 @@ use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
 
 use crate::administration::authorize;
+use crate::mail::{Email, Mail};
 use crate::storage::{FEEDBACK, Person, Storage};
 use crate::{ApiError, User};
 
@@ -46,11 +48,18 @@ const FAILED: ApiError = ApiError(
 #[derive(Clone)]
 struct Feedback {
     storage: Storage,
-    /// Held while a message is counted and stored, so that requests at one time share the limit.
-    sending: Arc<Mutex<()>>,
+    mail: Mail,
+    /// Held while messages are counted or changed, so that no request undoes another.
+    writing: Arc<Mutex<()>>,
 }
 
-pub(super) fn routes(storage: Storage) -> Router {
+impl Feedback {
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub(super) fn routes(storage: Storage, mail: Mail) -> Router {
     Router::new()
         .route("/admin/feedback", get(list))
         .route("/admin/feedback/{account}/{id}", put(mark))
@@ -61,7 +70,8 @@ pub(super) fn routes(storage: Storage) -> Router {
         )
         .with_state(Feedback {
             storage,
-            sending: Arc::default(),
+            mail,
+            writing: Arc::default(),
         })
 }
 
@@ -87,6 +97,9 @@ struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
     done: bool,
+    /// Stays true when the server stops before the email has left.
+    #[serde(default, rename = "notEmailed", skip_serializing_if = "Not::not")]
+    not_emailed: bool,
 }
 
 #[derive(Serialize)]
@@ -138,13 +151,11 @@ async fn send(
         app: message.app,
         version: message.version,
         done: false,
+        not_emailed: feedback.mail.is_on(),
     };
     spawn_blocking(move || {
         let folder = feedback.storage.folder(&user.id).join(FEEDBACK);
-        let _sending = feedback
-            .sending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let writing = feedback.writing();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| NOT_SAVED)?
@@ -163,11 +174,45 @@ async fn send(
         let mut random = [0; 4];
         getrandom::fill(&mut random).map_err(|_| NOT_SAVED)?;
         let id = format!("{now}-{}", hex::encode(random));
-        write(&folder, &id, &record).map_err(|_| NOT_SAVED)
+        write(&folder, &id, &record).map_err(|_| NOT_SAVED)?;
+        drop(writing);
+        if record.not_emailed && email(&feedback, &user.id, &record) {
+            let _writing = feedback.writing();
+            // An administrator can have marked the message meanwhile. The mark stays, and if this
+            // fails, the message only claims that its email is missing.
+            if let Ok(Some(mut record)) = read(&folder, &id) {
+                record.not_emailed = false;
+                write(&folder, &id, &record).unwrap_or_default();
+            }
+        }
+        Ok(())
     })
     .await
     .map_err(|_| NOT_SAVED)??;
     Ok(Json(()))
+}
+
+fn email(feedback: &Feedback, sender: &str, record: &Record) -> bool {
+    let Some(Person { id, name, email }) = feedback.storage.person(sender) else {
+        return false;
+    };
+    let app = match record.app {
+        App::Web => "Web",
+        App::Desktop => "Desktop",
+    };
+    let version = record.version.as_deref().unwrap_or_default();
+    let contact = email.as_ref().unwrap_or(&id);
+    // A subject is one line of a limited length, whatever the account is called.
+    let shown: String = name
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(100)
+        .collect();
+    feedback.mail.send(&Email {
+        subject: &format!("Feedback from {shown}"),
+        text: format!("{}\n\n{name}, {contact}\n{app} {version}", record.text).trim_end(),
+        reply_to: email.as_deref(),
+    })
 }
 
 async fn list(State(feedback): State<Feedback>) -> Result<Json<Entries>, ApiError> {
@@ -209,6 +254,7 @@ async fn mark(
     let account = feedback.storage.person(&account).ok_or(NOT_FOUND)?;
     spawn_blocking(move || {
         let folder = feedback.storage.folder(&account.id).join(FEEDBACK);
+        let _writing = feedback.writing();
         let record = match read(&folder, &id) {
             Ok(record) => record.ok_or(FAILED)?,
             Err(error) if error.kind() == ErrorKind::NotFound => return Err(NOT_FOUND),
