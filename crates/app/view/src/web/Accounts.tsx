@@ -8,10 +8,16 @@ import {
   type Register,
   type Tier,
 } from "./api";
+import { SignUps } from "./SignUps";
 
 const KILOBYTE = 1024;
 const GIGABYTE = KILOBYTE ** 3;
 const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+
+export const clock = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 
 export function size(bytes: number) {
   const units = ["KB", "MB", "GB"];
@@ -54,11 +60,7 @@ export function AccountDetails({ api }: { api: Client }) {
   );
 }
 
-export function StorageBar({
-  account,
-}: {
-  account: Exclude<Account, { state: "waiting" }>;
-}) {
+export function StorageBar({ account }: { account: Decided }) {
   const text = `${size(account.usedBytes)} of ${size(account.storageBytes)} used`;
   return (
     <div className="storage">
@@ -74,7 +76,8 @@ export function StorageBar({
   );
 }
 
-export function Accounts({ api }: { api: Client }) {
+/** The parts Sign-ups and Accounts, which show different accounts of the same register. */
+export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
   const [register, setRegister] = useState<Register>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -112,7 +115,9 @@ export function Accounts({ api }: { api: Client }) {
     if (
       decision.state === "blocked" &&
       !window.confirm(
-        `Block ${account.name}? They lose access at once. Nothing is deleted.`,
+        account.state === "waiting"
+          ? `Decline ${account.name}? They see that their account is blocked. You can still approve it later.`
+          : `Block ${account.name}? They lose access at once. Nothing is deleted.`,
       )
     )
       return;
@@ -131,7 +136,10 @@ export function Accounts({ api }: { api: Client }) {
           Loading accounts…
         </p>
       )}
-      {register && (
+      {register && signUps && (
+        <SignUps register={register} busy={busy} decide={decide} />
+      )}
+      {register && !signUps && (
         <>
           <NewAccounts
             // A new entry on the list empties the form.
@@ -149,10 +157,10 @@ export function Accounts({ api }: { api: Client }) {
   );
 }
 
-const order = { waiting: 0, active: 1, blocked: 2 };
+type Decided = Exclude<Account, { state: "waiting" }>;
 
 /** The browser takes many seconds to show thousands of rows with their fields. */
-const SHOWN = 100;
+export const SHOWN = 100;
 
 export function AccountList({
   register,
@@ -168,13 +176,16 @@ export function AccountList({
 }) {
   const [search, setSearch] = useState("");
   const wanted = search.trim().toLowerCase();
-  const accounts = register.accounts
+  const decided = register.accounts.filter(
+    (account) => account.state !== "waiting",
+  );
+  const accounts = decided
     .filter(({ name, email, id }) =>
       `${name}\n${email ?? id}`.toLowerCase().includes(wanted),
     )
     .toSorted(
       (a, b) =>
-        order[a.state] - order[b.state] ||
+        a.state.localeCompare(b.state) ||
         a.name.localeCompare(b.name) ||
         a.id.localeCompare(b.id),
     );
@@ -184,7 +195,7 @@ export function AccountList({
         {size(register.assignedBytes)} of {size(register.totalBytes)} given to
         accounts
       </p>
-      {register.accounts.length > SHOWN && (
+      {decided.length > SHOWN && (
         <div className="account">
           <input
             type="search"
@@ -205,9 +216,8 @@ export function AccountList({
         {accounts.slice(0, SHOWN).map((account) => (
           <AccountRow
             // A new answer of the server replaces what was typed.
-            key={`${account.id} ${account.state} ${account.state !== "waiting" && account.storageBytes}`}
+            key={`${account.id} ${account.state} ${account.storageBytes}`}
             account={account}
-            suggestion={register.accountBytes}
             busy={busy}
             decide={(decision) => decide(account, decision)}
           />
@@ -217,27 +227,20 @@ export function AccountList({
   );
 }
 
-const states = { waiting: "Waiting", active: "Active", blocked: "Blocked" };
+const states = { active: "Active", blocked: "Blocked" };
 
 function AccountRow({
   account,
-  suggestion,
   busy,
   decide,
 }: {
-  account: Account;
-  suggestion: number;
+  account: Decided;
   busy: boolean;
   decide: (decision: AccountDecision | { tier: Tier }) => void;
 }) {
-  const waiting = account.state === "waiting";
-  const limit = waiting ? suggestion : account.storageBytes;
   return (
     <li>
-      <div className="person">
-        <strong className="truncate">{account.name}</strong>
-        <span className="contact truncate">{account.email ?? account.id}</span>
-      </div>
+      <Person account={account} />
       <span className="state" data-state={account.state}>
         {account.administrator ? "Administrator" : states[account.state]}
         <select
@@ -253,38 +256,19 @@ function AccountRow({
           ))}
         </select>
       </span>
-      {waiting ? <span /> : <StorageBar account={account} />}
+      <StorageBar account={account} />
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          const entered = new FormData(event.currentTarget).get("limit");
           decide({
-            state: account.state === "blocked" ? "blocked" : "active",
-            storageBytes: Math.round(Number(entered) * GIGABYTE),
+            state: account.state,
+            storageBytes: enteredLimit(event.currentTarget),
           });
         }}
       >
-        <label>
-          Limit in GB
-          <input
-            name="limit"
-            className="limit"
-            type="number"
-            min="0"
-            step="any"
-            required
-            // Nine digits bring the entry back: storing whole bytes moved it by
-            // less than half of the ninth.
-            defaultValue={Number((limit / GIGABYTE).toFixed(9))}
-            disabled={busy}
-          />
-        </label>
-        <button
-          type="submit"
-          className={`${waiting ? "primary" : "actionButton"} decision`}
-          disabled={busy}
-        >
-          {waiting ? "Approve" : "Save limit"}
+        <Limit bytes={account.storageBytes} busy={busy} />
+        <button type="submit" className="actionButton decision" disabled={busy}>
+          Save limit
         </button>
         {!account.administrator && (
           <button
@@ -294,7 +278,7 @@ function AccountRow({
             onClick={() =>
               decide({
                 state: account.state === "blocked" ? "active" : "blocked",
-                storageBytes: waiting ? 0 : account.storageBytes,
+                storageBytes: account.storageBytes,
               })
             }
           >
@@ -305,6 +289,38 @@ function AccountRow({
     </li>
   );
 }
+
+export function Person({ account }: { account: Account }) {
+  return (
+    <div className="person">
+      <strong className="truncate">{account.name}</strong>
+      <span className="contact truncate">{account.email ?? account.id}</span>
+    </div>
+  );
+}
+
+export function Limit({ bytes, busy }: { bytes: number; busy: boolean }) {
+  return (
+    <label>
+      Limit in GB
+      <input
+        name="limit"
+        className="limit"
+        type="number"
+        min="0"
+        step="any"
+        required
+        // Nine digits bring the entry back: storing whole bytes moved it by
+        // less than half of the ninth.
+        defaultValue={Number((bytes / GIGABYTE).toFixed(9))}
+        disabled={busy}
+      />
+    </label>
+  );
+}
+
+export const enteredLimit = (form: HTMLFormElement) =>
+  Math.round(Number(new FormData(form).get("limit")) * GIGABYTE);
 
 /** Accounts that an administrator creates by address, before anybody has signed up with it. */
 export function NewAccounts({
@@ -330,7 +346,7 @@ export function NewAccounts({
           const entered = new FormData(event.currentTarget);
           invite({
             email: String(entered.get("email")).trim(),
-            storageBytes: Math.round(Number(entered.get("limit")) * GIGABYTE),
+            storageBytes: enteredLimit(event.currentTarget),
           });
         }}
       >
@@ -344,19 +360,7 @@ export function NewAccounts({
             disabled={busy}
           />
         </label>
-        <label>
-          Limit in GB
-          <input
-            name="limit"
-            className="limit"
-            type="number"
-            min="0"
-            step="any"
-            required
-            defaultValue={Number((accountBytes / GIGABYTE).toFixed(9))}
-            disabled={busy}
-          />
-        </label>
+        <Limit bytes={accountBytes} busy={busy} />
         <button type="submit" className="primary" disabled={busy}>
           Create account
         </button>

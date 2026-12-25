@@ -36,10 +36,11 @@ import page from "./DatabasesPage.module.css";
 import { activeFilters } from "./FilterGames";
 import {
   blankCard,
+  type CardChange,
   type Cards,
   displayName,
   groupCollections,
-  isRepertoireFor,
+  isRepertoireForBoth,
   Library,
 } from "./Library";
 import { RepertoireTraining } from "./RepertoireTraining";
@@ -214,6 +215,17 @@ export async function saveCard(path: string, card: CollectionCard) {
   } finally {
     keep({ activity: "Ready" });
   }
+}
+
+let lastChange: Promise<unknown> = Promise.resolve();
+
+/** Saves one change after another, each to the card that the one before it left. */
+function changeCard(path: string, change: CardChange) {
+  const saved = lastChange.then(() =>
+    saveCard(path, change(kept.cards[path] ?? blankCard)),
+  );
+  lastChange = saved.catch(() => undefined);
+  return saved;
 }
 
 async function editTags(edit: TagEdit) {
@@ -673,8 +685,8 @@ export function DatabasesPage({
         tags={tags}
         busy={busy}
         inspect={(path, background) => openCollection(app, path, background)}
-        save={(path, card) => {
-          void saveCard(path, card)
+        change={(path, change) => {
+          void changeCard(path, change)
             .then(() => {
               // The player may have left Files before the save finished.
               tell("libraryChanged", undefined);
@@ -712,10 +724,7 @@ export function DatabasesPage({
         key={trained.path}
         path={trained.path}
         name={displayName(trained, card)}
-        bothColors={
-          isRepertoireFor("white", card.role) &&
-          isRepertoireFor("black", card.role)
-        }
+        bothColors={isRepertoireForBoth(card)}
         close={() => train(undefined)}
       />
     );

@@ -33,7 +33,7 @@ import styles from "./BoardPage.module.css";
 import {
   BoardAppearanceDialog,
   useHighlightedRepertoire,
-  useLiveAnalysis,
+  useRatedMoves,
 } from "./BoardSettings";
 import {
   EnginePlayBar,
@@ -275,7 +275,8 @@ export function BoardPage({
   const showsRepertoire = tab.repertoireHints ?? highlighted;
   // In a game against the engine the colors would tell the best moves.
   const playing = tab.opponent && tab.opponent.state.type !== "over";
-  const live = useLiveAnalysis() && !panel && !playing;
+  const ratedMoves = useRatedMoves();
+  const live = ratedMoves !== "none" && !panel && !playing;
   const LiveAnalysis = faces.find(({ beside }) => beside.liveAnalysis)?.beside
     .liveAnalysis;
   const [gradedMoves, setGradedMoves] = useState<GradedMove[]>([]);
@@ -283,10 +284,16 @@ export function BoardPage({
   // The engine works only where the pointer comes to the board, not at each step through a game.
   const shownPosition = `${tab.game}:${picture.revision}`;
   const [reached, setReached] = useState("");
-  const liveSquares = useMemo(
+  const marks = useMemo(
     () =>
-      live ? { moves: gradedMoves, repertoire: repertoireMoves } : undefined,
-    [live, gradedMoves, repertoireMoves],
+      live || (showsRepertoire && !panel)
+        ? {
+            repertoire: repertoireMoves,
+            graded: live ? gradedMoves : [],
+            rateRepertoire: ratedMoves === "all",
+          }
+        : undefined,
+    [live, showsRepertoire, panel, repertoireMoves, gradedMoves, ratedMoves],
   );
   const engine = faces.find(({ beside }) => beside.analysisTools);
   const AnalysisTools = engine?.beside.analysisTools;
@@ -342,8 +349,7 @@ export function BoardPage({
       onAppearance={() => setAppearanceOpen(true)}
       onMove={onMove}
       onShapes={onShapes}
-      repertoire={showsRepertoire && !panel ? repertoireMoves : undefined}
-      live={liveSquares}
+      marks={marks}
       onReach={() => setReached(shownPosition)}
     />
   );

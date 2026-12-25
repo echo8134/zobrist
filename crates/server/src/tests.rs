@@ -9,6 +9,7 @@ mod feedback;
 mod invitations;
 mod log;
 mod mail;
+mod puzzles;
 mod reports;
 mod storage;
 mod tiers;
