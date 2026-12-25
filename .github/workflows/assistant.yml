@@ -40,7 +40,8 @@ jobs:
       - run: pnpm --dir crates/app/view build
       - run: cargo test --package zobrist-app --lib --locked --no-run
       # A run without a test would end green.
-      - run: cargo test --package zobrist-app --lib --locked a_real_model -- --ignored --list | grep ': test$'
+      - run: |
+          cargo test --package zobrist-app --lib --locked a_real_model -- --ignored --list | grep ': test$'
       # The programs of the build have run by now. Only the tests get the key.
       - run: cargo test --package zobrist-app --lib --locked a_real_model -- --ignored --nocapture --test-threads 1
         env:
