@@ -3,10 +3,12 @@
 mod exchange;
 mod game_analysis;
 mod move_grades;
+mod opponent;
 
 pub use exchange::Conversation;
 pub use game_analysis::{AnalysedGame, Comparison, GameAnalyser, Mistake, Standing};
 pub use move_grades::{MoveGrade, grade_moves};
+pub use opponent::{Candidate, set_rating};
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
