@@ -54,6 +54,9 @@ pub struct BoardTab {
     tiles: Option<String>,
 }
 
+/// How many links can wait. Each one opens a board, so more than these are left out.
+const WAITING_LINKS: usize = 10;
+
 /// Links to games that other programs have sent and the view has not taken yet.
 #[derive(Default)]
 pub(super) struct GameLinks(std::sync::Mutex<VecDeque<String>>);
@@ -145,7 +148,10 @@ impl SharedGames {
     /// an empty link, which is refused when it is opened, so the player learns why nothing came.
     pub fn receive_link(&self, address: &str) {
         let link = game_link(address).unwrap_or_default();
-        self.game_links.waiting().push_back(link);
+        let mut waiting = self.game_links.waiting();
+        if waiting.len() < WAITING_LINKS {
+            waiting.push_back(link);
+        }
     }
 
     /// Restores or saves a board session. PGN conversion and file I/O run outside the game lock.
