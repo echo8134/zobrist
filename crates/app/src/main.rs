@@ -49,8 +49,15 @@ fn isolated_driver(
             && data.is_some_and(|path| std::path::Path::new(path).is_absolute()))
 }
 
+/// macOS brings a link to the running app by itself.
+#[cfg(target_os = "macos")]
+fn one_app(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder
+}
+
 /// Lets a second start hand its link to the running app and end. Window tests run many apps with
 /// one identifier side by side, so a driver build leaves this out.
+#[cfg(not(target_os = "macos"))]
 fn one_app(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     if cfg!(feature = "webdriver") {
         return builder;
@@ -64,7 +71,7 @@ fn one_app(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
 
 /// Ends a second start, which leaves the profile to the running app.
 fn give_way(context: tauri::Context) -> tauri::Result<ExitCode> {
-    if cfg!(not(feature = "webdriver")) {
+    if cfg!(not(any(feature = "webdriver", target_os = "macos"))) {
         // This ends the process once the running app has answered.
         drop(one_app(tauri::Builder::default()).build(context)?);
     }
