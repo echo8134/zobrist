@@ -9,13 +9,14 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Arguments;
 use crate::activity::Activity;
 use crate::deletions::{self, Deletion, List, settle};
 use crate::engine::Remote;
+use crate::feedback::Feedback;
 use crate::log::Event;
+use crate::mail::Mail;
 use crate::storage::{Limits, SignUp, Storage};
-use crate::training;
+use crate::{Arguments, accounts, training};
 
 const MARKER: &str = "restored";
 /// No account ID has a space.
@@ -92,6 +93,14 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
         SignUp::default(),
         HashSet::new(),
     )?;
+    // Without them, their messages would look as if nobody had sent them.
+    accounts::grant_configured(&arguments.config, &storage)?;
+    let mail = Mail::open(
+        storage.shared_file("email.json"),
+        arguments.post.clone(),
+        storage.log().clone(),
+    );
+    let feedback = Feedback::open(storage.clone(), mail);
     let activity = Activity::open(storage.clone());
     let engine = Remote::open(storage.clone(), arguments.engine_socket.clone());
     storage
@@ -103,6 +112,7 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
             Deletion::Account => {
                 // Only the record in the folder has the ID, so the folder goes last.
                 if let Some(id) = storage.id(&name) {
+                    feedback.ask_to_check_notes(&id)?;
                     let _writing = activity.writing();
                     activity.forget(&id)?;
                     engine
@@ -115,6 +125,9 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
             // Refused above.
             Deletion::Unknown(_) => {}
         }
+    }
+    if repeated.accounts > 0 {
+        feedback.forget_deleted_accounts()?;
     }
     // Ext4 and XFS keep the order of these changes, so a power cut never leaves the new list
     // without the deletions, or no marker without the new list.

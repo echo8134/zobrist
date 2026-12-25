@@ -137,6 +137,7 @@ fn router(
         storage.log().clone(),
     );
     let feedback = Feedback::open(storage.clone(), mail.clone());
+    feedback.clone().deliver_every_hour();
     // Entries from before the log was turned off still go in time and with their account.
     let activity = Activity::open(storage.clone());
     let web_errors = reports.web.is_some();

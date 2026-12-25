@@ -961,14 +961,15 @@ impl Storage {
 
     /// Repeats a deletion in accounts from a backup, where the account can still be active.
     pub(super) fn remove_again(&self, folder: &str) -> io::Result<()> {
-        let account = self.id(folder).and_then(|id| self.record(&id).ok());
-        if let Some(Record { id, email, .. }) = account {
-            if let Some(email) = email {
-                self.log().forget(&email, &id)?;
-            }
-            return self.take_out(&id)?.close();
+        let account = self.id(folder).and_then(|id| self.accounts().remove(&id));
+        if let Some(Record {
+            id,
+            email: Some(email),
+            ..
+        }) = account.map(|account| account.record)
+        {
+            self.log().forget(&email, &id)?;
         }
-        // Without a record there are at most analyses.
         match fs::remove_dir_all(self.0.root.join(folder)) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
             _ => Ok(()),

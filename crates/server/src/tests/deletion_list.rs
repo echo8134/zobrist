@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -406,6 +406,42 @@ async fn a_restored_copy_forgets_what_was_deleted_after_it() {
         .map(|day| fs::read_to_string(day.unwrap().path()).unwrap())
         .collect();
     assert!(!stored.contains("same@example.test"));
+}
+
+#[tokio::test]
+async fn the_notes_of_a_copy_forget_a_deleted_player_too() {
+    let (preview, browser) = Preview::with_a_player().await;
+    let hello = json!({"text":"Hello","app":"web"});
+    for _ in 0..2 {
+        let feedback = browser.change(Method::POST, "/api/feedback", &hello);
+        preview.api(feedback, StatusCode::OK).await;
+    }
+    let feedback = Preview::with_body("POST", "/api/feedback", &preview.bob, &hello);
+    preview.api(feedback, StatusCode::OK).await;
+    let cases = preview.cases().await;
+    let of_bob = cases["cases"][0]["messages"][0]["id"].as_str().unwrap();
+    let notes = json!({"state":"new","notes":"One lives in Bonn."});
+    for (path, body) in [
+        ("1", &notes),
+        ("2", &notes),
+        (&format!("2/messages/{of_bob}"), &Value::Null),
+    ] {
+        let path = format!("/api/admin/cases/{path}");
+        let request = Preview::with_body("PUT", &path, &preview.alice, body);
+        preview.api(request, StatusCode::OK).await;
+    }
+    let config = preview.restored_copy();
+    preview.delete_account(ONE).await;
+    repeat(&config, &preview.list(), &[]).await.unwrap();
+    let cases = config.with_added_extension("analyses").join("cases");
+    let stored = ["1.json", "2.json"].map(|case| fs::read_to_string(cases.join(case)).unwrap());
+    assert_eq!(
+        stored,
+        [
+            r#"{"state":"done","notes":""}"#,
+            r#"{"state":"new","notes":"One lives in Bonn.\n\nA player of this case deleted their account. Remove what the notes say about them."}"#
+        ]
+    );
 }
 
 #[tokio::test]

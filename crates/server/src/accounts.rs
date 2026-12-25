@@ -101,11 +101,23 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
+fn read(path: &Path) -> Result<Config, Box<dyn Error>> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+/// Lets the storage know the accounts that only the configuration names.
+pub(super) fn grant_configured(path: &Path, storage: &Storage) -> Result<(), Box<dyn Error>> {
+    for user in read(path)?.users {
+        storage.grant(&user.id, &user.name)?;
+    }
+    Ok(())
+}
+
 impl Accounts {
     pub(super) fn load(path: &Path, origin: Origin) -> Result<Self, Box<dyn Error>> {
         let folder = path.with_added_extension("analyses");
         restored::refuse(&folder)?;
-        let config: Config = serde_json::from_slice(&fs::read(path)?)?;
+        let config = read(path)?;
         let directory = path.parent().ok_or("Missing configuration directory.")?;
         let mut library = HashMap::new();
         for collection in config.collections {

@@ -66,22 +66,24 @@ struct Unnamed {
 
 impl Feedback {
     pub(super) fn open(storage: Storage, mail: Mail) -> Self {
-        let feedback = Self {
+        Self {
             cases: Cases::open(storage.shared_file("cases")),
             storage,
             mail,
             writing: Arc::default(),
             unnamed: Arc::default(),
-        };
-        let delivering = feedback.clone();
+        }
+    }
+
+    /// Only for a server that runs, because it sends emails.
+    pub(super) fn deliver_every_hour(self) {
         thread::spawn(move || {
             loop {
                 // What stays behind after an error waits for the next hour.
-                delivering.deliver().unwrap_or_default();
+                self.deliver().unwrap_or_default();
                 thread::sleep(Duration::from_hours(1));
             }
         });
-        feedback
     }
 
     fn unnamed_folder(&self) -> PathBuf {
