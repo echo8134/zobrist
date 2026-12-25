@@ -109,6 +109,7 @@
 
 .methods {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--files-toolbar-gap);
   min-width: 0;
   margin: 0;
