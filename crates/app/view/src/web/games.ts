@@ -1,10 +1,11 @@
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { GameFile } from "../generated/GameFile";
 import type { GamePicture } from "../generated/GamePicture";
+import type { GameReview } from "../generated/GameReview";
 import type { OpenedGame } from "../generated/OpenedGame";
 import type { VariationAnswer } from "../generated/VariationAnswer";
 import type { Answers } from "./answers";
-import type { BrowserGame } from "./rust/zobrist_browser";
+import type { BrowserGame, BrowserReview } from "./rust/zobrist_browser";
 
 /** A game as the server has it. The PGN comes from the same writer as that of the open game. */
 export type Held = { file: GameFile; pgn: string };
@@ -44,6 +45,11 @@ type Edit = Extract<
       | "DeleteRest";
   }
 >;
+
+/** The answer of Rust, which leaves out the picture that the page completes. */
+type AddedReview =
+  | Omit<Extract<GameReview, { type: "Added" }>, "picture">
+  | Extract<GameReview, { type: "Failed" }>;
 
 const newGame = "*\n";
 const stopped =
@@ -207,6 +213,17 @@ export async function openGames(tell: (reason: string) => void) {
       return added
         ? { type: "Added", picture: open.picture }
         : { type: "Present" };
+    },
+    /** Puts the result of an analysis into the game, unless its moves have changed. */
+    addReview(game: number, review: BrowserReview): GameReview {
+      const open = games.get(game);
+      const added = open && change(open, (rust) => rust.addReview(review));
+      // `tell` has heard why nothing was added.
+      if (!open || added === undefined) return { type: "Idle" };
+      const answer: AddedReview = JSON.parse(added);
+      return answer.type === "Added"
+        ? { ...answer, picture: open.picture }
+        : answer;
     },
     numbers: () => [...games.keys()],
     clear() {

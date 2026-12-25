@@ -2,9 +2,11 @@
 
 mod engine;
 mod games;
+mod review;
 
 pub use engine::{BrowserEngine, EngineControls};
 pub use games::{BrowserGame, describe_position};
+pub use review::BrowserReview;
 
 use wasm_bindgen::prelude::wasm_bindgen;
 

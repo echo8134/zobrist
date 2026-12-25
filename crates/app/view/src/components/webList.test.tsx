@@ -17,6 +17,7 @@ test("the web app offers no tile of a component that it leaves out", () => {
     "Board",
     "Notation",
     "Engine",
+    "Evaluation graph",
     "Comments",
   ]);
   const asked: TileKind[] = ["Comments", "Engine", "Database"];

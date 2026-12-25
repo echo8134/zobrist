@@ -5,13 +5,16 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Square};
 use wasm_bindgen::prelude::wasm_bindgen;
 use zobrist_board::{
-    EditableTag, EditorPicture, GameResult, MoveEdit, MoveSymbol, PositionInput, PositionSymbol,
-    Promotion, ShapeEdit, first_game, pgn_text, square, start_position,
+    EditableTag, EditorPicture, Evaluated, GameResult, MoveEdit, MoveSymbol, PositionInput,
+    PositionSymbol, Promotion, ShapeEdit, first_game, pgn_text, square, start_position,
 };
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, MainLine};
 use zobrist_core::pgn;
 use zobrist_engine::Position;
+
+use crate::engine::json;
+use crate::review::BrowserReview;
 
 const UNREADABLE: &str = "This text is not one complete PGN game.";
 const TOO_LARGE: &str = "This game is too large for Zobrist in the browser.";
@@ -83,6 +86,13 @@ enum Asked {
     PromoteVariation,
     DeleteVariation,
     DeleteRest,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type")]
+enum AddedReview {
+    Added { evaluated: Evaluated },
+    Failed { message: &'static str },
 }
 
 #[derive(Serialize)]
@@ -165,6 +175,23 @@ impl BrowserGame {
         let added = self.editor.add_variation(&moves).ok();
         self.settle()?;
         Ok(added)
+    }
+
+    /// Puts the result of an analysis into the game in one undo step, or tells the player why it
+    /// does not fit any more. Answers with the JSON of `GameReview` without its picture.
+    #[wasm_bindgen(js_name = addReview)]
+    pub fn add_review(&mut self, review: &BrowserReview) -> Result<String, String> {
+        let analysed = review
+            .analysed()
+            .ok_or("The engine has not seen the whole game.")?;
+        let added = match analysed.add_to(&mut self.editor) {
+            Ok(()) => AddedReview::Added {
+                evaluated: Evaluated::of(&analysed, true),
+            },
+            Err(message) => AddedReview::Failed { message },
+        };
+        self.settle()?;
+        json(&added)
     }
 
     /// Everything the view draws for the game, as the JSON of `GamePicture` without its file.
@@ -404,6 +431,30 @@ mod tests {
         );
         assert!(game.pgn() == full, "the game changed");
         assert_eq!(picture(&game)["tags"], json!([]));
+    }
+
+    #[test]
+    fn a_review_that_the_server_could_not_save_is_taken_back() {
+        // The few bytes below the limit have no room for two evaluations.
+        let long = "x".repeat(1_048_150);
+        let full = format!("1. e4 {{{long}}} 1... e5 {{{long}}} *\n");
+        let mut game = BrowserGame::new(&full, Vec::new()).unwrap();
+        let mut review = BrowserReview::new(&full, 200, "{}").unwrap();
+        for line in ["uciok", "readyok"] {
+            review.receive(line).unwrap();
+        }
+        while !review.finished() {
+            review.receive("info depth 5 score cp 20 pv e7e5").unwrap();
+            review.receive("bestmove e7e5").unwrap();
+        }
+        assert_eq!(
+            game.add_review(&review),
+            Err(
+                "Your last change would make this game too large to save. It was undone."
+                    .to_owned()
+            )
+        );
+        assert!(game.pgn() == full, "the game changed");
     }
 
     #[test]
