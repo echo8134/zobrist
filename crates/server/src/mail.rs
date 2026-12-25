@@ -12,15 +12,16 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
 
 use crate::administration::authorize;
+use crate::log::{Event, Log};
 use crate::storage::Storage;
-use crate::{ApiError, https_agent};
+use crate::{ApiError, User, https_agent};
 
 /// The free plan of Resend sends 100 emails a day, and sign-up emails may share it.
 const EMAILS_A_DAY: u32 = 50;
@@ -66,13 +67,14 @@ pub(super) struct Mail(Arc<Shared>);
 struct Shared {
     file: PathBuf,
     post: Post,
+    log: Log,
     settings: Mutex<Option<Settings>>,
     /// The current day and how many emails left on it.
     sent: Mutex<(u64, u32)>,
 }
 
 impl Mail {
-    pub(super) fn open(file: PathBuf, post: Post) -> Self {
+    pub(super) fn open(file: PathBuf, post: Post, log: Log) -> Self {
         // The site has to start without emails too. Then the page Administration shows them as off.
         let settings = fs::read(&file)
             .ok()
@@ -80,6 +82,7 @@ impl Mail {
         Self(Arc::new(Shared {
             file,
             post,
+            log,
             settings: Mutex::new(settings),
             sent: Mutex::default(),
         }))
@@ -132,7 +135,7 @@ impl Mail {
 
     // Both changes hold the settings for as long as they touch the file. Two at the same time would
     // otherwise leave a file that does not match what the server does until its next start.
-    fn store(&self, settings: Settings) -> io::Result<()> {
+    fn store(&self, by: &str, settings: Settings) -> io::Result<()> {
         let mut current = self.settings();
         let folder = self.0.file.parent().ok_or(ErrorKind::NotFound)?;
         fs::create_dir_all(folder)?;
@@ -140,13 +143,18 @@ impl Mail {
         let mut staged = NamedTempFile::new_in(folder)?;
         serde_json::to_writer(&mut staged, &settings)?;
         staged.as_file().sync_all()?;
+        let to = settings.to.clone();
+        self.0.log.add(by, Event::EmailsOn { to })?;
         staged.persist(&self.0.file)?;
         *current = Some(settings);
         Ok(())
     }
 
-    fn turn_off(&self) -> io::Result<()> {
+    fn turn_off(&self, by: &str) -> io::Result<()> {
         let mut current = self.settings();
+        if current.is_some() {
+            self.0.log.add(by, Event::EmailsOff)?;
+        }
         match fs::remove_file(&self.0.file) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             Ok(()) | Err(_) => (),
@@ -187,6 +195,7 @@ async fn show(State(mail): State<Mail>) -> Json<Option<Destination>> {
 
 async fn change(
     State(mail): State<Mail>,
+    Extension(user): Extension<User>,
     settings: Result<Json<Settings>, JsonRejection>,
 ) -> Result<Json<Destination>, ApiError> {
     let Json(settings) =
@@ -221,15 +230,18 @@ async fn change(
                 ),
             })?;
         let to = settings.to.clone();
-        mail.store(settings).map_err(|_| FAILED)?;
+        mail.store(&user.id, settings).map_err(|_| FAILED)?;
         Ok(Json(Destination { to }))
     })
     .await
     .map_err(|_| FAILED)?
 }
 
-async fn turn_off(State(mail): State<Mail>) -> Result<Json<Option<Destination>>, ApiError> {
-    spawn_blocking(move || mail.turn_off())
+async fn turn_off(
+    State(mail): State<Mail>,
+    Extension(user): Extension<User>,
+) -> Result<Json<Option<Destination>>, ApiError> {
+    spawn_blocking(move || mail.turn_off(&user.id))
         .await
         .map_err(|_| FAILED)?
         .map_err(|_| FAILED)?;
