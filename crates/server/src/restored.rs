@@ -79,6 +79,11 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
         match entry.deletion {
             Deletion::Account => repeated.accounts += 1,
             Deletion::Training { .. } => repeated.training += 1,
+            Deletion::Unknown(_) => {
+                return Err(
+                    "Only a newer version of the server can repeat all of these deletions.".into(),
+                );
+            }
         }
     }
     let storage = Storage::open(
@@ -107,6 +112,8 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
                 storage.remove_again(&name)?;
             }
             Deletion::Training { round } => training::forget(&folder.join(name), round)?,
+            // Refused above.
+            Deletion::Unknown(_) => {}
         }
     }
     // Ext4 and XFS keep the order of these changes, so a power cut never leaves the new list

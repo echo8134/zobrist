@@ -554,6 +554,44 @@ async fn a_repetition_refuses_live_accounts_and_the_wrong_list() {
 }
 
 #[tokio::test]
+async fn kinds_of_a_newer_version_are_kept_but_not_repeated() {
+    let mut preview = Preview::new();
+    preview.train(&preview.bob, &Value::Null).await;
+    let time = now();
+    let newer = json!({"number":2,"time":time,"account":folder_name("bob"),
+        "kind":"file","file":"0f","parts":[1,{"b":null,"a":18_446_744_073_709_551_615_u64}]});
+    let entries = [training(1, time, "bob", 9), newer];
+    fs::write(preview.list(), signed(3, time, &entries)).unwrap();
+    preview.configure(&json!({}));
+    preview.delete_training(&preview.bob, StatusCode::OK).await;
+    let (header, kept) = read(&preview.list());
+    assert_eq!((&header["first"], &header["next"]), (&json!(1), &json!(4)));
+    assert_eq!(kept[..2], entries);
+
+    // A copy that already knows the entry has nothing to repeat.
+    let config = preview.restored_copy();
+    assert_eq!(
+        repeat(&config, &preview.list(), &[]).await,
+        Ok(json!({"accounts":0,"training":0}))
+    );
+
+    let preview = Preview::new();
+    preview.train(&preview.bob, &Value::Null).await;
+    let config = preview.restored_copy();
+    let newest = preview.directory.path().join("newest.jsonl");
+    fs::write(&newest, signed(3, time, &entries)).unwrap();
+    let folder = config.with_added_extension("analyses");
+    let saved = folder.join(folder_name("bob")).join("training.jsonl");
+    let before = fs::read(&saved).unwrap();
+    assert_eq!(
+        repeat(&config, &newest, &[]).await,
+        Err("Only a newer version of the server can repeat all of these deletions.".into())
+    );
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    assert!(folder.join("restored").exists());
+}
+
+#[tokio::test]
 async fn a_folder_without_a_record_goes_too() {
     let preview = Preview::new();
     let config = preview.restored_copy();
