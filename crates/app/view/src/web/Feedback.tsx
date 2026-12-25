@@ -1,43 +1,50 @@
-import { useState } from "react";
 import { type Client, message } from "./api";
 
 const LIMIT = 10_000;
 
-/** The caller keeps the text, so that it survives a look at the board. */
+export type Draft = {
+  text: string;
+  state?: "sending" | "sent";
+  error?: string;
+};
+
+export async function send(
+  api: Client,
+  text: string,
+  setDraft: (draft: Draft) => void,
+) {
+  setDraft({ text, state: "sending" });
+  try {
+    await api.sendFeedback(text);
+    setDraft({ text: "", state: "sent" });
+  } catch (error) {
+    setDraft({ text, error: message(error) });
+  }
+}
+
+/**
+ * The caller keeps the whole draft. A look at the board drops this form, and a new one
+ * must neither lose the text nor allow changes that the end of a running send would erase.
+ */
 export function FeedbackForm({
   api,
-  text,
-  setText,
+  draft: { text, state, error },
+  setDraft,
 }: {
   api: Client;
-  text: string;
-  setText: (text: string) => void;
+  draft: Draft;
+  setDraft: (draft: Draft) => void;
 }) {
-  const [state, setState] = useState<"sending" | "sent">();
-  const [error, setError] = useState("");
   // The server counts characters too, not the two units that JavaScript needs for some of them.
   const length = [...text.trim()].length;
   const tooLong = length > LIMIT;
-
-  async function send() {
-    setState("sending");
-    setError("");
-    try {
-      await api.sendFeedback(text);
-      setText("");
-      setState("sent");
-    } catch (error) {
-      setError(message(error));
-      setState(undefined);
-    }
-  }
 
   return (
     <form
       className="feedback"
       onSubmit={(event) => {
         event.preventDefault();
-        void send();
+        void send(api, text, setDraft);
       }}
     >
       <label>
@@ -47,10 +54,7 @@ export function FeedbackForm({
           autoComplete="off"
           value={text}
           readOnly={state === "sending"}
-          onChange={(event) => {
-            setText(event.target.value);
-            setState(undefined);
-          }}
+          onChange={(event) => setDraft({ text: event.target.value })}
         />
       </label>
       <p>

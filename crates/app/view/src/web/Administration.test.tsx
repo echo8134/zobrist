@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { FeedbackList, filtered } from "./Administration";
 import { client, type Feedback } from "./api";
-import { FeedbackForm } from "./Feedback";
+import { type Draft, FeedbackForm, send } from "./Feedback";
 
 const board: Feedback = {
   id: "1766671200-0123abcd",
@@ -71,8 +71,8 @@ test("feedback can be sent once it has text of a length that the server accepts"
     renderToStaticMarkup(
       <FeedbackForm
         api={client("code", vi.fn())}
-        text={text}
-        setText={vi.fn()}
+        draft={{ text }}
+        setDraft={vi.fn()}
       />,
     );
   const off = /<button[^>]* disabled=""[^>]*>Send<\/button>/;
@@ -84,6 +84,38 @@ test("feedback can be sent once it has text of a length that the server accepts"
   expect(form("a".repeat(10_001))).toContain(
     "Your feedback has 10,001 characters. Shorten it to 10,000.",
   );
+});
+
+test("a form opened again during a slow send stays locked until the answer", async () => {
+  let draft: Draft = { text: "" };
+  const setDraft = (next: Draft) => {
+    draft = next;
+  };
+  const api = client("code", vi.fn());
+  // Every look at another page drops the form and shows a new one with the same draft.
+  const reopened = () =>
+    renderToStaticMarkup(
+      <FeedbackForm api={api} draft={draft} setDraft={setDraft} />,
+    );
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({ error: "Try again tomorrow." }, { status: 429 }),
+    )
+    .mockResolvedValueOnce(Response.json(null));
+  try {
+    const refused = send(api, "First", setDraft);
+    expect(reopened()).toMatch(/<textarea[^>]* readOnly=""[^>]*>First</);
+    expect(reopened()).toMatch(/<button[^>]* disabled=""[^>]*>Sending…</);
+    await refused;
+    expect(reopened()).toMatch(/<textarea(?![^>]*readOnly)[^>]*>First</);
+    expect(reopened()).toContain("Try again tomorrow.");
+    await send(api, "First", setDraft);
+    expect(reopened()).toMatch(/<textarea(?![^>]*readOnly)[^>]*><\/textarea>/);
+    expect(reopened()).toContain("Thank you. Your feedback is in.");
+  } finally {
+    request.mockRestore();
+  }
 });
 
 test("the browser names its app, and a mark goes to the message of its account", async () => {

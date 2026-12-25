@@ -9,7 +9,7 @@ import { StorageUse } from "./Accounts";
 import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { type Client, message, readSession, type User } from "./api";
-import { FeedbackForm } from "./Feedback";
+import { type Draft, FeedbackForm } from "./Feedback";
 import {
   type LockedDraft,
   Login,
@@ -181,7 +181,7 @@ function Workspace({
   );
   const [retry, setRetry] = useState(0);
   const [collections, setCollections] = useState(user.collections);
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState<Draft>({ text: "" });
   const dirty = hasChanges(editor);
   useEffect(() => api.watchErrors(window), [api]);
   useEffect(
@@ -317,7 +317,7 @@ function Workspace({
             </>
           }
           feedback={
-            <FeedbackForm api={api} text={feedback} setText={setFeedback} />
+            <FeedbackForm api={api} draft={feedback} setDraft={setFeedback} />
           }
           administration={user.administrator && <Administration api={api} />}
           collections={collections}
