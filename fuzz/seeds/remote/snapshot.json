@@ -1,0 +1,1 @@
+{"type":"snapshot","search":7,"depth":31,"nodes":84000000,"nodesPerSecond":null,"finished":false,"lines":[{"score":{"centipawns":31},"chances":{"wins":80,"draws":910,"losses":10},"moves":["e2e4"]},{"score":{"mate":-3},"chances":null,"moves":["f2f3","e7e5"]}]}

@@ -97,7 +97,8 @@ export function GameDataForm({
   onSave,
   onClose,
 }: Props) {
-  const answered = use(Answered);
+  // Where no file can be picked, each new game becomes an analysis of its own.
+  const picksFile = use(Answered)("PickPgnPath");
   const resultId = useId();
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -233,24 +234,33 @@ export function GameDataForm({
       >
         {saving && (
           <div className={destinationRow}>
-            <div className={field}>
-              <span className={fieldName}>Source</span>
-              <FileLocation
-                path={source}
-                placeholder={
-                  picture.canSaveCopy ? "Game copy" : "Current board"
-                }
-              />
-            </div>
-            <div className={field} aria-live="polite">
-              <span className={fieldName}>Append game to</span>
-              <FileLocation
-                path={destination}
-                placeholder="Choose a PGN file or database"
-              />
-            </div>
+            {picksFile ? (
+              <>
+                <div className={field}>
+                  <span className={fieldName}>Source</span>
+                  <FileLocation
+                    path={source}
+                    placeholder={
+                      picture.canSaveCopy ? "Game copy" : "Current board"
+                    }
+                  />
+                </div>
+                <div className={field} aria-live="polite">
+                  <span className={fieldName}>Append game to</span>
+                  <FileLocation
+                    path={destination}
+                    placeholder="Choose a PGN file or database"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className={field}>
+                <span className={fieldName}>Save as</span>
+                <strong>New analysis</strong>
+              </div>
+            )}
             <div className={pickers}>
-              {answered("PickPgnPath") && (
+              {picksFile && (
                 <>
                   {" "}
                   <button

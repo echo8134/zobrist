@@ -101,10 +101,10 @@ for (const set of [
   {
     name: "cburnett",
     credit: "Cburnett chess pieces by Colin M.L. Burnett",
-    license: "GPL-2.0-or-later",
-    heading: "GNU GENERAL PUBLIC LICENSE",
+    license: "BSD-3-Clause",
+    heading: "Redistribution and use in source and binary forms",
     licenseDigest:
-      "00d857bed08903a4f02325061f98ded6340800f1a18706e0473f656ecb884bbe",
+      "663915d2d02e6fde5cb044045f6faa926e74f05ab87ae1c1cdac3378206bc7f8",
   },
   {
     name: "chessnut",

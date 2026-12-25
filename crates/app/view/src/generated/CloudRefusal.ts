@@ -3,4 +3,4 @@
 /**
  * Why Zobrist Cloud gave no answer. The view chooses the words, so no detail leaves Rust.
  */
-export type CloudRefusal = "Unavailable" | "SignedOut" | "SignInUnused" | "Waiting" | "Blocked" | "Offline" | "Expired" | "CollectionMissing" | "GameMissing" | "PageMissing" | "Mismatch" | "Changed" | "Failed";
+export type CloudRefusal = "Unavailable" | "SignedOut" | "SecondStep" | "Waiting" | "Blocked" | "Offline" | "Expired" | "CollectionMissing" | "TooManyDownloads" | "GameMissing" | "PageMissing" | "Mismatch" | "Changed" | "Failed";

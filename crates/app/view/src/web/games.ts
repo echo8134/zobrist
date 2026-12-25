@@ -1,15 +1,19 @@
+import { tabName } from "../board/tabs";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { GamePicture } from "../generated/GamePicture";
+import type { GameReview } from "../generated/GameReview";
 import type { OpenedGame } from "../generated/OpenedGame";
 import type { VariationAnswer } from "../generated/VariationAnswer";
 import type { Answers } from "./answers";
-import type { BrowserGame } from "./rust/zobrist_browser";
+import type { BrowserGame, BrowserReview } from "./rust/zobrist_browser";
 import {
   analysisPath,
   type GameText,
   type Held,
   isUnsaved,
   newGame,
+  type PastedGame,
+  pastedTitle,
 } from "./saving";
 
 type OpenGame = {
@@ -38,6 +42,11 @@ type Edit = Extract<
       | "DeleteRest";
   }
 >;
+
+/** The answer of Rust, which leaves out the picture that the page completes. */
+type AddedReview =
+  | Omit<Extract<GameReview, { type: "Added" }>, "picture">
+  | Extract<GameReview, { type: "Failed" }>;
 
 /** Reading a much larger text keeps the page from answering for a long time. */
 const pasteLimit = 5_000_000;
@@ -220,6 +229,25 @@ export async function openGames(tell: (reason: string) => void) {
       open.picture = draw(open.rust, open.text);
       return open.picture;
     },
+    /** Reads every game of a pasted text without opening it. Throws the reason when it cannot. */
+    pasted(text: string) {
+      const found: PastedGame[] = [];
+      let problem: string | null = null;
+      for (const [index, game] of rust.BrowserGame.pasteAll(text).entries()) {
+        const { pgn } = game;
+        const picture = draw(game, {
+          pgn,
+          place: [],
+          held: null,
+          copyOf: pgn,
+        });
+        found.push({ title: pastedTitle(picture, index + 1), pgn });
+        if (game.problem)
+          problem ??= `Game ${index + 1} (${tabName(picture)}): ${game.problem}`;
+        game.free();
+      }
+      return { found, problem };
+    },
     /** Adds UCI moves after the current place. */
     addVariation(game: number, moves: readonly string[]): VariationAnswer {
       const open = games.get(game);
@@ -229,6 +257,17 @@ export async function openGames(tell: (reason: string) => void) {
       return added
         ? { type: "Added", picture: open.picture }
         : { type: "Present" };
+    },
+    /** Puts the result of an analysis into the game, unless its moves have changed. */
+    addReview(game: number, review: BrowserReview): GameReview {
+      const open = games.get(game);
+      const added = open && change(open, (rust) => rust.addReview(review));
+      // `tell` has heard why nothing was added.
+      if (!open || added === undefined) return { type: "Idle" };
+      const answer: AddedReview = JSON.parse(added);
+      return answer.type === "Added"
+        ? { ...answer, picture: open.picture }
+        : answer;
     },
     /** How many changes were refused so far with a reason for the player. */
     refusals: () => refusals,

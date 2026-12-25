@@ -128,6 +128,15 @@ test("a download leaves analysis available on the board and toolbar", () => {
   expect(toolbar).toContain('aria-pressed="false">');
 });
 
+/** The entries that Rust sends for the offers that are installed. */
+function installedEntries(offers: EngineOffer[]) {
+  return offers.flatMap(({ name, installed }, index) =>
+    installed
+      ? [{ ...engine, name, path: installed.path, is_default: index === 0 }]
+      : [],
+  );
+}
+
 test("the public catalog shows build choices and only one action for each reviewed project", () => {
   const stockfish: EngineOffer = {
     engine: "Stockfish",
@@ -153,7 +162,7 @@ test("the public catalog shows build choices and only one action for each review
   };
   const render = (offers: EngineOffer[], extra: object = {}) => {
     vi.mocked(useSyncExternalStore).mockReturnValueOnce({
-      entries: [],
+      entries: installedEntries(offers),
       offers,
       error: "",
       ...extra,
@@ -161,8 +170,7 @@ test("the public catalog shows build choices and only one action for each review
     return renderToStaticMarkup(createElement(EnginesPage));
   };
   const page = render([stockfish, leela]);
-  expect(page).toContain("Public engines");
-  expect(page).not.toContain("Browse more engines…");
+  expect(page).not.toContain("more engine");
   expect(page).toContain('aria-label="Install Stockfish"');
   expect(page).toContain('aria-label="Install Leela Chess Zero"');
   expect(page).toContain("81.4 MB");
@@ -172,9 +180,6 @@ test("the public catalog shows build choices and only one action for each review
   expect(page).not.toContain("Planned");
   expect(page).toContain("Lichess Engine");
   expect(page).toContain("Local engines");
-  expect(page.indexOf("Public engines")).toBeLessThan(
-    page.indexOf("Local engines"),
-  );
   expect(page.indexOf("Local engines")).toBeLessThan(
     page.indexOf("Cloud engines"),
   );
@@ -210,7 +215,7 @@ test("the public catalog shows build choices and only one action for each review
   ]);
   expect(current).toContain("Installed");
   expect(current).not.toContain('aria-label="Install Stockfish"');
-  expect(current).toContain("No package for Linux x64");
+  expect(current).toContain("No download for Linux x64. Use Add engine…");
   const mac = render([
     {
       ...leela,
@@ -268,7 +273,7 @@ test("Engines starts with the heading of its first section, with no toolbar abov
   });
   const page = renderToStaticMarkup(createElement(EnginesPage));
   expect(page).toMatch(
-    /^<section[^>]* aria-label="Engines"><section aria-label="Public engines"><div[^>]*><h2>/,
+    /^<section[^>]* aria-label="Engines"><section aria-label="Local engines"><div[^>]*><h2>/,
   );
   expect(page).not.toContain('role="toolbar"');
   const local = page.slice(
@@ -302,7 +307,8 @@ test("a card shows an Elo rating only for the exact release that a rating list t
     return renderToStaticMarkup(createElement(EnginesPage));
   };
   const rated = render([offer("Stockfish", "Stockfish", "19")]);
-  expect(rated).toContain("<strong>3628</strong> Elo · CCRL 40/15</span>");
+  expect(rated).toContain("<strong>3628</strong> Elo</span>");
+  expect(rated).toContain("Run on this computer · Elo from CCRL 40/15</span>");
   expect(rated).toContain(
     "<dt>Rating</dt><dd>3628 Elo (+10 −10), comparable only within this list</dd>",
   );
@@ -371,7 +377,8 @@ test.each(ratedExtras)(
   "%s shows its approximate rating, test evidence and license",
   (engine, name, version, elo, margin, games, license) => {
     const page = renderExtras([{ engine, name, version }]);
-    expect(page).toContain(`≈ <strong>${elo}</strong> Elo · CCRL 40/15</span>`);
+    expect(page).toContain(`<strong>${elo}</strong> Elo</span>`);
+    expect(page).toContain("Run on this computer · Elo from CCRL 40/15</span>");
     expect(page).toContain(`aria-label="About ${name}" aria-haspopup="dialog"`);
     expect(page).toContain(
       `<dt>Rating</dt><dd>${elo} Elo (+${margin} −${margin}), comparable only within this list</dd>`,
@@ -475,7 +482,7 @@ test.each([
   },
 );
 
-test("the extra engines sit in a collapsed list below the featured cards and share their download state", () => {
+test("the engines without a card sit in a collapsed list below the cards and share their download state", () => {
   const reckless: EngineOffer = {
     engine: "Reckless",
     name: "Reckless",
@@ -486,36 +493,43 @@ test("the extra engines sit in a collapsed list below the featured cards and sha
     builds: [{ variant: "Cpu", bytes: 64964984 }],
     installed: null,
   };
+  const featured = (engine: "Stockfish" | "Lc0"): EngineOffer => ({
+    ...reckless,
+    engine,
+    name: engine,
+  });
+  // Stockfish and Leela take the two cards, so Reckless is left for the list.
   const render = (offer: EngineOffer, extra: object = {}) => {
+    const offers = [featured("Stockfish"), featured("Lc0"), offer];
     vi.mocked(useSyncExternalStore).mockReturnValueOnce({
-      entries: [],
-      offers: [offer],
+      entries: installedEntries(offers),
+      offers,
       error: "",
       ...extra,
     });
     return renderToStaticMarkup(createElement(EnginesPage));
   };
   const catalogMarkup = (page: string) => {
-    const name = page.indexOf("Browse more engines…");
+    const name = page.indexOf("1 more engine<");
     const label = page.indexOf('aria-label="More engines"');
-    const local = page.indexOf("Local engines");
+    const cloud = page.indexOf("Cloud engines");
     expect(name).toBeGreaterThan(0);
     expect(name).toBeLessThan(label);
-    expect(label).toBeLessThan(local);
+    expect(label).toBeLessThan(cloud);
     return {
       trigger: page.slice(
         page.lastIndexOf("<button", name),
         page.indexOf("</button>", name),
       ),
-      list: page.slice(page.lastIndexOf("<", label), local),
+      list: page.slice(page.lastIndexOf("<", label), cloud),
     };
   };
-  expect(render({ ...reckless, builds: [] })).not.toContain(
-    "Browse more engines…",
-  );
+  expect(render({ ...reckless, builds: [] })).not.toContain("more engine");
   const page = render(reckless);
-  expect(page).not.toContain("<article");
-  expect(page).not.toContain("Lc0");
+  expect(page.match(/<article/g)).toHaveLength(2);
+  expect(page.lastIndexOf("</article>")).toBeLessThan(
+    page.indexOf("1 more engine<"),
+  );
   const { trigger, list } = catalogMarkup(page);
   expect(trigger).toContain('aria-expanded="false"');
   expect(trigger).not.toContain("aria-haspopup");
@@ -529,24 +543,7 @@ test("the extra engines sit in a collapsed list below the featured cards and sha
   expect(list).toContain("0.9.0");
   expect(list).toContain("65 MB");
   expect(list).toContain('aria-label="Install Reckless"');
-  const featured = (engine: "Stockfish" | "Lc0"): EngineOffer => ({
-    ...reckless,
-    engine,
-    name: engine,
-  });
-  const together = render(reckless, {
-    offers: [featured("Stockfish"), featured("Lc0"), reckless],
-  });
-  expect(together.match(/<article/g)).toHaveLength(2);
-  expect(together.lastIndexOf("</article>")).toBeLessThan(
-    together.indexOf("Browse more engines…"),
-  );
-  expect(catalogMarkup(together).list).toContain(
-    'aria-label="Install Reckless"',
-  );
-  expect(catalogMarkup(together).list).not.toContain(
-    'aria-label="Install Stockfish"',
-  );
+  expect(list).not.toContain('aria-label="Install Stockfish"');
   const pending = catalogMarkup(
     render(reckless, {
       pending: { type: "Download", engine: "Reckless", variant: "Cpu" },
@@ -572,15 +569,9 @@ test("the extra engines sit in a collapsed list below the featured cards and sha
     version: "0.9.0",
     update: false,
   } as const;
-  const current = render(
-    { ...reckless, installed },
-    {
-      entries: [{ ...engine, name: "Reckless", path: installed.path }],
-    },
-  );
-  expect(current).toContain("Installed");
-  expect(current).toContain("Reckless 0.9.0");
-  expect(current).not.toContain("<img");
+  const current = render({ ...reckless, installed });
+  expect(current).toContain(">Installed</span>");
+  expect(current).toContain("<strong>Reckless</strong><span>0.9.0</span>");
   expect(current).not.toContain('aria-label="Install Reckless"');
   const update = render({
     ...reckless,
@@ -588,6 +579,92 @@ test("the extra engines sit in a collapsed list below the featured cards and sha
   });
   expect(update).toContain('aria-label="Update Reckless"');
   expect(ask).not.toHaveBeenCalled();
+});
+
+test("the cards of installed engines leave room for suggestions only up to two", () => {
+  const offers = [
+    offeredStockfish,
+    { ...offeredStockfish, engine: "Lc0", name: "Leela", builds: [] } as const,
+    offeredReckless,
+  ];
+  const own = (path: string, is_default = false) => ({
+    ...engine,
+    name: path,
+    path,
+    is_default,
+  });
+  const cards = (entries: object[]) => {
+    vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+      entries,
+      offers,
+      error: "",
+    });
+    const page = renderToStaticMarkup(createElement(EnginesPage));
+    return {
+      local: page.match(/<li /g)?.length ?? 0,
+      suggested: [...page.matchAll(/<article[^>]* data-engine="(\w+)"/g)].map(
+        ([, name]) => name,
+      ),
+      listed: [...page.matchAll(/<div[^>]* data-engine="(\w+)"/g)].map(
+        ([, name]) => name,
+      ),
+    };
+  };
+  // Leela has no download for this computer, so it never takes a card.
+  expect(cards([])).toEqual({
+    local: 0,
+    suggested: ["Stockfish", "Reckless"],
+    listed: ["Lc0"],
+  });
+  expect(cards([own("/a", true)])).toEqual({
+    local: 1,
+    suggested: ["Stockfish"],
+    listed: ["Reckless", "Lc0"],
+  });
+  expect(cards([own("/a", true), own("/b"), own("/c")])).toEqual({
+    local: 3,
+    suggested: [],
+    listed: ["Stockfish", "Reckless", "Lc0"],
+  });
+});
+
+test("the card of an installed engine shows its result, its update and its controls", () => {
+  const installed = {
+    path: "/programs/stockfish",
+    variant: "Universal",
+    version: "18",
+    update: true,
+  } as const;
+  const card = (extra: object, state: object = {}) => {
+    vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+      entries: [{ ...engine, path: installed.path, ...extra }],
+      offers: [{ ...offeredStockfish, installed }],
+      error: "",
+      ...state,
+    });
+    const page = renderToStaticMarkup(createElement(EnginesPage));
+    return page.slice(page.indexOf("<li"), page.indexOf("</li>"));
+  };
+  const ready = card({ test: { type: "Ready", name: "Stockfish 18" } });
+  expect(ready).toContain("<strong>Stockfish</strong><span>18</span>");
+  expect(ready).toContain(">Default</span>");
+  expect(ready).toContain("</svg>Ready</span>");
+  expect(ready).toContain('aria-label="Update Stockfish"');
+  expect(ready).toContain('aria-label="Settings for Stockfish"');
+  expect(ready).toContain('aria-label="More for Stockfish"');
+  expect(ready).not.toContain("Make default");
+  // The list tested version 19, so version 18 has no rating.
+  expect(ready).toContain(">Unrated</span>");
+  const failed = card({ test: { type: "Failed", message: "No answer." } });
+  expect(failed).toContain('<span role="alert">No answer.</span>');
+  const pending = {
+    type: "Download",
+    engine: "Stockfish",
+    variant: "Universal",
+  };
+  const updating = card({}, { pending });
+  expect(updating).toContain('aria-label="Cancel download"');
+  expect(updating).not.toContain('aria-label="Update Stockfish"');
 });
 
 const offeredStockfish: EngineOffer = {
