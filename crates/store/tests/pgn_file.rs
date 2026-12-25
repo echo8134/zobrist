@@ -769,7 +769,7 @@ fn refuses_deletion_with_read_only_history_then_retries_without_a_gap() -> io::R
     assert_eq!(
         error.to_string(),
         format!(
-            "Could not delete game 2. The current bytes could not be kept in {}. The history folder is read-only. Allow writing to this folder and try again.",
+            "Could not delete game 2. The current state of the file could not be kept in {}. The history folder is read-only. Allow writing to this folder and try again.",
             folder.display()
         )
     );

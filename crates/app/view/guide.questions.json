@@ -3,7 +3,7 @@
     "question": "How do I train my repertoire?",
     "part": "Databases",
     "screen": "Library",
-    "texts": ["Menu Use as:", "Repertoire for both colors", "[Train …]"],
+    "texts": ["Menu Use as:", "Repertoire for both colours", "[Train …]"],
     "answer": ["Use as", "Train"]
   },
   {
@@ -11,7 +11,7 @@
     "part": "Window, Home and Settings",
     "screen": "Page area",
     "texts": [
-      "In Files, open the menu next to a database. Under Use as, choose White repertoire, Black repertoire or Repertoire for both colors."
+      "In Files, open the menu next to a database. Under Use as, choose White repertoire, Black repertoire or Repertoire for both colours."
     ],
     "answer": ["Files", "Use as"]
   },
