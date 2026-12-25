@@ -165,7 +165,8 @@ Each message starts a case with the next number. An administrator reads all case
 `done`. `PUT /api/admin/cases/1/messages/ID` moves a message into that case, and
 `POST /api/admin/cases` with `{"message":"ID"}` gives it a new one. The status and the
 notes lie in `preview.json.analyses/cases`. When a case loses its last message, its
-notes move along.
+notes move along. `DELETE /api/admin/cases/1/messages/ID` deletes a message without a
+name, and the notes too if it was the last one of the case.
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
 about accounts and changes of the email settings. The entries lie in

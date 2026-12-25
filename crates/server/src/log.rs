@@ -59,6 +59,9 @@ pub(super) enum Event {
         account: String,
         tier: Tier,
     },
+    FeedbackDeleted {
+        case: u32,
+    },
     EmailsOn {
         to: String,
     },
@@ -86,6 +89,7 @@ impl Entry {
             | Event::SignedIn
             | Event::Invited { .. }
             | Event::Uninvited { .. }
+            | Event::FeedbackDeleted { .. }
             | Event::EmailsOn { .. }
             | Event::EmailsOff => None,
         };

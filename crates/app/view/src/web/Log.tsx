@@ -13,6 +13,7 @@ const kinds = {
     "storageChanged",
     "tierChanged",
   ],
+  Feedback: ["feedbackDeleted"],
   Email: ["emailsOn", "emailsOff"],
 } satisfies Record<string, LogEntry["kind"][]>;
 
@@ -34,6 +35,8 @@ function described(entry: LogEntry, name: (id: string) => string) {
       return `changed the storage of ${name(entry.account)} to ${size(entry.storageBytes)}`;
     case "tierChanged":
       return `changed the plan of ${name(entry.account)} to ${tiers[entry.tier]}`;
+    case "feedbackDeleted":
+      return `deleted a message without a name from case ${entry.case}`;
     case "emailsOn":
       return `turned on emails to ${entry.to}`;
     case "emailsOff":
