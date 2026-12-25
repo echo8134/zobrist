@@ -19,7 +19,7 @@ use tokio::task::spawn_blocking;
 
 use crate::ApiError;
 use crate::administration::authorize;
-use crate::storage::{Person, Storage, Tier};
+use crate::storage::{Person, PlanLimits, Storage, Tier, is_false};
 
 const DAY: u64 = 24 * 60 * 60;
 const KEPT_DAYS: u64 = 90;
@@ -54,11 +54,15 @@ pub(super) enum Event {
     StorageChanged {
         account: String,
         storage_bytes: u64,
+        /// Whether the account follows its plan from here on.
+        #[serde(default, skip_serializing_if = "is_false")]
+        by_plan: bool,
     },
     TierChanged {
         account: String,
         tier: Tier,
     },
+    LimitsChanged(PlanLimits),
     EmailsOn {
         to: String,
     },
@@ -111,6 +115,7 @@ impl Entry {
             | Event::SignedIn
             | Event::Invited { .. }
             | Event::Uninvited { .. }
+            | Event::LimitsChanged(_)
             | Event::EmailsOn { .. }
             | Event::EmailsOff
             | Event::EngineLimitChanged { .. } => None,

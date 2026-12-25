@@ -138,3 +138,34 @@ test("a long log says that older entries are missing", () => {
     "No entries yet.",
   );
 });
+
+test("the log says when the plans change and who follows them", () => {
+  const { texts } = lines(
+    { kind: "Accounts", term: "" },
+    {
+      ...page,
+      entries: [
+        {
+          time,
+          by: "falk",
+          kind: "storageChanged",
+          account: "workos:1",
+          storageBytes: 2 * 1024 ** 3,
+          byPlan: true,
+        },
+        {
+          time,
+          by: "falk",
+          kind: "limitsChanged",
+          freeBytes: 256 * 1024 ** 2,
+          plusBytes: 2 * 1024 ** 3,
+          totalBytes: 10 * 1024 ** 3,
+        },
+      ],
+    },
+  );
+  expect(texts.map((text) => text.replace(/ \| [^|]*$/, ""))).toEqual([
+    "Falk | changed the storage of José to the limit of the plan, 2 GB | falk",
+    "Falk | changed the storage to 256 MB for Free, 2 GB for Plus and 10 GB for all accounts | falk",
+  ]);
+});
