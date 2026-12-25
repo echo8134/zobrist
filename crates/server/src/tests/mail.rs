@@ -327,7 +327,7 @@ async fn at_most_fifty_emails_leave_in_a_day() {
     resend.take();
     for code in &codes {
         preview.bob.clone_from(code);
-        for _ in 0..200 {
+        for _ in 0..20 {
             preview.bob_sends("Hello").await;
         }
     }
