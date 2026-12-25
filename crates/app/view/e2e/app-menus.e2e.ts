@@ -272,6 +272,7 @@ describe("the Application menu", () => {
       await expect(versionLine).toBeDisplayed();
       await expect(versionLine).toBeDisabled();
       expect(await listed(app, "Help")).toEqual([
+        "Guided tour",
         "Keyboard shortcuts",
         "---",
         `Version ${version}`,
@@ -289,6 +290,7 @@ describe("the Application menu", () => {
         ["File", "Open…"],
         ["View", "Icon bar"],
         ["View", "Split view"],
+        ["Help", "Guided tour"],
         ["Help", "Keyboard shortcuts"],
       ] as const) {
         nativeKey("down");
@@ -359,7 +361,7 @@ describe("the Application menu", () => {
         "Single view",
       ]);
       await expect(entry(app, "Help", `Version ${version}`)).toBeDisplayed();
-      // The open menu hangs over the page inside the window, and nothing covers its six entries.
+      // The open menu hangs over the page inside the window, and nothing covers its seven entries.
       expect(
         await inWindow<boolean[]>(
           app,
@@ -368,7 +370,7 @@ describe("the Application menu", () => {
             return entry.contains(document.elementFromPoint(x + width / 2, y + height / 2));
           });`,
         ),
-      ).toEqual([true, true, true, true, true, true]);
+      ).toEqual([true, true, true, true, true, true, true]);
       await app.saveScreenshot(`${screenshots}/app-menus-narrow.png`);
       await app.keys("Escape");
       await expect(menu(app)).not.toExist();
