@@ -467,7 +467,8 @@ describe("the Cloud panel of a board", () => {
         expect(
           await app.execute(
             `const { left, right } = arguments[0].getBoundingClientRect();
-             return left >= 0 && right <= innerWidth;`,
+             const page = arguments[0].closest("main").getBoundingClientRect();
+             return left >= page.left && right <= page.right;`,
             await cloudMenu(app).getElement(),
           ),
         ).toBe(true);

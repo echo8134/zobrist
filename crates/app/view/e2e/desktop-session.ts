@@ -168,9 +168,14 @@ export function visitPage(
   );
 }
 
-/** Leaves only the Files tab, without a dialog, a menu or a choice that the window itself stores. */
+/**
+ * Leaves only the Files tab, without a dialog, a menu or a choice that the window itself stores.
+ * The sidebar is the exception: it starts open, because the tests measure the pages beside it.
+ */
 export async function startOver(app: WebdriverIO.Browser) {
-  await app.execute("localStorage.clear()");
+  await app.execute(
+    'localStorage.clear(); localStorage.setItem("zobrist.sidebarOpensAtStart", "true")',
+  );
   // A reload drops dialogs, drafts and documents. Rust restores the open boards.
   await reload(app);
   // A restored board has no section tab until the player chooses a page.
