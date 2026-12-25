@@ -17,12 +17,6 @@ const pictures = fileURLToPath(
 const zobrist = (app: WebdriverIO.Browser) =>
   app.$('section[aria-labelledby="zobrist-account"]');
 
-async function expectOtherProvidersDisabled(app: WebdriverIO.Browser) {
-  await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
-  // Matches both "email" and "Email".
-  await expect(zobrist(app).$("button*=mail")).toBeDisabled();
-}
-
 describe("optional Zobrist account", () => {
   it("shows the account without any way to sign in when no client is configured", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-signed-out-"));
@@ -33,7 +27,10 @@ describe("optional Zobrist account", () => {
         await expect(
           zobrist(app).$("button=Sign in with Google"),
         ).toBeDisabled();
-        await expectOtherProvidersDisabled(app);
+        await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
+        await expect(
+          zobrist(app).$("button=Sign in with email"),
+        ).toBeDisabled();
         expect(existsSync(join(profile, "browser-addresses"))).toBe(false);
       });
     } finally {
@@ -149,19 +146,24 @@ describe("optional Zobrist account", () => {
             }
           }
 
-          await expectOtherProvidersDisabled(app);
+          await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
           await expect(app.$("button=Connect")).toBeEnabled();
           await app.execute(
             "arguments[0].focus()",
             await google().getElement(),
           );
           nativeKey("tab");
+          await expect(
+            zobrist(app).$("button=Sign in with email"),
+          ).toBeFocused();
+          nativeKey("tab");
           await expect(app.$("button=Connect")).toBeFocused();
+          nativeKey("shift-tab");
           nativeKey("shift-tab");
           await expect(google()).toBeFocused();
           nativeKey("enter");
           await expect(zobrist(app).$('[role="status"]')).toHaveText(
-            "Waiting for Google in your browser",
+            "Waiting for your sign-in in the browser",
           );
           await zobrist(app).$("button=Cancel").click();
           await expect(google()).toBeEnabled();
@@ -204,11 +206,11 @@ describe("optional Zobrist account", () => {
             expect(url.origin).toBe(origin);
             return url;
           }
-          async function start() {
-            const url = await open("Sign in with Google");
+          async function start(method = "Google", page = "GoogleOAuth") {
+            const url = await open(`Sign in with ${method}`);
             expect(url.pathname).toBe("/user_management/authorize");
             const params = url.searchParams;
-            expect(params.get("provider")).toBe("GoogleOAuth");
+            expect(params.get("provider")).toBe(page);
             expect(params.get("code_challenge_method")).toBe("S256");
             expect(params.get("client_id")).toBe("client_fixture");
             account.expectChallenge(params.get("code_challenge") ?? "");
@@ -221,10 +223,10 @@ describe("optional Zobrist account", () => {
             return { state, callback };
           }
           await expect(section().$("button=Sign in with Google")).toBeEnabled();
-          await expectOtherProvidersDisabled(app);
+          await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
           await expect(section()).toHaveText(
             expect.stringContaining(
-              "Use Google to sign in or create an account.",
+              "Use Google or email to sign in or create an account.",
             ),
           );
           await expect(section()).toHaveText(
@@ -248,7 +250,7 @@ describe("optional Zobrist account", () => {
             "Sign-in cancelled.",
           );
           expect(account.requests).not.toContain("POST /auth/desktop");
-          const third = await start();
+          const third = await start("email", "authkit");
           await app.$("nav").$("aria/Files").click();
           const reply = await fetch(
             `${third.callback}?state=${third.state}&code=fixture`,
