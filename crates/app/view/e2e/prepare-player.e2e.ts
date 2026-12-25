@@ -1,5 +1,4 @@
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { expect } from "@wdio/globals";
@@ -13,6 +12,7 @@ import {
   expectSelectedCollection,
 } from "./library";
 import { nativeKey } from "./native-key";
+import { temporaryFolder } from "./remove-folder";
 
 const game = (tags: Record<string, string>, moves: string) =>
   `${Object.entries(tags)
@@ -39,7 +39,7 @@ const games = [
 
 describe("preparing against a player", () => {
   it("finds the opponent, shows how the openings score and puts a line on the board", async () => {
-    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-prepare-"));
+    using work = temporaryFolder();
     const source = join(work.path, "Club.pgn");
     const path = join(work.path, "Club.zobrist");
     writeFileSync(source, games.join("\n"));
@@ -119,6 +119,8 @@ describe("preparing against a player", () => {
 
       await documentTab(app, path).click();
       await main().$("button=Prepare").click();
+      // Until the openings are there the button is off and a click has no effect.
+      await dialog().$("button=Show games").waitForEnabled();
       await dialog().$("button=Show games").click();
       await expectNumbers(app, [1, 2, 3]);
       const filters = main().$('fieldset[aria-label="Searches and filters"]');

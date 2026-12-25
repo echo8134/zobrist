@@ -160,7 +160,11 @@ sample: boolean, } | { "type": "InspectDatabase",
 /**
  * The database to verify.
  */
-path: string, } | { "type": "RevealDatabase", 
+path: string, } | { "type": "CountGames", 
+/**
+ * The databases to count.
+ */
+paths: Array<string>, } | { "type": "RevealDatabase", 
 /**
  * The exact location selected in Files.
  */

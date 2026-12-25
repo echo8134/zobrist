@@ -225,6 +225,11 @@ pub enum DatabaseRequest {
         /// The database to verify.
         path: PathBuf,
     },
+    /// Read how many games each listed database holds, for the overview in Files.
+    CountGames {
+        /// The databases to count.
+        paths: Vec<PathBuf>,
+    },
     /// Show a registered database in the system file manager.
     RevealDatabase {
         /// The exact location selected in Files.
@@ -330,6 +335,9 @@ impl DatabaseRequest {
             ),
             Self::InspectDatabase { path } => Ok(Response::InspectDatabase {
                 games: game_count(&path)?,
+            }),
+            Self::CountGames { paths } => Ok(Response::CountGames {
+                games: paths.iter().map(|path| listed_games(path)).collect(),
             }),
             Self::RevealDatabase { path } => reveal(&catalog, &path),
             Self::RemoveDatabase { path } => {
@@ -492,6 +500,12 @@ fn game_count(path: &Path) -> io::Result<Option<u64>> {
         Err(error) if upgrades::goes_on(&error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// The number of games for the overview, which must neither convert an earlier format nor push out
+/// the databases kept open.
+fn listed_games(path: &Path) -> Option<u64> {
+    Some(Database::open(path).ok()?.game_count())
 }
 
 pub(super) fn open_comparison(paths: &[PathBuf]) -> io::Result<Vec<Database>> {
@@ -1007,6 +1021,24 @@ mod tests {
             json!(inspect()?),
             json!({"type":"InspectDatabase","games":0})
         );
+        let earlier = directory.join("Earlier.zobrist");
+        let version_1 = include_bytes!("../../../store/tests/fixtures/version-1.zobrist");
+        fs::write(&earlier, version_1)?;
+        assert_eq!(
+            json!(
+                DatabaseRequest::CountGames {
+                    paths: vec![
+                        first.clone(),
+                        directory.join("missing.zobrist"),
+                        invalid,
+                        earlier.clone(),
+                    ],
+                }
+                .apply(&directory, None)?
+            ),
+            json!({"type":"CountGames","games":[0, null, null, null]})
+        );
+        assert_eq!(fs::read(&earlier)?, version_1);
         let remaining = DatabaseRequest::RemoveDatabase {
             path: first.clone(),
         }

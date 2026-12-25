@@ -344,7 +344,7 @@ test("the versions of a saved analysis stand beside Save, so the menus keep one 
     ]);
   expect(versions).toEqual([
     ["bar", []],
-    ["actions", ["v2 (current)", "v1"]],
+    ["actions", ["v2", "v1"]],
   ]);
 });
 

@@ -75,8 +75,10 @@ describe("local databases", () => {
         await reload(app);
         await showFiles(app);
         const overview = main().$('section[aria-label="Collections"]');
-        await expect(overview.$("h2")).toHaveText(/^General\s*1$/);
-        await expect(overview.$("h2 span")).toHaveText("1");
+        await main().$("aria/List").click();
+        const group = overview.$('section[aria-label="General"]');
+        await expect(group.$("h2")).toHaveText(/^General\s*1$/);
+        await expect(group.$("h2 span")).toHaveText("1");
         await expect(
           overview.$$('button[aria-label="Masters.zobrist"]'),
         ).toBeElementsArrayOfSize(1);

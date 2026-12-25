@@ -47,6 +47,12 @@ export async function showFiles(app: WebdriverIO.Browser) {
   await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
 }
 
+/** Only the list has a heading with a number for each use. */
+export async function listCollections(app: WebdriverIO.Browser) {
+  await allCollections(app);
+  await app.$("main:not([hidden])").$("aria/List").click();
+}
+
 export async function allCollections(app: WebdriverIO.Browser) {
   await showFiles(app);
   const main = app.$("main:not([hidden])");

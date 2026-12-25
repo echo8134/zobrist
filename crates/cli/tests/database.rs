@@ -62,7 +62,7 @@ fn upgrade_replaces_an_earlier_format_once_and_keeps_every_game() {
     assert_eq!(
         String::from_utf8(earlier.stderr).unwrap(),
         format!(
-            "zobrist: cannot read {}: database version 1, which `zobrist database upgrade` converts to 2\n",
+            "zobrist: cannot read {}: database version 1, which `zobrist database upgrade` converts to 3\n",
             database.display()
         )
     );
