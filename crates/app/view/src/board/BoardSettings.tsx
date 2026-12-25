@@ -48,7 +48,7 @@ const palettes: readonly [BoardPalette, string][] = [
   ["lavender", "Lavender"],
   ["rose", "Rose"],
 ];
-const pieceSets: readonly [PieceSet, string][] = [
+export const pieceSets: readonly [PieceSet, string][] = [
   ["cburnett", "Cburnett"],
   ["merida", "Merida"],
   ["mpchess", "MPChess"],

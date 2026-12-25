@@ -663,6 +663,9 @@ pre {
   border-radius: 0;
   scroll-margin-top: var(--bar);
 }
+.page a {
+  color: var(--analysis-accent);
+}
 .page:focus {
   outline: none;
 }

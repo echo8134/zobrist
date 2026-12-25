@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  Fragment,
   type ReactNode,
   useCallback,
   useEffect,
@@ -24,7 +25,7 @@ import {
 } from "react";
 import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
 import menuStyles from "../board/BoardMenus.module.css";
-import { BoardSettingsForm } from "../board/BoardSettings";
+import { BoardSettingsForm, pieceSets } from "../board/BoardSettings";
 import type { GameEdit } from "../component";
 import {
   CloudButton,
@@ -906,7 +907,26 @@ export function Analyses({
             <div className="desktop">
               <SettingsCategories
                 controls={{
-                  "Board appearance": <BoardSettingsForm moveHints={false} />,
+                  "Board appearance": (
+                    <>
+                      <BoardSettingsForm moveHints={false} />
+                      <p>
+                        Authors and licenses of the pieces:
+                        {pieceSets.map(([set, name]) => (
+                          <Fragment key={set}>
+                            {" "}
+                            <a
+                              href={`/pieces/${set}/LICENSE.txt`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {name}
+                            </a>
+                          </Fragment>
+                        ))}
+                      </p>
+                    </>
+                  ),
                   Theme: <ThemeSettings />,
                 }}
               />

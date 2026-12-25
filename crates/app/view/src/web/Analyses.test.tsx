@@ -70,6 +70,7 @@ type Part = ReactElement<{
   name?: string;
   label?: string;
   title?: string;
+  href?: string;
   value?: string;
   checked?: boolean;
   disabled?: boolean;
@@ -594,12 +595,21 @@ test("User holds the account controls and Settings the themes of the desktop app
   await press("User");
   expect(signOut()).not.toHaveLength(0);
   await press("Settings");
-  const { controls } =
-    parts(page).find(({ props }) => props.controls)?.props ?? {};
-  expect(controls).toEqual({
-    "Board appearance": <BoardSettingsForm moveHints={false} />,
-    Theme: <ThemeSettings />,
-  });
+  const controls =
+    parts(page).find(({ props }) => props.controls)?.props.controls ?? {};
+  expect(Object.keys(controls)).toEqual(["Board appearance", "Theme"]);
+  const board = parts(controls["Board appearance"]);
+  expect(board).toContainEqual(<BoardSettingsForm moveHints={false} />);
+  expect(controls["Theme"]).toEqual(<ThemeSettings />);
+  const licenses = board.filter(({ type }) => type === "a");
+  expect(licenses.map(({ props }) => [props.children, props.href])).toEqual([
+    ["Cburnett", "/pieces/cburnett/LICENSE.txt"],
+    ["Merida", "/pieces/merida/LICENSE.txt"],
+    ["MPChess", "/pieces/mpchess/LICENSE.txt"],
+    ["Chessnut", "/pieces/chessnut/LICENSE.txt"],
+    ["Studio", "/pieces/studio/LICENSE.txt"],
+    ["Firi", "/pieces/firi/LICENSE.txt"],
+  ]);
 });
 
 test("Databases and the View menu still reach the saved analyses", async () => {
