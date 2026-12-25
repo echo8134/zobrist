@@ -15,7 +15,11 @@ vi.mock("./rust/zobrist_browser", async (original) => {
   return { ...rust, default: async () => rust.initSync({ module }) };
 });
 
-const analysis = { path: "analysis", number: 1 };
+const analysis = {
+  id: "0123456789abcdef0123456789abcdef",
+  title: "Petrov",
+  version: 1,
+};
 const petrov = "1. e4 e5 2. Nf3 Nc6 (2... Nf6 {Petrov}) *\n";
 
 async function setUp() {
@@ -84,11 +88,11 @@ test("a saved game counts as changed until the server holds its text", async () 
   const { game, picture } = games.open({
     pgn: petrov,
     place: [0, 0, 0, 1],
-    held: { file: analysis, pgn: petrov },
+    held: { ...analysis, pgn: petrov },
     copyOf: null,
   });
   expect(picture).toMatchObject({
-    file: analysis,
+    file: { path: `/${analysis.id}/Petrov.pgn`, number: 1 },
     unsaved: false,
     comment: "Petrov",
   });
@@ -96,7 +100,7 @@ test("a saved game counts as changed until the server holds its text", async () 
   expect(changed.picture?.unsaved).toBe(true);
   const pgn = "1. e4 e5 2. Nf3 Nc6 (2... Nf6 {Russian}) *\n";
   expect(games.text(game)?.pgn).toBe(pgn);
-  expect(games.hold(game, { file: analysis, pgn })?.unsaved).toBe(false);
+  expect(games.hold(game, { ...analysis, pgn })?.unsaved).toBe(false);
 });
 
 test("a refused change keeps the game and tells the player what to do", async () => {

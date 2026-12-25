@@ -1,74 +1,57 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DesktopRequest } from "../generated/DesktopRequest";
-import type { GamePicture } from "../generated/GamePicture";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import { type Analysis, ApiError, type Client } from "./api";
+import { type Games, openGames } from "./games";
 import { invoke } from "./invoke";
+import program from "./rust/zobrist_browser_bg.wasm?url&inline";
 import {
   analysisId,
   analysisPath,
   type GameText,
   newAnalysisPath,
-  type OpenGames,
 } from "./saving";
 import { boardKeeper, type Shelf, type TabRecord } from "./session";
 
+type Rust = typeof import("./rust/zobrist_browser");
+
+// The browser fetches the program from the server. The test gives it the same file.
+vi.mock("./rust/zobrist_browser", async (original) => {
+  const rust = await original<Rust>();
+  const file = await fetch(program);
+  const module = await WebAssembly.compile(await file.arrayBuffer());
+  return { ...rust, default: async () => rust.initSync({ module }) };
+});
+
 const id = "0123456789abcdef0123456789abcdef";
 const otherId = "fedcba9876543210fedcba9876543210";
-const analysis = (version: number, pgn: string, name = id): Analysis => ({
+/** The PGN as the browser writes it, of moves alone or after two players as in "Ann-Bob". */
+function pgn(short: string) {
+  const [, white, black, moves] = /^(?:(\w+)-(\w+) ?)?(.*)$/.exec(short) ?? [];
+  const players = white ? `[White "${white}"]\n[Black "${black}"]\n\n` : "";
+  return `${players}${moves ? `${moves} ` : ""}*\n`;
+}
+const analysis = (version: number, short: string, name = id): Analysis => ({
   id: name,
   title: "Carlsen notes",
   version,
-  pgn,
+  pgn: pgn(short),
 });
-const fresh = (pgn: string): GameText => ({
-  pgn,
-  place: [0],
+const fresh = (short: string): GameText => ({
+  pgn: pgn(short),
+  place: /\. /.test(short) ? [0] : [],
   held: null,
   copyOf: null,
 });
 
-/** Open games whose text stands for the game, so that no chess is needed here. */
-function openGames() {
-  const open = new Map<number, GameText>();
-  let last = 0;
-  function picture(game: number) {
-    const text = open.get(game);
-    if (!text) return undefined;
-    const { pgn, place, held } = text;
-    const [white = "", black = ""] = pgn.includes("-") ? pgn.split("-") : [];
-    return {
-      tags: [
-        { name: "White", value: white },
-        { name: "Black", value: black },
-      ],
-      place,
-      file: held && { path: analysisPath(held), number: 1 },
-      unsaved: pgn !== (held?.pgn ?? "*"),
-    } as unknown as GamePicture;
-  }
-  return {
-    open(text) {
-      if (text.pgn === "damaged") throw new Error("This is no game.");
-      last += 1;
-      open.set(last, { ...text, pgn: text.pgn.trim() });
-      return { game: last, picture: picture(last) as GamePicture };
-    },
-    text: (game) => open.get(game),
-    picture,
-    hold(game, held) {
-      const text = open.get(game);
-      if (text) open.set(game, { ...text, held, copyOf: null });
-      return picture(game);
-    },
-    numbers: () => [...open.keys()],
-    clear: () => open.clear(),
-    play(game: number, pgn: string) {
-      const text = open.get(game);
-      if (text) open.set(game, { ...text, pgn });
-    },
-    close: (game: number) => open.delete(game),
-  } satisfies OpenGames & Record<string, unknown>;
+function play(games: Games, game: number, from: string, to: string) {
+  games.answers.PlayMove({
+    type: "PlayMove",
+    game,
+    from,
+    to,
+    promotion: null,
+  });
 }
 
 /** The storage of one browser. */
@@ -79,8 +62,8 @@ function browser() {
   return {
     records,
     /** Opens a tab. The browser keeps its name over a reload. */
-    page(name: string, broken = false) {
-      const games = openGames();
+    async page(name: string, broken = false) {
+      const games = await openGames(vi.fn());
       living.add(name);
       const shelf: Shelf = {
         tab: async () => name,
@@ -159,7 +142,7 @@ test("a path names an analysis by its ID, whatever its title contains", () => {
 
 test("a reload brings back every open game in its order, without asking the server", async () => {
   const { page } = browser();
-  const first = page("one");
+  const first = await page("one");
   signIn(await first.keeper.signIn(api, "ann"));
   expect(await restore()).toEqual({
     type: "RestoreBoards",
@@ -169,7 +152,7 @@ test("a reload brings back every open game in its order, without asking the serv
   first.games.open(fresh("Ann-Bob 1. e4"));
   first.games.open(fresh("Cid-Dan 1. d4"));
   first.games.open({
-    pgn: "Eve-Fay 1. c4 c5",
+    pgn: pgn("Eve-Fay 1. c4 c5"),
     place: [0, 0],
     held: analysis(4, "Eve-Fay 1. c4"),
     copyOf: null,
@@ -177,7 +160,7 @@ test("a reload brings back every open game in its order, without asking the serv
   await checkpoint([3, 1, 2], 1);
   first.close();
 
-  const second = page("one");
+  const second = await page("one");
   signIn(await second.keeper.signIn(api, "ann"));
   expect(await restore()).toMatchObject({
     boards: [
@@ -188,34 +171,40 @@ test("a reload brings back every open game in its order, without asking the serv
     selected: 2,
   });
   expect(second.games.text(1)).toEqual({
-    pgn: "Eve-Fay 1. c4 c5",
+    pgn: pgn("Eve-Fay 1. c4 c5"),
     place: [0, 0],
     held: analysis(4, "Eve-Fay 1. c4"),
     copyOf: null,
   });
-  expect(second.games.text(2)?.pgn).toBe("Ann-Bob 1. e4");
+  expect(second.games.text(2)?.pgn).toBe(pgn("Ann-Bob 1. e4"));
   expect(analyses).not.toHaveBeenCalled();
 });
 
 test("leaving takes the comment that is still being typed", async () => {
   const { page, records } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
   games.open(fresh("1. e4"));
   const field = new Field();
-  field.blur.mockImplementation(() => games.play(1, "1. e4 {Best by test}"));
+  field.blur.mockImplementation(() =>
+    games.answers.SetComment({
+      type: "SetComment",
+      game: 1,
+      text: "Best by test",
+    }),
+  );
   vi.stubGlobal("document", { activeElement: field });
   await keeper.leave();
   expect(records.get("one")).toMatchObject({
     owner: "ann",
-    boards: [{ pgn: "1. e4 {Best by test}" }],
+    boards: [{ pgn: pgn("1. e4 {Best by test}") }],
   });
 });
 
 test("the same account finds its games after the session, another one finds none", async () => {
   const { page, records } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
   games.open(fresh("1. e4"));
@@ -238,9 +227,9 @@ test("the same account finds its games after the session, another one finds none
 test("a new tab takes the games of closed tabs and leaves those of a living one", async () => {
   const { page, records } = browser();
   const pages = [
-    { ...page("closed"), pgn: "1. e4" },
-    { ...page("later"), pgn: "1. d4" },
-    { ...page("living"), pgn: "1. c4" },
+    { ...(await page("closed")), pgn: "1. e4" },
+    { ...(await page("later")), pgn: "1. d4" },
+    { ...(await page("living")), pgn: "1. c4" },
   ];
   for (const { games, keeper, pgn } of pages) {
     signIn(await keeper.signIn(api, "ann"));
@@ -250,33 +239,33 @@ test("a new tab takes the games of closed tabs and leaves those of a living one"
   }
   pages[0]?.close();
   pages[1]?.close();
-  const { games, keeper } = page("new");
+  const { games, keeper } = await page("new");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
   const pgns = games.numbers().map((game) => games.text(game)?.pgn);
-  expect(pgns.toSorted()).toEqual(["1. d4", "1. e4"]);
+  expect(pgns.toSorted()).toEqual([pgn("1. d4"), pgn("1. e4")]);
   expect([...records.keys()].toSorted()).toEqual(["living", "new"]);
 });
 
 test("one analysis from two closed tabs opens once, and a change in the other tab stays", async () => {
   const { page, records } = browser();
   const held = analysis(2, "1. e4");
-  const record = (tab: string, age: number, pgn: string): TabRecord => ({
+  const record = (tab: string, age: number, short: string): TabRecord => ({
     tab,
     owner: "ann",
     written: Date.now() - age,
-    boards: [{ pgn, place: [], held, copyOf: null }],
+    boards: [{ pgn: pgn(short), place: [], held, copyOf: null }],
     selected: 0,
   });
   records.set("a", record("a", 1, "1. e4 e5"));
   records.set("b", record("b", 2, "1. e4"));
   records.set("c", record("c", 3, "1. e4 c5"));
-  const { games, keeper } = page("new");
+  const { games, keeper } = await page("new");
   signIn(await keeper.signIn(api, "ann"));
   expect(await restore()).toMatchObject({ selected: 1 });
   expect(games.numbers().map((game) => games.text(game))).toEqual([
-    { pgn: "1. e4 e5", place: [], held, copyOf: null },
-    { pgn: "1. e4 c5", place: [], held: null, copyOf: null },
+    { pgn: pgn("1. e4 e5"), place: [], held, copyOf: null },
+    { pgn: pgn("1. e4 c5"), place: [], held: null, copyOf: null },
   ]);
 });
 
@@ -286,10 +275,10 @@ test("a game that cannot be reopened is told once and stays in the browser", asy
     tab: "one",
     owner: "ann",
     written: Date.now() - 10 + 1,
-    boards: [fresh("damaged"), fresh("1. e4")],
+    boards: [{ ...fresh(""), pgn: "damaged" }, fresh("1. e4")],
     selected: 1,
   });
-  const { keeper } = page("one");
+  const { keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   expect(await restore()).toMatchObject({
     boards: [{ game: 1 }],
@@ -299,14 +288,14 @@ test("a game that cannot be reopened is told once and stays in the browser", asy
   expect(await restore()).not.toHaveProperty("warning");
   await checkpoint([1], 1);
   expect(records.get("one")?.boards.map(({ pgn }) => pgn)).toEqual([
-    "1. e4",
+    pgn("1. e4"),
     "damaged",
   ]);
 });
 
 test("without storage the player learns it and nothing is overwritten", async () => {
   const { page, records } = browser();
-  const { keeper } = page("one", true);
+  const { keeper } = await page("one", true);
   signIn(await keeper.signIn(api, "ann"));
   expect(await restore()).toMatchObject({
     boards: [],
@@ -321,7 +310,7 @@ test("without storage the player learns it and nothing is overwritten", async ()
 
 test("a new game becomes an analysis named after its players, and the next save updates it", async () => {
   const { page } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
   games.open(fresh("Ann-Bob"));
@@ -341,39 +330,39 @@ test("a new game becomes an analysis named after its players, and the next save 
     },
   });
   expect(save).toHaveBeenLastCalledWith(
-    { title: "Ann - Bob", pgn: "Ann-Bob" },
+    { title: "Ann - Bob", pgn: pgn("Ann-Bob") },
     undefined,
   );
-  games.play(1, "Ann-Cid");
-  save.mockResolvedValueOnce(analysis(2, "Ann-Cid"));
+  play(games, 1, "e2", "e4");
+  save.mockResolvedValueOnce(analysis(2, "Ann-Bob 1. e4"));
   await ask({ type: "SaveGame", game: 1 });
   expect(save).toHaveBeenLastCalledWith(
-    { title: "Carlsen notes", pgn: "Ann-Cid" },
+    { title: "Carlsen notes", pgn: pgn("Ann-Bob 1. e4") },
     analysis(1, "Ann-Bob"),
   );
 });
 
 test("saves run in turn, each with the version of the one before", async () => {
   const { page } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
-  games.open({ ...fresh("1. e4"), held: analysis(1, "*") });
+  games.open({ ...fresh("1. e4"), held: analysis(1, "") });
   const first = later();
   save.mockReturnValueOnce(first.promise);
-  save.mockResolvedValueOnce(analysis(3, "1. d4"));
+  save.mockResolvedValueOnce(analysis(3, "1. e4 e5"));
   const one = ask({ type: "SaveGame", game: 1 });
   const two = ask({ type: "SaveGame", game: 1 });
   await Promise.resolve();
   expect(keeper.saving()).toBe(true);
-  games.play(1, "1. d4");
+  play(games, 1, "e7", "e5");
   expect(save).toHaveBeenCalledTimes(1);
   first.resolve(analysis(2, "1. e4"));
   // The move played during the first save is not saved with it.
   expect(await one).toMatchObject({ answer: { picture: { unsaved: true } } });
   expect(await two).toMatchObject({ answer: { picture: { unsaved: false } } });
   expect(save).toHaveBeenLastCalledWith(
-    { title: "Carlsen notes", pgn: "1. d4" },
+    { title: "Carlsen notes", pgn: pgn("1. e4 e5") },
     analysis(2, "1. e4"),
   );
   expect(keeper.saving()).toBe(false);
@@ -381,10 +370,10 @@ test("saves run in turn, each with the version of the one before", async () => {
 
 test("a newer version is never overwritten, and the changes stay on the board", async () => {
   const { page } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
-  const text = { ...fresh("1. e4"), held: analysis(1, "*") };
+  const text = { ...fresh("1. e4"), held: analysis(1, "") };
   games.open(text);
   save.mockRejectedValueOnce(new ApiError(409, "Newer."));
   expect(await ask({ type: "SaveGame", game: 1 })).toEqual({
@@ -406,7 +395,7 @@ test("a newer version is never overwritten, and the changes stay on the board", 
   save.mockResolvedValueOnce(analysis(1, "1. e4", otherId));
   await ask({ type: "SaveGameAs", game: 1, path: newAnalysisPath });
   expect(save).toHaveBeenLastCalledWith(
-    { title: "Carlsen notes", pgn: "1. e4" },
+    { title: "Carlsen notes", pgn: pgn("1. e4") },
     undefined,
   );
   expect(games.text(1)?.held?.id).toBe(otherId);
@@ -414,10 +403,10 @@ test("a newer version is never overwritten, and the changes stay on the board", 
 
 test("a save that ends after the session still counts, but not for another account", async () => {
   const { page, records } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
-  games.open({ ...fresh("1. e4"), held: analysis(1, "*") });
+  games.open({ ...fresh("1. e4"), held: analysis(1, "") });
   const answer = later();
   save.mockReturnValueOnce(answer.promise);
   const saved = ask({ type: "SaveGame", game: 1 });
@@ -430,7 +419,7 @@ test("a save that ends after the session still counts, but not for another accou
   );
 
   signIn(await keeper.signIn(api, "ann"));
-  games.play(1, "1. e4 e5");
+  play(games, 1, "e7", "e5");
   const late = later();
   save.mockReturnValueOnce(late.promise);
   const lost = ask({ type: "SaveGame", game: 1 });
@@ -441,21 +430,24 @@ test("a save that ends after the session still counts, but not for another accou
   late.resolve(analysis(3, "1. e4 e5"));
   expect(await lost).toEqual({ type: "SaveGame", answer: null });
   expect(games.numbers().map((game) => games.text(game)?.pgn)).toEqual([
-    "1. b3",
+    pgn("1. b3"),
   ]);
   await checkpoint(games.numbers(), null);
   expect([...records.values()]).toMatchObject([
-    { owner: "bob", boards: [{ pgn: "1. b3", held: null }] },
+    { owner: "bob", boards: [{ pgn: pgn("1. b3"), held: null }] },
   ]);
 });
 
 test("an analysis opens once and starts without changes", async () => {
   const { page } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
   // The browser writes the text a little differently than it was stored.
-  analyses.mockResolvedValue(analysis(5, "1. e4\n"));
+  analyses.mockResolvedValue({
+    ...analysis(5, ""),
+    pgn: "1.e4  *",
+  });
   const open = {
     type: "OpenGame",
     path: `/${id}/Old title.pgn`,
@@ -478,7 +470,7 @@ test("an analysis opens once and starts without changes", async () => {
 
 test("an analysis that arrives after the session does not open", async () => {
   const { page } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   await restore();
   const answer = later();
@@ -496,7 +488,7 @@ test("an analysis that arrives after the session does not open", async () => {
 
 test("closing the page warns about unsaved games until they are kept after the session", async () => {
   const { page: open } = browser();
-  const { games, keeper } = open("one");
+  const { games, keeper } = await open("one");
   const page = new EventTarget();
   const stop = keeper.watch(page as Window);
   const warned = () =>
@@ -516,8 +508,8 @@ test("closing the page warns about unsaved games until they are kept after the s
 
 test("signing out removes the games from the browser, also those of another open tab", async () => {
   const { page, records } = browser();
-  const one = page("one");
-  const two = page("two");
+  const one = await page("one");
+  const two = await page("two");
   const closing = new EventTarget();
   const stop = two.keeper.watch(closing as Window);
   for (const { games, keeper } of [one, two]) {
@@ -545,11 +537,12 @@ test("signing out removes the games from the browser, also those of another open
 
 test("another account in a second tab deletes the games of the first for good", async () => {
   const { page, records } = browser();
-  const one = page("one");
+  const one = await page("one");
   signIn(await one.keeper.signIn(api, "ann"));
   one.games.open(fresh("1. e4"));
   await checkpoint([1], 1);
-  signIn(await page("two").keeper.signIn(api, "bob"));
+  const two = await page("two");
+  signIn(await two.keeper.signIn(api, "bob"));
   expect(records.size).toBe(0);
   await one.keeper.leave();
   expect(records.size).toBe(0);
@@ -559,23 +552,23 @@ test("the browser gives up games after 30 days, but not those of a player who ca
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-01T12:00:00Z") });
   try {
     const { page, records } = browser();
-    const first = page("one");
+    const first = await page("one");
     signIn(await first.keeper.signIn(api, "ann"));
     first.games.open(fresh("1. e4"));
     await checkpoint([1], 1);
     first.close();
     vi.setSystemTime(new Date("2027-01-31T11:00:00Z"));
-    const second = page("one");
+    const second = await page("one");
     signIn(await second.keeper.signIn(api, "ann"));
     expect(second.games.numbers()).toEqual([1]);
     second.close();
     vi.setSystemTime(new Date("2027-03-02T10:00:00Z"));
-    page("one");
+    await page("one");
     await Promise.resolve();
     expect(records.size).toBe(1);
     // The page needs no sign-in to give them up.
     vi.setSystemTime(new Date("2027-03-02T12:00:00Z"));
-    page("one");
+    await page("one");
     await vi.waitFor(() => expect(records.size).toBe(0));
   } finally {
     vi.useRealTimers();
@@ -584,11 +577,11 @@ test("the browser gives up games after 30 days, but not those of a player who ca
 
 test("saving everything stops at the first game that the server refuses", async () => {
   const { page } = browser();
-  const { games, keeper } = page("one");
+  const { games, keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
   games.open({ ...fresh("1. c4"), held: analysis(1, "1. c4") });
   games.open(fresh("Ann-Bob"));
-  games.open({ ...fresh("Cid-Dan"), held: analysis(1, "*", otherId) });
+  games.open({ ...fresh("Cid-Dan"), held: analysis(1, "", otherId) });
   save.mockResolvedValueOnce(analysis(1, "Ann-Bob"));
   save.mockRejectedValueOnce(new ApiError(409, "Newer."));
   expect(keeper.unsaved()).toBe(2);
