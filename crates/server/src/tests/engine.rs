@@ -48,6 +48,15 @@ impl Heard {
         std::mem::take(&mut self.0.lock().unwrap())
     }
 
+    fn program(self) -> Router {
+        Router::new().route(
+            "/",
+            any(async move |upgrade: WebSocketUpgrade| {
+                upgrade.on_upgrade(async move |server| self.run_an_engine(server).await)
+            }),
+        )
+    }
+
     async fn run_an_engine(self, mut server: WebSocket) {
         self.note(json!("begin"));
         let started = json!({
@@ -114,13 +123,7 @@ impl Site {
 
     fn without_hours(preview: Preview) -> Self {
         let heard = Heard::default();
-        let program = heard.clone();
-        let program = Router::new().route(
-            "/",
-            any(async move |upgrade: WebSocketUpgrade| {
-                upgrade.on_upgrade(async move |server| program.run_an_engine(server).await)
-            }),
-        );
+        let program = heard.clone().program();
         let listener = UnixListener::bind(preview.directory.path().join("engine")).unwrap();
         tokio::spawn(async { axum::serve(listener, program).await });
         let mut site = Self {
@@ -156,6 +159,13 @@ impl Site {
         self.starts += 1;
         let listener = UnixListener::bind(self.door()).unwrap();
         tokio::spawn(async { axum::serve(listener, app).await });
+    }
+
+    /// Puts a program in place of the stand-in that takes connections and says nothing.
+    fn replace_program(&self) -> UnixListener {
+        let socket = self.preview.directory.path().join("engine");
+        fs::remove_file(&socket).unwrap();
+        UnixListener::bind(socket).unwrap()
     }
 
     fn book(&self) -> PathBuf {
@@ -787,6 +797,45 @@ async fn an_engine_that_fails_or_falls_silent_ends_only_the_analysis() {
     fs::remove_file(site.preview.directory.path().join("engine")).unwrap();
     assert_eq!(site.begin(bob).await.1, ended("unavailable"));
     site.preview.get("/api/me", bob, StatusCode::OK).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_fails_costs_nothing_and_others_hear_at_once_that_the_engine_is_busy() {
+    let site = Site::new().await;
+    let _silent = site.replace_program();
+    let ticket = site.ticket(&site.preview.bob).await;
+    let mut player = site.redeem(&ticket).await;
+    let start = Instant::now();
+    sleep(Duration::from_secs(30)).await;
+    assert_eq!(site.used("bob").await, 60);
+    assert_eq!(site.begin(&site.preview.alice).await.1, ended("busy"));
+    assert_eq!(start.elapsed().as_secs(), 30);
+    player.ends_with("unavailable").await;
+    assert_eq!(start.elapsed().as_secs(), 60);
+    sleep(Duration::from_secs(1)).await;
+    let hours = site.hours().await;
+    assert_eq!(hours["accounts"]["bob"]["usedSeconds"], 0);
+    assert_eq!(hours["usedSeconds"], 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_player_who_breaks_off_a_start_pays_for_it() {
+    let site = Site::new().await;
+    let silent = site.replace_program();
+    let bob = &site.preview.bob;
+    let first = site.redeem(&site.ticket(bob).await).await;
+    sleep(Duration::from_secs(20)).await;
+    let mut second = site.redeem(&site.ticket(bob).await).await;
+    drop(first);
+    sleep(Duration::from_secs(1)).await;
+    // Twenty seconds of the first start, and the minute that the second one is in.
+    assert_eq!(site.used("bob").await, 80);
+    second.0.close(None).await.unwrap();
+    sleep(Duration::from_secs(29)).await;
+    let program = site.heard.clone().program();
+    tokio::spawn(async { axum::serve(silent, program).await });
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(site.used("bob").await, 50);
 }
 
 #[tokio::test(start_paused = true)]
