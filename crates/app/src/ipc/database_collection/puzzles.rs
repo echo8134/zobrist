@@ -261,9 +261,12 @@ impl PuzzleQuery {
                         )
                         .join(" "),
                         position: ExercisePosition::new(first.position_before(), None),
-                        last: tries.last().map(|last| match last.solved {
-                            true => PuzzleResult::Solved,
-                            false => PuzzleResult::Missed,
+                        last: tries.last().map(|last| {
+                            if last.solved {
+                                PuzzleResult::Solved
+                            } else {
+                                PuzzleResult::Missed
+                            }
                         }),
                     });
                 }
