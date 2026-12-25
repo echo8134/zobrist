@@ -25,6 +25,7 @@ import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { activityLog } from "./activityLog";
 import { type Client, message, readSession, type User } from "./api";
 import { discardGames, leaveBoards, openBoards } from "./boards";
+import { takeDeleted, useAccountDeletion } from "./DeleteAccount";
 import { type Draft, FeedbackForm } from "./Feedback";
 import {
   type LockedDraft,
@@ -45,7 +46,9 @@ const codeRequested = address.has("access-code");
 const frameRequested = address.has("frame");
 const AppFrame = lazy(() => import("./AppFrame"));
 if (frameRequested) void openBoards().catch(() => {});
-const initialError = loginMessage(address.get("login"));
+const initialError = takeDeleted()
+  ? "Your account is deleted."
+  : loginMessage(address.get("login"));
 keepSentGame();
 if (initialError) history.replaceState(null, "", location.pathname);
 
@@ -295,6 +298,11 @@ function Workspace({
     signOut,
     reopen: () => setGeneration(generation + 1),
   });
+  const { askToDelete, question: deleteQuestion } = useAccountDeletion({
+    api,
+    user,
+    forget: activity.forgetAccount,
+  });
 
   const offline = status === "offline" && (
     <p className="notice" role="alert">
@@ -326,6 +334,7 @@ function Workspace({
       <RecordActivity value={activity.record}>
         {question}
         {signOutQuestion}
+        {deleteQuestion}
         {offline}
         <div hidden={status !== "ready"}>
           <AppFrame
@@ -336,6 +345,7 @@ function Workspace({
               api,
               account: user,
               signingOut,
+              askToDelete,
               feedback: (
                 <FeedbackForm
                   api={api}

@@ -1,0 +1,112 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, expect, test, vi } from "vitest";
+import { client, type User } from "./api";
+import {
+  DeleteAccountQuestion,
+  deleteAccount,
+  mayDelete,
+  takeDeleted,
+} from "./DeleteAccount";
+import { UserPage } from "./pages";
+
+/** What happened, in its order. */
+let steps: string[];
+vi.mock("./boards", () => ({
+  forgetGames: async () => void steps.push("games"),
+}));
+const request = vi.fn<typeof fetch>();
+
+beforeEach(() => {
+  steps = [];
+  const storage = new Map<string, string>();
+  vi.stubGlobal("window", {
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+    location: { assign: (address: string) => steps.push(`go to ${address}`) },
+  });
+  vi.stubGlobal("fetch", request);
+});
+
+const session = { nonce: "abc", expiresAt: 0 };
+const api = client(session, vi.fn());
+const ann: User = {
+  id: "ann",
+  name: "Ann",
+  email: "ann@example.com",
+  tier: "free",
+  usedBytes: 0,
+  administrator: false,
+  state: "active",
+  storageBytes: 1024,
+  collections: [],
+};
+
+test("the browser gives up the account only after the server has deleted it, then leaves the sign-in service too", async () => {
+  request.mockImplementation(async (url, options) => {
+    steps.push(`${options?.method} ${url}`);
+    return Response.json({ signOut: "https://sign-in.example/logout?id=1" });
+  });
+  await deleteAccount(api, () => steps.push("page"));
+  expect(steps).toEqual([
+    "DELETE /api/me",
+    "page",
+    "games",
+    "go to https://sign-in.example/logout?id=1",
+  ]);
+  // The sign-in page says it once.
+  expect(takeDeleted()).toBe(true);
+  expect(takeDeleted()).toBe(false);
+});
+
+test("without a session at a sign-in service the start page follows", async () => {
+  request.mockResolvedValue(Response.json({ signOut: null }));
+  await deleteAccount(api, vi.fn());
+  expect(steps).toEqual(["games", "go to /"]);
+});
+
+test("a refused deletion keeps everything in the browser", async () => {
+  request.mockResolvedValue(
+    Response.json({ error: "This account cannot go." }, { status: 409 }),
+  );
+  const forget = vi.fn();
+  await expect(deleteAccount(api, forget)).rejects.toThrow(
+    "This account cannot go.",
+  );
+  request.mockRejectedValue(new TypeError("Failed to fetch"));
+  await expect(deleteAccount(api, forget)).rejects.toThrow("Failed to fetch");
+  expect(forget).not.toHaveBeenCalled();
+  expect(steps).toEqual([]);
+  expect(takeDeleted()).toBe(false);
+});
+
+test("only a player with a session of their own can delete the account", () => {
+  expect(mayDelete(api, ann)).toBe(true);
+  expect(mayDelete(api, { ...ann, administrator: true })).toBe(false);
+  expect(mayDelete(client("code", vi.fn()), ann)).toBe(false);
+  const page = (askToDelete: (() => void) | undefined) =>
+    renderToStaticMarkup(
+      <UserPage
+        api={api}
+        user={ann}
+        signingOut={{ start: vi.fn(), busy: false, notice: "" }}
+        askToDelete={askToDelete}
+      />,
+    );
+  expect(page(vi.fn())).toContain(">Delete account</button>");
+  expect(page(undefined)).not.toContain("Delete account");
+});
+
+test("the question says what goes and that it cannot be undone, and starts on Cancel", () => {
+  const question = renderToStaticMarkup(
+    <DeleteAccountQuestion run={vi.fn()} stay={vi.fn()} />,
+  );
+  expect(question).toContain(
+    "This deletes your saved games, your feedback, your name and your email address from Zobrist, and your open games from this browser. It cannot be undone.",
+  );
+  expect(
+    [...question.matchAll(/<button[^>]*>([^<]+)</g)].map(([, name]) => name),
+  ).toEqual(["Cancel", "Delete account"]);
+});

@@ -508,3 +508,20 @@ test("keeps the newest 1,000 entries, and a full batch stays within 64 KiB", asy
   for (const batch of sent)
     expect(JSON.stringify(batch).length).toBeLessThan(64 * 1024);
 });
+
+test("a deleted account leaves nothing in the browser, and its last use is not sent", async () => {
+  stuck = true;
+  const log = activityLog(client("code", expired), account);
+  await log.read();
+  log.record(settings);
+  const refused = log.change(no);
+  await vi.advanceTimersByTimeAsync(0);
+  expect([...storage]).toEqual([["zobrist.activity.ada", "log"]]);
+  log.forgetAccount();
+  await refused;
+  request.mockClear();
+  log.leave();
+  await vi.advanceTimersByTimeAsync(2 * MINUTE);
+  expect([...storage]).toEqual([]);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([]);
+});

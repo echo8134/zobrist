@@ -246,6 +246,9 @@ export function client(
       }
       return user;
     },
+    /** Resolves to the address that ends the session at the sign-in service, if there is one. */
+    deleteAccount: () =>
+      request<{ signOut: string | null }>("me", { method: "DELETE" }),
     notifySignOut() {
       tabs?.postMessage("sign-out");
     },

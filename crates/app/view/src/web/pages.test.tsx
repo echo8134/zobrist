@@ -39,6 +39,7 @@ test("the page User names the account and says why it cannot sign out yet", () =
         api={client("code", vi.fn())}
         user={{ ...account, collections: [] }}
         signingOut={{ start: vi.fn(), busy, notice }}
+        askToDelete={undefined}
       />,
     );
   const ready = page(false, "");
@@ -107,6 +108,7 @@ test("Settings shows Privacy only where the server keeps a log, and always the l
     api: client("code", vi.fn()),
     account: { ...account, collections: [] },
     signingOut: { start: vi.fn(), busy: false, notice: "" },
+    askToDelete: undefined,
     feedback: "",
   };
   expect(Object.keys(sitePages({ ...parts, privacy: false }).settings)).toEqual(
