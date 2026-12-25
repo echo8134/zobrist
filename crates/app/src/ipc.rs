@@ -1288,6 +1288,11 @@ pub enum Response {
         /// The absolute path returned by the system.
         path: Option<std::path::PathBuf>,
     },
+    /// The next file that another app gave to the app on a phone.
+    TakeReceivedFile {
+        /// The copy to import, or none if no app sent one since the last request.
+        path: Option<std::path::PathBuf>,
+    },
     /// The chosen PGN, ZIP or Zstandard PGN, or nothing after cancellation.
     PickDatabaseSource {
         /// The absolute path returned by the system.
