@@ -2,6 +2,7 @@ import { Children, isValidElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import type { Shown, Tab } from "../board/tabs";
+import { Answered } from "../component";
 import { ApplicationMenus, applicationMenus, TopBar } from "./TopBar";
 
 vi.mock("react", async (original) => {
@@ -106,8 +107,12 @@ function stripCommands(shown: Shown) {
   };
 }
 
-function render(shown: Shown) {
-  return renderToStaticMarkup(<TopBar {...stripCommands(shown)} />);
+function render(shown: Shown, answered = () => true) {
+  return renderToStaticMarkup(
+    <Answered value={answered}>
+      <TopBar {...stripCommands(shown)} />
+    </Answered>,
+  );
 }
 
 test("one closed Application menu button stands between the plus button and the split control on Files, a board and a split", () => {
@@ -318,4 +323,17 @@ test("the split control names the active half and the picker has its own title",
   });
   expect(stacked).toContain('aria-description="Top view active"');
   expect(stacked).toContain('aria-description="Bottom half of a split view"');
+});
+
+test("a file names its path only where it is on the disk", () => {
+  const shown = {
+    ...start,
+    documents: [
+      { path: "/0a0a/Alapin.pgn", title: "Alapin", page: "Files" as const },
+    ],
+  };
+  expect(render(shown)).toContain('title="/0a0a/Alapin.pgn"');
+  const web = render(shown, () => false);
+  expect(web).toContain('title="Alapin"');
+  expect(web).not.toContain("0a0a");
 });
