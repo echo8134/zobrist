@@ -10,6 +10,7 @@ mod diagnostics;
 mod downloads;
 mod editor;
 mod engine;
+mod errors;
 mod feedback;
 mod log;
 mod mail;
@@ -18,6 +19,7 @@ mod puzzles;
 mod references;
 mod reports;
 mod restored;
+mod status;
 mod storage;
 mod training;
 mod web;
@@ -52,6 +54,7 @@ use activity::Activity;
 use diagnostics::SaveDiagnostics;
 use downloads::Bucket;
 use engine::{SignIn, TimeLeft};
+use errors::Errors;
 use feedback::Feedback;
 use mail::Mail;
 use origin::Origin;
@@ -154,6 +157,7 @@ fn router(
         }
         response
     };
+    let errors = Errors::open(storage.shared_file("errors.json"));
     let api = Router::new()
         .route("/me", get(me))
         .merge(references::routes())
@@ -178,6 +182,12 @@ fn router(
             Some(directory) => puzzles::routes(directory)?,
             None => Router::new(),
         })
+        .merge(status::routes(storage.clone()))
+        .merge(errors::routes(
+            storage.clone(),
+            errors.clone(),
+            web_errors || reports.server.is_some(),
+        ))
         .merge(administration::routes(
             storage,
             activity,
@@ -185,8 +195,8 @@ fn router(
             feedback,
         ))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
-    let api = reports
-        .attach(api)
+    let api = errors
+        .watch(reports.attach(api))
         .method_not_allowed_fallback(|| async {
             ApiError(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.")
         })
