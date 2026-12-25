@@ -28,7 +28,7 @@ pub enum SelectionAction {
         /// The path chosen by the player.
         destination: PathBuf,
     },
-    /// Create a native collection and register it with the role Training.
+    /// Create a native collection and register it for training.
     Train {
         /// The path chosen by the player.
         destination: PathBuf,
@@ -470,8 +470,8 @@ mod tests {
         act(&[5, 2], json!({"type":"Train","destination":training}))?;
         assert_eq!(
             club.ask(json!({"type":"LibraryCards"}))?["cards"][training.to_string_lossy().as_ref()]
-                ["role"],
-            "Training"
+                ["uses"],
+            json!(["Training"])
         );
         assert_eq!(fs::read_to_string(&pgn)?, FIVE_GAMES);
         for (numbers, reason) in [
@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn a_training_collection_keeps_its_role_and_the_same_games_after_reopening() -> io::Result<()> {
+    fn a_training_collection_keeps_its_use_and_the_same_games_after_reopening() -> io::Result<()> {
         let club = Club::new()?;
         let training = club.file("Drill.zobrist");
         club.act(&[5, 2], &json!({"type":"Train","destination":training}))?;
@@ -545,7 +545,7 @@ mod tests {
             club.ask(json!({"type":"LibraryCards"}))?["cards"],
             json!({
                 (training.to_string_lossy()): {
-                    "title":"","role":"Training","favorite":false,"searches":[]
+                    "title":"","uses":["Training"],"favorite":false,"searches":[]
                 }
             })
         );

@@ -28,13 +28,13 @@ use super::{
     lock_collection, open_database, open_source, paths, publish_collection, read_list,
 };
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
-enum CollectionRole {
-    General,
-    MyGames,
+/// One thing that the player uses a collection for. Earlier versions know one use of each
+/// collection and get the first in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, TS)]
+enum CollectionUse {
     WhiteRepertoire,
     BlackRepertoire,
-    BothRepertoire,
+    MyGames,
     Reference,
     Correspondence,
     Training,
@@ -50,63 +50,115 @@ struct SavedSearch {
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
 pub struct CollectionCard {
     title: String,
-    role: CollectionRole,
+    uses: BTreeSet<CollectionUse>,
     favorite: bool,
     searches: Vec<SavedSearch>,
 }
 
 impl CollectionCard {
     /// Without a title Files shows the file name.
-    pub(super) fn training() -> Self {
+    fn untitled(uses: impl Into<BTreeSet<CollectionUse>>) -> Self {
         Self {
             title: String::new(),
-            role: CollectionRole::Training,
+            uses: uses.into(),
             favorite: false,
             searches: Vec::new(),
         }
     }
 
-    fn reference() -> Self {
-        Self {
-            role: CollectionRole::Reference,
-            ..Self::training()
-        }
+    pub(super) fn training() -> Self {
+        Self::untitled([CollectionUse::Training])
     }
 
     /// The sides whose moves the player prepares in this collection.
     pub(in crate::ipc) fn repertoire_sides(&self) -> &'static [Color] {
-        match self.role {
-            CollectionRole::WhiteRepertoire => &[Color::White],
-            CollectionRole::BlackRepertoire => &[Color::Black],
-            CollectionRole::BothRepertoire => &[Color::White, Color::Black],
-            CollectionRole::General
-            | CollectionRole::MyGames
-            | CollectionRole::Reference
-            | CollectionRole::Correspondence
-            | CollectionRole::Training => &[],
+        let prepares = |side| self.uses.contains(&side);
+        match (
+            prepares(CollectionUse::WhiteRepertoire),
+            prepares(CollectionUse::BlackRepertoire),
+        ) {
+            (true, true) => &[Color::White, Color::Black],
+            (true, false) => &[Color::White],
+            (false, true) => &[Color::Black],
+            (false, false) => &[],
         }
     }
 }
 
 type Cards = BTreeMap<PathBuf, CollectionCard>;
 
+/// The use of a collection for the versions that know only one.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+enum SavedRole {
+    General,
+    #[serde(untagged)]
+    Use(CollectionUse),
+}
+
+/// How `library.json` holds the uses of a card. Earlier versions refuse the whole list over a
+/// role they do not know. They skip an unknown field, so further uses stand beside the role.
+#[derive(Deserialize, Serialize)]
+struct SavedUses {
+    role: SavedRole,
+    /// A repertoire for both colors, saved as one for White.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    both_colors: bool,
+    /// Every use, where the two fields above cannot name them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uses: Option<BTreeSet<CollectionUse>>,
+}
+
+impl From<&BTreeSet<CollectionUse>> for SavedUses {
+    fn from(uses: &BTreeSet<CollectionUse>) -> Self {
+        let mut saved = Self {
+            role: uses
+                .first()
+                .map_or(SavedRole::General, |&first| SavedRole::Use(first)),
+            both_colors: uses.contains(&CollectionUse::WhiteRepertoire)
+                && uses.contains(&CollectionUse::BlackRepertoire),
+            uses: None,
+        };
+        if saved.read() != *uses {
+            saved.uses = Some(uses.clone());
+        }
+        saved
+    }
+}
+
+impl SavedUses {
+    fn read(&self) -> BTreeSet<CollectionUse> {
+        if let Some(uses) = &self.uses {
+            return uses.clone();
+        }
+        match self.role {
+            SavedRole::General => BTreeSet::new(),
+            SavedRole::Use(CollectionUse::WhiteRepertoire) if self.both_colors => [
+                CollectionUse::WhiteRepertoire,
+                CollectionUse::BlackRepertoire,
+            ]
+            .into(),
+            SavedRole::Use(only) => [only].into(),
+        }
+    }
+}
+
 /// A card as `library.json` holds it.
 #[derive(Serialize)]
 struct SavedCard<'card> {
     title: &'card str,
-    role: &'card CollectionRole,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    both_colors: Option<bool>,
+    #[serde(flatten)]
+    uses: SavedUses,
     favorite: bool,
     searches: &'card [SavedSearch],
 }
 
 #[derive(Deserialize)]
 struct ReadCard {
+    title: String,
     #[serde(flatten)]
-    card: CollectionCard,
-    #[serde(default)]
-    both_colors: bool,
+    uses: SavedUses,
+    favorite: bool,
+    searches: Vec<SavedSearch>,
 }
 
 /// Populate the dedicated demo profile while its startup lock is held.
@@ -128,25 +180,21 @@ pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
     let catalog = directory.join("databases.json");
     let mut registered = paths(&catalog)?;
     let mut cards = read(directory)?;
-    for (stem, title, role) in [
-        ("my-games", "My games", CollectionRole::MyGames),
+    for (stem, title, usage) in [
+        ("my-games", "My games", CollectionUse::MyGames),
         (
             "repertoire-white",
             "Caro-Kann Advance",
-            CollectionRole::WhiteRepertoire,
+            CollectionUse::WhiteRepertoire,
         ),
-        (
-            "repertoire-black",
-            "Alapin",
-            CollectionRole::BlackRepertoire,
-        ),
-        ("reference", "Reference", CollectionRole::Reference),
+        ("repertoire-black", "Alapin", CollectionUse::BlackRepertoire),
+        ("reference", "Reference", CollectionUse::Reference),
         (
             "correspondence",
             "Correspondence",
-            CollectionRole::Correspondence,
+            CollectionUse::Correspondence,
         ),
-        ("training", "Training", CollectionRole::Training),
+        ("training", "Training", CollectionUse::Training),
     ] {
         let path = databases.join(format!("{stem}.zobrist"));
         if plain(&path, false)? {
@@ -159,22 +207,23 @@ pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
                     format!("Could not read {}: {error}", source.display()),
                 )
             })?;
-            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), || ()).map_err(
-                |error| {
+            let complete = |left_out: Option<String>| match left_out {
+                Some(reason) => Err(io::Error::other(reason)),
+                None => Ok(()),
+            };
+            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), complete, || ())
+                .map_err(|error| {
                     let (ImportError::Read(error) | ImportError::Create(error)) = error;
                     io::Error::new(
                         error.kind(),
                         format!("Could not import {}: {error}", source.display()),
                     )
-                },
-            )?;
+                })?;
         }
         registered.insert(path.clone());
         cards.entry(path).or_insert(CollectionCard {
             title: title.to_owned(),
-            role,
-            favorite: false,
-            searches: Vec::new(),
+            ..CollectionCard::untitled([usage])
         });
     }
     publish_collection(&catalog, &registered)?;
@@ -378,13 +427,9 @@ impl OnlineCollection {
         let mut cards = read(directory)?;
         cards
             .entry(self.path.clone())
-            .or_insert(CollectionCard {
-                title: String::new(),
-                role: CollectionRole::MyGames,
-                favorite: false,
-                searches: Vec::new(),
-            })
-            .role = CollectionRole::MyGames;
+            .or_insert_with(|| CollectionCard::untitled([]))
+            .uses
+            .insert(CollectionUse::MyGames);
         publish(directory, &cards)?;
         if registered.insert(self.path.clone()) {
             publish_collection(&directory.join("databases.json"), registered)?;
@@ -612,7 +657,7 @@ pub(in crate::ipc) fn keep_reference(directory: &Path, game: Game) -> io::Result
         None => own_folder(directory)?.join(REFERENCE_GAMES),
     };
     if !path.try_exists()? {
-        let card = Some(CollectionCard::reference());
+        let card = Some(CollectionCard::untitled([CollectionUse::Reference]));
         save_new(directory, &[game], &path, card, &PendingWrite::default())?;
         return Ok(path);
     }
@@ -640,41 +685,27 @@ pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Cards> {
             let cards: BTreeMap<PathBuf, ReadCard> = serde_json::from_slice(bytes)?;
             Ok(cards
                 .into_iter()
-                .map(
-                    |(
-                        path,
-                        ReadCard {
-                            mut card,
-                            both_colors,
-                        },
-                    )| {
-                        if both_colors && card.role == CollectionRole::WhiteRepertoire {
-                            card.role = CollectionRole::BothRepertoire;
-                        }
-                        (path, card)
-                    },
-                )
+                .map(|(path, saved)| {
+                    let card = CollectionCard {
+                        uses: saved.uses.read(),
+                        title: saved.title,
+                        favorite: saved.favorite,
+                        searches: saved.searches,
+                    };
+                    (path, card)
+                })
                 .collect())
         },
     )
 }
 
-/// Earlier versions refuse the whole list over a role they do not know. They skip an unknown
-/// field, so a repertoire for both colors is saved as one for White with a mark beside it.
 pub(in crate::ipc) fn publish(directory: &Path, cards: &Cards) -> io::Result<()> {
     let saved: BTreeMap<&PathBuf, SavedCard<'_>> = cards
         .iter()
         .map(|(path, card)| {
-            let both_colors = card.role == CollectionRole::BothRepertoire;
-            let role = if both_colors {
-                &CollectionRole::WhiteRepertoire
-            } else {
-                &card.role
-            };
             let saved = SavedCard {
                 title: &card.title,
-                role,
-                both_colors: both_colors.then_some(true),
+                uses: (&card.uses).into(),
                 favorite: card.favorite,
                 searches: &card.searches,
             };
@@ -690,7 +721,7 @@ pub(in crate::ipc) struct DatabaseSetup {
     file: String,
     /// The name that the player gave it in Files. Empty without one.
     title: String,
-    used_as: CollectionRole,
+    used_as: BTreeSet<CollectionUse>,
     favourite: bool,
     /// Absent when the file cannot be opened.
     games: Option<u64>,
@@ -702,8 +733,8 @@ pub(in crate::ipc) fn setup(directory: &Path) -> io::Result<Vec<DatabaseSetup>> 
         .into_iter()
         .map(|path| {
             let (title, used_as, favourite) = match cards.remove(&path) {
-                Some(card) => (card.title, card.role, card.favorite),
-                None => (String::new(), CollectionRole::General, false),
+                Some(card) => (card.title, card.uses, card.favorite),
+                None => (String::new(), BTreeSet::new(), false),
             };
             Ok(DatabaseSetup {
                 file: file_name(&path)?.to_owned(),
@@ -902,7 +933,7 @@ mod tests {
     use std::{env, fs, process};
 
     #[test]
-    fn demo_collections_have_their_roles_and_keep_edits_after_restart() -> io::Result<()> {
+    fn demo_collections_have_their_uses_and_keep_edits_after_restart() -> io::Result<()> {
         let parent = tempfile::tempdir()?;
         let directory = parent.path().join("io.github.echo8134.zobrist-demo");
         let _lock = crate::ipc::lock_profile(&directory)?;
@@ -916,7 +947,7 @@ mod tests {
         let files = json!(DatabaseRequest::ListDatabases.apply(&directory, None)?);
         let cards = json!(DatabaseRequest::LibraryCards.apply(&directory, None)?);
         assert_eq!(files["entries"].as_array().map(Vec::len), Some(6));
-        for (index, (stem, role, games)) in [
+        for (index, (stem, usage, games)) in [
             ("correspondence", "Correspondence", 41),
             ("my-games", "MyGames", 1),
             ("reference", "Reference", 41),
@@ -930,8 +961,8 @@ mod tests {
             let path = databases.join(format!("{stem}.zobrist"));
             assert_eq!(files["entries"][index]["path"], json!(path));
             assert_eq!(
-                cards["cards"][path.to_string_lossy().as_ref()]["role"],
-                role
+                cards["cards"][path.to_string_lossy().as_ref()]["uses"],
+                json!([usage])
             );
             assert_eq!(
                 Database::open(&path).map_err(database_error)?.game_count(),
@@ -942,7 +973,7 @@ mod tests {
         let path = databases.join("my-games.zobrist");
         let edit: DatabaseRequest = serde_json::from_value(json!({
             "type":"SaveCollectionCard", "path":path,
-            "card":{"title":"Club nights","role":"MyGames","favorite":true,"searches":[]}
+            "card":{"title":"Club nights","uses":["MyGames"],"favorite":true,"searches":[]}
         }))?;
         edit.apply(&directory, None)?;
         prepare_demo(&directory, &parent.path().join("missing"))?;
@@ -992,26 +1023,75 @@ mod tests {
     }
 
     #[test]
-    fn earlier_versions_can_read_the_list_with_a_repertoire_for_both_colors() -> io::Result<()> {
+    fn earlier_versions_can_read_the_list_with_several_uses() -> io::Result<()> {
         let profile = tempfile::tempdir()?;
         let directory = profile.path();
         let path = directory.join("Lines.zobrist");
+        let key = path.to_string_lossy();
         fs::write(directory.join("databases.json"), json!([path]).to_string())?;
-        let card = json!({"title":"","role":"BothRepertoire","favorite":true,"searches":[]});
-        let save: DatabaseRequest = serde_json::from_value(json!({
-            "type":"SaveCollectionCard", "path":path, "card":card
-        }))?;
-        save.apply(directory, None)?;
-        let saved: serde_json::Value =
-            serde_json::from_slice(&fs::read(directory.join("library.json"))?)?;
+        // These versions know the roles below and `both_colors`, and skip `uses`.
+        for (uses, saved) in [
+            (json!([]), json!({"role":"General"})),
+            (json!(["Training"]), json!({"role":"Training"})),
+            (
+                json!(["WhiteRepertoire", "BlackRepertoire"]),
+                json!({"role":"WhiteRepertoire","both_colors":true}),
+            ),
+            (
+                json!(["BlackRepertoire", "MyGames"]),
+                json!({"role":"BlackRepertoire","uses":["BlackRepertoire","MyGames"]}),
+            ),
+            (
+                json!(["WhiteRepertoire", "BlackRepertoire", "Reference"]),
+                json!({
+                    "role":"WhiteRepertoire","both_colors":true,
+                    "uses":["WhiteRepertoire","BlackRepertoire","Reference"]
+                }),
+            ),
+        ] {
+            let card = json!({"title":"Club","uses":uses,"favorite":true,"searches":[]});
+            let save: DatabaseRequest = serde_json::from_value(json!({
+                "type":"SaveCollectionCard", "path":path, "card":card
+            }))?;
+            save.apply(directory, None)?;
+            let mut expected = saved;
+            for field in ["title", "favorite", "searches"] {
+                expected[field] = card[field].clone();
+            }
+            let list: serde_json::Value =
+                serde_json::from_slice(&fs::read(directory.join("library.json"))?)?;
+            assert_eq!(list[key.as_ref()], expected);
+            let reopened = json!(DatabaseRequest::LibraryCards.apply(directory, None)?);
+            assert_eq!(reopened["cards"][key.as_ref()], card);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_import_keeps_the_other_uses_of_its_collection() -> io::Result<()> {
+        let profile = tempfile::tempdir()?;
+        let directory = profile.path();
+        let path = directory
+            .join("Databases")
+            .join("Chess.com rookexample.zobrist");
+        let card = json!({"title":"","role":"BlackRepertoire","favorite":true,"searches":[]});
+        fs::write(
+            directory.join("library.json"),
+            json!({ (path.to_string_lossy()): card }).to_string(),
+        )?;
+        let batch = chess_com_batch(&Arc::default(), &[101])?;
+        let (imported, _) = add_online_games(
+            directory,
+            &CHESS_COM,
+            "rookexample",
+            "rookexample",
+            Some(batch),
+        )?;
+        assert_eq!(imported, path);
         assert_eq!(
-            saved[path.to_string_lossy().as_ref()],
-            json!({
-                "title":"","role":"WhiteRepertoire","both_colors":true,"favorite":true,"searches":[]
-            })
+            read(directory)?[&path].uses,
+            [CollectionUse::BlackRepertoire, CollectionUse::MyGames].into()
         );
-        let reopened = json!(DatabaseRequest::LibraryCards.apply(directory, None)?);
-        assert_eq!(reopened["cards"][path.to_string_lossy().as_ref()], card);
         Ok(())
     }
 
@@ -1096,7 +1176,10 @@ mod tests {
             paths(&directory.join("databases.json"))?,
             BTreeSet::from([path.clone()])
         );
-        assert_eq!(read(directory)?[&path].role, CollectionRole::MyGames);
+        assert_eq!(
+            read(directory)?[&path].uses,
+            [CollectionUse::MyGames].into()
+        );
         assert!(directory.join("chess-com-collections.json").try_exists()?);
         assert!(!directory.join("lichess-collections.json").try_exists()?);
 
@@ -1192,7 +1275,7 @@ mod tests {
         ask(json!({"type":"ImportDatabase","source":pgn,"destination":path}))?;
         let bytes = fs::read(&path)?;
         let query = json!({"page":1,"sort":"Number","descending":false,"extra":{"white":"lasker","black":"CapAB","since":1921,"until":1921}});
-        let card = json!({"title":"Havana","role":"Reference","favorite":true,"searches":[{"name":"Match","query":query}]});
+        let card = json!({"title":"Havana","uses":["Reference"],"favorite":true,"searches":[{"name":"Match","query":query}]});
         ask(json!({"type":"SaveCollectionCard","path":path,"card":card}))?;
         let cards = ask(json!({"type":"LibraryCards"}))?;
         let key = path.to_string_lossy();
@@ -1251,12 +1334,13 @@ mod tests {
         let removed = directory.join("Removed.zobrist");
         publish_collection(&directory.join("databases.json"), &json!([club, online]))?;
         let old = json!({ (club.to_string_lossy()): {"title":"Club nights","role":"MyGames","favorite":true,"searches":[]} });
+        let listed = json!({ (club.to_string_lossy()): {"title":"Club nights","uses":["MyGames"],"favorite":true,"searches":[]} });
         publish_collection(&directory.join("library.json"), &old)?;
         let cards = fs::read(directory.join("library.json"))?;
         fs::write(directory.join("tags.json"), b"{")?;
         let refuse: DatabaseRequest = serde_json::from_value(json!({
             "type":"SaveCollectionCard","path":club,
-            "card":{"title":"","role":"General","favorite":true,"searches":[]}
+            "card":{"title":"","uses":[],"favorite":true,"searches":[]}
         }))?;
         assert!(refuse.apply(&directory, None).is_err());
         assert_eq!(fs::read(directory.join("library.json"))?, cards);
@@ -1271,7 +1355,7 @@ mod tests {
 
         let before = ask(json!({"type":"LibraryCards"}))?;
         assert_eq!(before["tags"], json!([]));
-        assert_eq!(before["cards"], old);
+        assert_eq!(before["cards"], listed);
 
         assert_eq!(
             edit(create(" My Blitz Games ", false, &club))?["tags"],
@@ -1317,7 +1401,7 @@ mod tests {
                 {"name":"My Rapid Games","showInMyGames":true,"collections":[online]}
             ])
         );
-        assert_eq!(reopened["cards"], old);
+        assert_eq!(reopened["cards"], listed);
 
         edit(json!({"Assign":{"name":"My Blitz Games","path":club,"assigned":false}}))?;
         assert_eq!(

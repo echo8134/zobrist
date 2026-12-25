@@ -25,6 +25,7 @@ import { expectText } from "./expect-text";
 import { answerNextPicker, importPgn, pick } from "./file-picker";
 import {
   allCollections,
+  closeUses,
   documentTab,
   expectFilePickerReady,
   expectSelectedCollection,
@@ -328,6 +329,8 @@ describe("games in a collection", () => {
       );
       await expect(white).toHaveAttribute("aria-checked", "false");
       await white.click();
+      await expect(white).toHaveAttribute("aria-checked", "true");
+      await closeUses(app);
       const group = app.$('section[aria-label="White repertoire"]');
       await expect(group.$("h2 span")).toHaveText("1");
       await expect(general).not.toExist();

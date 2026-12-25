@@ -1,3 +1,4 @@
+import { FolderOpen } from "lucide-react";
 import {
   use,
   useCallback,
@@ -9,6 +10,7 @@ import {
 } from "react";
 import { ExerciseBoard, LibraryRevision, type PageApp } from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
+import { PageToolbar, ToolbarMenu } from "../../controls/PageToolbar";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { Exercise } from "../../generated/Exercise";
 import type { ExerciseAnswer } from "../../generated/ExerciseAnswer";
@@ -18,8 +20,8 @@ import { openGame, Positions } from "./Positions";
 import { Puzzles } from "./Puzzles";
 import styles from "./TacticsPage.module.css";
 
-const { page, choices, exercise, board, panel, actions } = exercisePage;
-const { game, lines } = styles;
+const { page, exercise, board, panel, actions } = exercisePage;
+const { game, lines, title } = styles;
 
 /** The names from Files, or paths where two databases have the same name. */
 export function databaseChoices(
@@ -98,69 +100,64 @@ export function TacticsPage({
     };
   }, [active, library]);
 
-  if (databases === undefined) return null;
-  if (typeof databases === "string")
-    return (
-      <div className={page}>
-        <p role="alert">{databases}</p>
-      </div>
-    );
-  if (!databases.length)
-    return (
-      <div className={page}>
-        <p>Open or create a database in Files first.</p>
-      </div>
-    );
+  const listed = typeof databases === "object" ? databases : [];
   // A database that left Files is no longer chosen.
-  const chosen = databases.some((entry) => entry.path === path) ? path : "";
-  const select = (
-    <label>
-      Database
-      <select
-        value={chosen}
-        onChange={(event) => {
-          setPath(event.target.value);
+  const chosen = listed.find((entry) => entry.path === path);
+  const open = (
+    <ToolbarMenu
+      name="Open"
+      icon={FolderOpen}
+      disabled={!listed.length}
+      entries={listed.map((entry) => ({
+        name: entry.name,
+        checked: entry === chosen,
+        disabled: false,
+        run: () => {
+          setPath(entry.path);
           setKind(undefined);
-        }}
-      >
-        <option value="" disabled>
-          Choose database
-        </option>
-        {databases.map(({ path, name }) => (
-          <option key={path} value={path} title={path}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </label>
+        },
+      }))}
+    />
   );
+  if (chosen)
+    return (
+      <Contents
+        key={chosen.path}
+        path={chosen.path}
+        kind={kind}
+        setKind={setKind}
+        app={app}
+        active={active}
+      >
+        {open}
+        <h2 className={title} title={chosen.path}>
+          {chosen.name}
+        </h2>
+      </Contents>
+    );
   return (
-    <div className={page}>
-      {chosen ? (
-        <Contents
-          key={chosen}
-          path={chosen}
-          kind={kind}
-          setKind={setKind}
-          app={app}
-          active={active}
-        >
-          {select}
-        </Contents>
-      ) : (
-        <>
-          <div className={choices}>{select}</div>
-          <p>
-            Choose a database with analysed games. You get the positions in
-            which a move was marked as a mistake, and you look for a better one.
-          </p>
-          <p>
-            Or choose a database of puzzles. Each of its games starts from a set
-            position and has the solution as its moves.
-          </p>
-        </>
-      )}
-    </div>
+    <>
+      <PageToolbar name="Tactics">{open}</PageToolbar>
+      <div className={page}>
+        {typeof databases === "string" && <p role="alert">{databases}</p>}
+        {databases?.length === 0 && (
+          <p>Open or create a database in Files first.</p>
+        )}
+        {listed.length > 0 && (
+          <>
+            <p>
+              Choose a database with analysed games. You get the positions in
+              which a move was marked as a mistake, and you look for a better
+              one.
+            </p>
+            <p>
+              Or choose a database of puzzles. Each of its games starts from a
+              set position and has the solution as its moves.
+            </p>
+          </>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -222,71 +219,91 @@ function Contents({
   const solving = kind ?? (startsWithPuzzle ? "puzzles" : "mistakes");
   return (
     <>
-      <div className={choices}>
+      <PageToolbar name="Tactics">
         {children}
         {players && (
-          <label>
-            Solve
-            <select
-              value={solving}
-              onChange={({ target: { value } }) =>
-                setKind(value === "puzzles" ? value : "mistakes")
-              }
-            >
-              <option value="puzzles">Puzzles</option>
-              <option value="mistakes">Marked mistakes</option>
-            </select>
-          </label>
+          <Choice
+            name="Solve"
+            choices={[
+              ["puzzles", "Puzzles"],
+              ["mistakes", "Marked mistakes"],
+            ]}
+            value={solving}
+            choose={setKind}
+          />
         )}
         {players && solving === "puzzles" && (
-          <label>
-            Show
-            <select
-              value={allPuzzles ? "all" : "left"}
-              onChange={({ target: { value } }) =>
-                showAllPuzzles(value === "all")
-              }
-            >
-              <option value="left">Left to solve</option>
-              <option value="all">All puzzles</option>
-            </select>
-          </label>
+          <Choice
+            name="Show"
+            choices={[
+              [false, "Left to solve"],
+              [true, "All puzzles"],
+            ]}
+            value={allPuzzles}
+            choose={showAllPuzzles}
+          />
         )}
         {players && solving === "mistakes" && (
-          <label>
-            Mistakes by
-            <select
-              value={player ?? ""}
-              onChange={(event) => choose(event.target.value || null)}
-            >
-              <option value="">Both sides</option>
-              {players.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          </label>
+          <Choice
+            name="Mistakes by"
+            choices={[
+              [null, "Both sides"],
+              ...players.map((name) => [name, name] as const),
+            ]}
+            value={player}
+            choose={choose}
+          />
+        )}
+      </PageToolbar>
+      <div className={page}>
+        {problem && <p role="alert">{problem}</p>}
+        {players && solving === "puzzles" && (
+          <Puzzles
+            key={String(allPuzzles)}
+            path={path}
+            all={allPuzzles}
+            app={app}
+            active={active}
+          />
+        )}
+        {players && solving === "mistakes" && (
+          <Exercises
+            key={player}
+            path={path}
+            player={player}
+            app={app}
+            active={active}
+          />
         )}
       </div>
-      {problem && <p role="alert">{problem}</p>}
-      {players && solving === "puzzles" && (
-        <Puzzles
-          key={String(allPuzzles)}
-          path={path}
-          all={allPuzzles}
-          app={app}
-          active={active}
-        />
-      )}
-      {players && solving === "mistakes" && (
-        <Exercises
-          key={player}
-          path={path}
-          player={player}
-          app={app}
-          active={active}
-        />
-      )}
     </>
+  );
+}
+
+/** A menu of the bar that shows and changes one choice. */
+function Choice<Value>({
+  name,
+  choices,
+  value,
+  choose,
+}: {
+  name: string;
+  choices: readonly (readonly [Value, string])[];
+  value: Value;
+  choose: (value: Value) => void;
+}) {
+  const current = choices.find(([choice]) => choice === value)?.[1];
+  return (
+    <ToolbarMenu
+      name={name}
+      {...(current && { current })}
+      entries={choices.map(([choice, text]) => ({
+        name: text,
+        checked: choice === value,
+        disabled: false,
+        run: () => choose(choice),
+      }))}
+    />
   );
 }
 

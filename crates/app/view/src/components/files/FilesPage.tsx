@@ -15,6 +15,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  use,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -22,7 +23,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { App, FileOptions, PageApp } from "../../component";
+import {
+  Answered,
+  type App,
+  type FileOptions,
+  type PageApp,
+} from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import page from "../../controls/DocumentPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
@@ -385,6 +391,7 @@ export function Collection({
   expanded = new Map<string, CollectionEntry[]>(),
   onExpand,
 }: CollectionProps) {
+  const converts = use(Answered)("ImportDatabase");
   const [menu, setMenu] = useState<{
     entry: CollectionEntry;
     point: MenuPoint;
@@ -488,11 +495,16 @@ export function Collection({
           placement={{ point: menu.point }}
           entries={[
             { name: "Open", disabled: false, run: () => open(menu.entry) },
-            {
-              name: "Convert to database…",
-              disabled: false,
-              run: () => app.tell("convertPgn", { path: menu.entry.path }),
-            },
+            ...(converts
+              ? [
+                  {
+                    name: "Convert to database…",
+                    disabled: false,
+                    run: () =>
+                      app.tell("convertPgn", { path: menu.entry.path }),
+                  },
+                ]
+              : []),
           ]}
           onClose={(reason) => {
             setMenu(undefined);
@@ -641,6 +653,7 @@ export function PgnDocument({
   documentPath: path,
   selectBeforeOpen = false,
 }: PageProps & { documentPath: string; selectBeforeOpen?: boolean }) {
+  const answered = use(Answered);
   const tab = documents.get(path);
   const snapshot = () => tab?.selection;
   const foreground = useRef(0);
@@ -778,7 +791,7 @@ export function PgnDocument({
             <span className={divider} />
           </>
         )}
-        {folder && (
+        {folder && answered("PickPgnPath") && (
           <button
             className={trigger}
             type="button"
@@ -814,7 +827,7 @@ export function PgnDocument({
             Earlier states
           </button>
         )}
-        {file && (
+        {file && answered("ImportDatabase") && (
           <button
             type="button"
             className={trigger}
@@ -926,7 +939,7 @@ export function PgnDocument({
             onOpen={(number, background) => void open(number, background)}
             deleting={deletion === "pending"}
             onDelete={
-              version === undefined
+              version === undefined || !answered("DeletePgnGame")
                 ? undefined
                 : (row) => setDeletion({ version, row })
             }
