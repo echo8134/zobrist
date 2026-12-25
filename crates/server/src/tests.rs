@@ -4,6 +4,7 @@ mod diagnostics;
 mod downloads;
 mod editor;
 mod feedback;
+mod invitations;
 mod log;
 mod mail;
 mod reports;
