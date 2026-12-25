@@ -1,6 +1,5 @@
 import { expect, test, vi } from "vitest";
 import type { DesktopRequest } from "../generated/DesktopRequest";
-import type { GamePicture } from "../generated/GamePicture";
 import type { Response } from "../generated/Response";
 import { answer } from "./answers";
 import { type Games, openGames } from "./games";
@@ -207,41 +206,46 @@ async function crashOnce() {
 test("after a crash the game goes on from its text", async () => {
   const { games, tell, ask } = await setUp();
   const { game } = games.openCopy({ pgn: petrov, place: [0] });
+  await ask({ type: "SetTag", game, tag: "White", text: "Ann" });
+  await ask({ type: "GoTo", game, place: [0, 0] });
   await crashOnce();
   const { picture } = await ask({ type: "DeleteRest", game });
   expect(picture?.notation).toHaveLength(4);
-  expect(games.text(game)?.pgn).toBe(petrov);
+  // The engine and the databases know a position by its revision.
+  expect(picture).toMatchObject({
+    place: [0, 0],
+    revision: 1,
+    editRevision: 1,
+  });
   expect(tell.mock.calls).toEqual([
     [
       "Zobrist could not finish your last change. The game is as it was before, but earlier changes can no longer be undone.",
     ],
   ]);
   const next = await ask({ type: "DeleteRest", game });
-  expect(next.picture?.notation).toHaveLength(1);
-  expect(games.text(game)?.pgn).toBe("1. e4 *\n");
+  expect(next.picture).toMatchObject({ revision: 1, editRevision: 2 });
+  expect(games.text(game)?.pgn).toBe('[White "Ann"]\n\n1. e4 e5 *\n');
 });
 
 test("a change that was taken back does not block the next one", async () => {
   const { games, tell, ask } = await setUp();
   const full = `1. e4 {${"x".repeat(1_048_000)}} 1... e5 *`;
   const { game, picture } = games.openCopy({ pgn: full, place: [0, 0] });
-  const comment = (from: GamePicture, text: string) =>
+  const { revision, editRevision } = picture;
+  const comment = (text: string) =>
     ask({
       type: "EditMove",
       game,
-      revision: from.revision,
-      editRevision: from.editRevision,
+      revision,
+      editRevision,
       place: [0, 0],
       action: { type: "SetComment", text },
     });
-  const refused = await comment(picture, "x".repeat(1_048_500));
+  expect((await comment("x".repeat(1_048_500))).picture).toBeNull();
   expect(tell.mock.calls).toEqual([
     ["Your last change would make this game too large to save. It was undone."],
   ]);
-  expect(refused.picture?.comment).toBe("");
-  if (!refused.picture) throw new Error("The page needs the current picture.");
-  const next = await comment(refused.picture, "Open game");
-  expect(next.picture?.comment).toBe("Open game");
+  expect((await comment("Open game")).picture?.comment).toBe("Open game");
 });
 
 test("signing out closes every game even after a crash", async () => {

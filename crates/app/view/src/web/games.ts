@@ -106,7 +106,13 @@ export async function openGames(tell: (reason: string) => void) {
       return result;
     } catch {
       try {
-        open.rust = read(open.text.pgn, open.text.place);
+        const { revision, editRevision } = open.picture;
+        open.rust = rust.BrowserGame.reopen(
+          open.text.pgn,
+          Uint32Array.from(open.text.place),
+          revision,
+          editRevision,
+        );
         open.picture = draw(open.rust, open.text);
         tell(crashed);
       } catch {
@@ -176,9 +182,7 @@ export async function openGames(tell: (reason: string) => void) {
       const open = games.get(request.game);
       const taken =
         open && change(open, (game) => game.edit(JSON.stringify(request)));
-      // A change that was taken back moved the revisions on, so the view needs the new picture.
-      const current = taken !== false && open?.picture;
-      return { type: request.type, picture: current || null };
+      return { type: request.type, picture: taken ? open.picture : null };
     },
     SetTag: edit,
     SetResult: edit,
