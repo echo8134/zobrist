@@ -15,6 +15,7 @@ import type { PieceSet } from "../generated/PieceSet";
 import { ask } from "../ipc";
 import board from "./Board.module.css";
 import styles from "./BoardSettings.module.css";
+import { chooseOwnBoard, useOwnBoard } from "./ownBoard";
 
 const { squares } = board;
 const {
@@ -207,6 +208,8 @@ export function BoardSettingsForm({
   const displayLegend = useId();
   const repertoireLegend = useId();
   const liveLegend = useId();
+  const ownLegend = useId();
+  const own = useOwnBoard();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
 
@@ -393,6 +396,23 @@ export function BoardSettingsForm({
                 </fieldset>
               </>
             )}
+            <fieldset aria-labelledby={ownLegend}>
+              <legend id={ownLegend}>Zobrist's own board</legend>
+              <label className={checkbox}>
+                <input
+                  type="checkbox"
+                  checked={own}
+                  onChange={({ currentTarget: { checked } }) =>
+                    chooseOwnBoard(checked)
+                  }
+                />
+                Try the new board
+              </label>
+              <p className={note}>
+                So far it draws the previews of games and lines. The board you
+                play on follows. You can switch back at any time.
+              </p>
+            </fieldset>
             <details className={drawingGuide}>
               <summary>Arrows and circles</summary>
               <p>

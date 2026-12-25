@@ -131,6 +131,13 @@
   --board-move-blunder: #dc3232;
   --board-hint: #fffce0;
   --board-hint-glow: rgb(255 209 71 / 75%);
+  --board-last: #e0c23880;
+  --board-label: #4c463a;
+  --drawing-green: #1d7d34;
+  --drawing-red: #ab2424;
+  --drawing-blue: #1a469c;
+  --drawing-yellow: #dd8a00;
+  --drawing-edge: #ffffffb3;
   --board-azure-light: #fbfcff;
   --board-azure-dark: #4678b9;
   --board-azure-last: #ffda70bf;

@@ -231,11 +231,11 @@
   aspect-ratio: 1;
 }
 
-.framedBoard cg-container {
+.framedBoard :is(cg-container, [data-chessboard]) {
   box-shadow: 0 0 0 1px rgb(0 0 0 / 35%);
 }
 
-.framedBoard .ground cg-board {
+.framedBoard .ground :is(cg-board, [data-chessboard]) {
   --soft-light: color-mix(in oklab, var(--light-square) 88%, #8d8a86);
   --soft-dark: color-mix(in oklab, var(--dark-square) 78%, #c3c6cc);
   background-image:
