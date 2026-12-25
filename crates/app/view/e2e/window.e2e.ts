@@ -379,9 +379,8 @@ describe("the window", () => {
       if (name === "Events") {
         const events = browser.$('main[data-section="Events"]:not([hidden])');
         for (const control of [
-          'button[aria-label="Live"]',
-          'button[aria-label="Past week"]',
           'input[aria-label="Event, player or opening"]',
+          "button=Refresh",
         ])
           await expect(events.$(control)).toBeDisplayed();
       }

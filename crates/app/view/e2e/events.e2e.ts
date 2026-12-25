@@ -12,7 +12,7 @@ import { removeFolder } from "./remove-folder";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 
 describe("Events", () => {
-  it("saves a live game and its round once, then opens a past game at its last move", async () => {
+  it("opens a tournament like a database, saves its games once and opens a past game at its last move", async () => {
     const live = {
       tour: { id: "LIVE0001", name: "Spring Open" },
       round: { id: "ROUND001", name: "Round 1", ongoing: true },
@@ -95,6 +95,8 @@ ${moves}
         "Events",
         async (app) => {
           const events = app.$('main[data-section="Events"]:not([hidden])');
+          const tournament = app.$('main[data-document="LIVE0001"]');
+          const rows = () => tournament.$$("tbody tr");
           const save = async () => {
             const panel = app.$("dialog[open]");
             const destination = panel.$('select[aria-label="Database"]');
@@ -109,27 +111,38 @@ ${moves}
             await panel.waitForDisplayed({ reverse: true });
           };
           await app.setWindowSize(1280, 800);
-          await expect(events.$("h2")).toHaveText("Spring Open");
-          await expect(events.$$("article cg-board")).toBeElementsArrayOfSize(
-            2,
-          );
-          await app.saveScreenshot(join(root, "target/e2e/events.png"));
-          const first = events.$("article");
-          await app.execute(
-            "arguments[0].focus()",
-            await first.$('[aria-label^="Open game"]').getElement(),
-          );
-          await first.$('[aria-label="Save game to database…"]').click();
-          await save();
-          await expect(events.$('[role="status"]')).toHaveText("Saved 1 game.");
-          await events.$('[aria-label="Round actions"]').click();
-          await app
-            .$('[role="menuitem"][aria-label="Save round to database…"]')
+          const top = events.$('section[aria-label="Top game right now"]');
+          await expect(top.$("strong")).toHaveText("Ash - Birch");
+          await expect(
+            events.$('section[aria-label="More top games"] strong'),
+          ).toHaveText("Elm - Birch");
+          await events
+            .$('section[aria-label="Live tournaments"]')
+            .$('button[title="Spring Open"]')
             .click();
+          await expect(tournament.$("h2")).toHaveText("Spring Open");
+          await expect(rows()).toBeElementsArrayOfSize(2);
+          await expect(rows()[1]).toHaveText(expect.stringContaining("Live"));
+          await app.saveScreenshot(join(root, "target/e2e/events.png"));
+          await tournament.$("button=Save to database…").click();
           await save();
-          await expect(events.$('[role="status"]')).toHaveText(
+          const status = tournament.$('[role="toolbar"] [role="status"]');
+          await expect(status).toHaveText("Saved 1 game.");
+          await tournament.$("button=Save round…").click();
+          await save();
+          await expect(status).toHaveText(
             "Saved 1 game. 1 already in this database.",
           );
+          await tournament.$("button=Boards").click();
+          await expect(tournament.$$("article")).toBeElementsArrayOfSize(2);
+          await tournament.$("button=List").click();
+          await tournament
+            .$('input[aria-label="Player or opening"]')
+            .setValue("elm");
+          await expect(rows()).toBeElementsArrayOfSize(1);
+          await expect(
+            tournament.$('aside[aria-label="Game preview"] h2'),
+          ).toHaveText("Elm – Birch");
           const exported = execFileSync(cli, ["database", "export", database], {
             encoding: "utf8",
           });
@@ -140,9 +153,14 @@ ${moves}
             '[White "Elm"]',
           ]);
           expect(exported.match(/\[GameURL /g)).toHaveLength(2);
-          await events.$('[aria-label="Past week"]').click();
-          await expect(events.$("h2")).toHaveText("City Cup");
-          await events.$('button[aria-label^="Open game · Oak"]').click();
+          await app.$("nav").$("aria/Events").click();
+          await events
+            .$('section[aria-label="Past week"]')
+            .$('button[title="City Cup"]')
+            .click();
+          const finished = app.$('main[data-document="PAST0001"]');
+          await expect(finished.$("h2")).toHaveText("City Cup");
+          await finished.$("button=Open game").click();
           await expect(
             app.$(
               'main[data-game]:not([hidden]) section[aria-label="Notation"] [aria-current]',
