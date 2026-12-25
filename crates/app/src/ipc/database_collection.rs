@@ -15,8 +15,8 @@ pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
 pub(super) use exercises::numbered_move;
 pub use exercises::{BetterLine, Exercise, ExerciseAnswer, ExerciseQuery, ExerciseQuestion};
-pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
-pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
+pub use game_analysis::{GameAnalysis, GamesToAnalyse};
+pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination};
 pub use library::{CitedGame, CollectionCard, CollectionTag, TagEdit};
 pub use puzzles::{Puzzle, PuzzleQuery, PuzzleQuestion};
 #[cfg(target_os = "android")]
