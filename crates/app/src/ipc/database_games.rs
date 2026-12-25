@@ -92,6 +92,10 @@ impl From<SavedQuery> for DatabaseGameQuery {
 struct HeaderFilters {
     /// Whole names chosen in the list of players. Each of them plays in the game.
     players: Vec<String>,
+    /// The whole name of the player with White.
+    white_player: Option<String>,
+    /// The whole name of the player with Black.
+    black_player: Option<String>,
     /// The whole event name chosen in the list of tournaments.
     tournament: Option<String>,
     /// Part of the name on the other side of the player.
@@ -358,6 +362,14 @@ impl HeaderFilters {
                     .iter()
                     .all(|name| row.white == *name || row.black == *name)
                 && self
+                    .white_player
+                    .as_ref()
+                    .is_none_or(|name| row.white == *name)
+                && self
+                    .black_player
+                    .as_ref()
+                    .is_none_or(|name| row.black == *name)
+                && self
                     .tournament
                     .as_ref()
                     .is_none_or(|name| row.event == *name)
@@ -407,6 +419,8 @@ impl DatabaseGameQuery {
         let player = self.player.as_deref().unwrap_or_default();
         let mut players = texts(&[player, &extra.opponent, &extra.white, &extra.black]);
         players.extend(extra.players.iter().cloned());
+        players.extend(extra.white_player.clone());
+        players.extend(extra.black_player.clone());
         let mut events = texts(&[self.event.as_deref().unwrap_or_default()]);
         events.extend(extra.tournament.clone());
         // The store finds these games without reading the rows of most others.
@@ -451,7 +465,7 @@ impl DatabaseGameQuery {
     }
 
     /// Reads the annotations and then the moves of the games that the other filters leave.
-    fn predicate(
+    pub(super) fn predicate(
         self,
         database: &Database,
     ) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
@@ -575,7 +589,7 @@ impl DatabaseNameQuery {
 }
 
 /// The share of points in finished games, rounded to a tenth of a percent.
-fn percent(half_points: usize, finished: usize) -> Option<String> {
+pub(super) fn percent(half_points: usize, finished: usize) -> Option<String> {
     let finished = finished as u128;
     let tenths = (half_points as u128 * 500 + finished / 2).checked_div(finished)?;
     Some(if tenths.is_multiple_of(10) {
@@ -1467,6 +1481,30 @@ mod tests {
                 json!([1, 2]),
             ),
             (json!({"extra": {"tournament": "Harbor"}}), json!([])),
+        ] {
+            assert_eq!(listed(&path, &filters), expected, "{filters}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_player_chosen_for_one_colour_has_that_colour() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Club.zobrist");
+        fs::write(
+            &source,
+            "[White \"Lena\"]\n[Black \"Lena Maria\"]\n\n1. e4 *\n\n\
+             [White \"Ada\"]\n[Black \"Lena\"]\n\n1. e4 *\n",
+        )?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        for (filters, expected) in [
+            (json!({"extra": {"white_player": "Lena"}}), json!([1])),
+            (json!({"extra": {"black_player": "Lena"}}), json!([2])),
+            (
+                json!({"extra": {"white_player": "Lena", "black_player": "Lena"}}),
+                json!([]),
+            ),
         ] {
             assert_eq!(listed(&path, &filters), expected, "{filters}");
         }

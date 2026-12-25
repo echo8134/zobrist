@@ -48,6 +48,7 @@ import type { PgnExport } from "./PgnExport";
 import type { PgnFileAnswer } from "./PgnFileAnswer";
 import type { PositionChange } from "./PositionChange";
 import type { PositionDraft } from "./PositionDraft";
+import type { PreparedSide } from "./PreparedSide";
 import type { PreviewPosition } from "./PreviewPosition";
 import type { ReleaseCheck } from "./ReleaseCheck";
 import type { RepertoireHints } from "./RepertoireHints";
@@ -602,7 +603,15 @@ rows: Array<DatabaseNameRow>,
 /**
  * Number of names across all pages.
  */
-total: number, } | { "type": "AddDatabase", 
+total: number, } | { "type": "PreparePlayer", 
+/**
+ * What the player does with White.
+ */
+white: PreparedSide, 
+/**
+ * What the player does with Black.
+ */
+black: PreparedSide, } | { "type": "AddDatabase", 
 /**
  * Names and locations after registration.
  */

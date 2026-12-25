@@ -34,6 +34,7 @@ import { DatabaseGames, firstPage, pageSize } from "./DatabaseGames";
 import {
   databaseCreated,
   openDatabaseGame,
+  openOpeningLine,
   openPositionGame,
   saveCard,
   useDatabases,
@@ -763,6 +764,12 @@ export function Comparison({
                     position,
                     total,
                     background,
+                  )
+                }
+                openLine={(line, side) =>
+                  void openOpeningLine(line, side).then(
+                    app.openOnBoard,
+                    (cause) => setFailure(errorText(cause)),
                   )
                 }
               />

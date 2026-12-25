@@ -173,7 +173,7 @@ impl Database {
 }
 
 /// The first and the last day that a PGN date can mean, as numbers like 19980501.
-fn days(date: &str) -> Option<RangeInclusive<u32>> {
+pub(super) fn days(date: &str) -> Option<RangeInclusive<u32>> {
     let year = u32::from(pgn_year(date)?) * 10_000;
     let mut parts = date.split('.').skip(1).map(str::parse::<u32>);
     let mut part = |last| {
