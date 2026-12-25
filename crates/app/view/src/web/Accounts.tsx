@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
+import { searchText } from "../controls/searchText";
 import {
   type Account,
   type AccountDecision,
   type Client,
-  type Invited,
+  type Invitation,
   message,
+  type PlanLimits,
   type Register,
   type Tier,
 } from "./api";
 import { SignUps } from "./SignUps";
 
 const KILOBYTE = 1024;
+const MEGABYTE = KILOBYTE ** 2;
 const GIGABYTE = KILOBYTE ** 3;
 const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 
@@ -150,6 +153,13 @@ export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
             invite={(invited) => void change(api.invite(invited))}
             uninvite={(email) => void change(api.uninvite(email))}
           />
+          <StorageByPlan
+            // A new answer of the server replaces what was typed.
+            key={`${register.freeBytes} ${register.plusBytes} ${register.totalBytes}`}
+            limits={register}
+            busy={busy}
+            save={(limits) => void change(api.setLimits(limits))}
+          />
           <AccountList register={register} busy={busy} decide={decide} />
         </>
       )}
@@ -158,6 +168,11 @@ export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
 }
 
 type Decided = Exclude<Account, { state: "waiting" }>;
+export type AccountFilter = {
+  state: Decided["state"] | "all";
+  tier: Tier | "all";
+  term: string;
+};
 
 /** The browser takes many seconds to show thousands of rows with their fields. */
 export const SHOWN = 100;
@@ -166,6 +181,7 @@ export function AccountList({
   register,
   busy,
   decide,
+  initial = { state: "all", tier: "all", term: "" },
 }: {
   register: Register;
   busy: boolean;
@@ -173,15 +189,18 @@ export function AccountList({
     account: Account,
     decision: AccountDecision | { tier: Tier },
   ) => void;
+  initial?: AccountFilter;
 }) {
-  const [search, setSearch] = useState("");
-  const wanted = search.trim().toLowerCase();
-  const decided = register.accounts.filter(
+  const [filter, setFilter] = useState(initial);
+  const accounts = register.accounts.filter(
     (account) => account.state !== "waiting",
   );
-  const accounts = decided
-    .filter(({ name, email, id }) =>
-      `${name}\n${email ?? id}`.toLowerCase().includes(wanted),
+  const matches = accounts
+    .filter(
+      (account) =>
+        (filter.state === "all" || account.state === filter.state) &&
+        (filter.tier === "all" || account.tier === filter.tier) &&
+        isNamed(account, filter.term),
     )
     .toSorted(
       (a, b) =>
@@ -195,29 +214,62 @@ export function AccountList({
         {size(register.assignedBytes)} of {size(register.totalBytes)} given to
         accounts
       </p>
-      {decided.length > SHOWN && (
-        <div className="account">
-          <input
-            type="search"
-            aria-label="Search accounts"
-            placeholder="Search accounts"
-            autoComplete="off"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <span role="status">
-            {accounts.length > SHOWN
-              ? `The first ${SHOWN} of ${number.format(accounts.length)} accounts.`
-              : `${accounts.length} found.`}
-          </span>
-        </div>
-      )}
+      <search className="filters">
+        <select
+          aria-label="State"
+          value={filter.state}
+          onChange={(event) =>
+            setFilter({
+              ...filter,
+              state: event.target.value as AccountFilter["state"],
+            })
+          }
+        >
+          <option value="all">All states</option>
+          {Object.entries(states).map(([state, label]) => (
+            <option key={state} value={state}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Plan"
+          value={filter.tier}
+          onChange={(event) =>
+            setFilter({
+              ...filter,
+              tier: event.target.value as AccountFilter["tier"],
+            })
+          }
+        >
+          <option value="all">All plans</option>
+          {Object.entries(tiers).map(([tier, label]) => (
+            <option key={tier} value={tier}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <input
+          type="search"
+          aria-label="Search accounts"
+          placeholder="Search accounts"
+          autoComplete="off"
+          value={filter.term}
+          onChange={(event) =>
+            setFilter({ ...filter, term: event.target.value })
+          }
+        />
+      </search>
+      <p className="notice" role="status">
+        {shownOf(matches.length, accounts.length)}
+      </p>
       <ul className="accounts">
-        {accounts.slice(0, SHOWN).map((account) => (
+        {matches.slice(0, SHOWN).map((account) => (
           <AccountRow
             // A new answer of the server replaces what was typed.
-            key={`${account.id} ${account.state} ${account.storageBytes}`}
+            key={`${account.id} ${account.state} ${account.storageBytes} ${account.byPlan}`}
             account={account}
+            plan={register[`${account.tier}Bytes`]}
             busy={busy}
             decide={(decision) => decide(account, decision)}
           />
@@ -231,13 +283,16 @@ const states = { active: "Active", blocked: "Blocked" };
 
 function AccountRow({
   account,
+  plan,
   busy,
   decide,
 }: {
   account: Decided;
+  plan: number;
   busy: boolean;
   decide: (decision: AccountDecision | { tier: Tier }) => void;
 }) {
+  const own = account.byPlan ? undefined : account.storageBytes;
   return (
     <li>
       <Person account={account} />
@@ -262,11 +317,14 @@ function AccountRow({
           event.preventDefault();
           decide({
             state: account.state,
-            storageBytes: enteredLimit(event.currentTarget),
+            storageBytes: enteredSize(
+              new FormData(event.currentTarget),
+              "limit",
+            ),
           });
         }}
       >
-        <Limit bytes={account.storageBytes} busy={busy} />
+        <Limit own={own} plan={plan} busy={busy} />
         <button type="submit" className="actionButton decision" disabled={busy}>
           Save limit
         </button>
@@ -278,7 +336,7 @@ function AccountRow({
             onClick={() =>
               decide({
                 state: account.state === "blocked" ? "active" : "blocked",
-                storageBytes: account.storageBytes,
+                storageBytes: own,
               })
             }
           >
@@ -287,6 +345,18 @@ function AccountRow({
         )}
       </form>
     </li>
+  );
+}
+
+export const shownOf = (matches: number, all: number) =>
+  matches > SHOWN
+    ? `${SHOWN} of ${number.format(matches)} matches shown`
+    : `${matches} of ${number.format(all)} shown`;
+
+export function isNamed(account: Account, term: string) {
+  const wanted = searchText(term.trim());
+  return [account.name, account.email ?? account.id].some((shown) =>
+    searchText(shown).includes(wanted),
   );
 }
 
@@ -299,32 +369,106 @@ export function Person({ account }: { account: Account }) {
   );
 }
 
-export function Limit({ bytes, busy }: { bytes: number; busy: boolean }) {
+/** The limit of one account. An empty field means the limit of its plan. */
+export function Limit({
+  own,
+  plan,
+  busy,
+}: {
+  own: number | undefined;
+  plan: number;
+  busy: boolean;
+}) {
   return (
     <label>
-      Limit in GB
+      Limit
       <input
+        {...sizeField}
         name="limit"
-        className="limit"
-        type="number"
-        min="0"
-        step="any"
-        required
-        // Nine digits bring the entry back: storing whole bytes moved it by
-        // less than half of the ninth.
-        defaultValue={Number((bytes / GIGABYTE).toFixed(9))}
+        title={`${sizeField.title}. Leave it empty for the limit of the plan.`}
+        placeholder={`${sizeEntry(plan)} by plan`}
+        defaultValue={own === undefined ? "" : sizeEntry(own)}
         disabled={busy}
       />
     </label>
   );
 }
 
-export const enteredLimit = (form: HTMLFormElement) =>
-  Math.round(Number(new FormData(form).get("limit")) * GIGABYTE);
+const sizeField = {
+  className: "limit",
+  autoComplete: "off",
+  pattern: "\\s*[0-9]+(\\.[0-9]+)?\\s*[MGmg][Bb]\\s*",
+  title: "A size like 100 MB or 1.5 GB",
+};
+
+/** Enough digits to bring an entry back: storing whole bytes moved it by less than half of the last. */
+const sizeEntry = (bytes: number) =>
+  bytes < GIGABYTE
+    ? `${Number((bytes / MEGABYTE).toFixed(6))} MB`
+    : `${Number((bytes / GIGABYTE).toFixed(9))} GB`;
+
+/** The bytes in a field that takes sizes, or nothing when it is empty. */
+export function enteredSize(form: FormData, name: string) {
+  const entry = String(form.get(name)).trim();
+  if (!entry) return undefined;
+  const unit = /gb$/i.test(entry) ? GIGABYTE : MEGABYTE;
+  return Math.round(Number.parseFloat(entry) * unit);
+}
+
+/** Changes every account that has no limit of its own. */
+export function StorageByPlan({
+  limits,
+  busy,
+  save,
+}: {
+  limits: PlanLimits;
+  busy: boolean;
+  save: (limits: PlanLimits) => void;
+}) {
+  return (
+    <form
+      className="storageByPlan"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        const entered = (name: keyof PlanLimits) =>
+          enteredSize(form, name) ?? 0;
+        save({
+          freeBytes: entered("freeBytes"),
+          plusBytes: entered("plusBytes"),
+          totalBytes: entered("totalBytes"),
+        });
+      }}
+    >
+      <strong>Storage by plan</strong>
+      {(
+        [
+          ["freeBytes", tiers.free],
+          ["plusBytes", tiers.plus],
+          ["totalBytes", "All accounts"],
+        ] as const
+      ).map(([name, label]) => (
+        <label key={name}>
+          {label}
+          <input
+            {...sizeField}
+            name={name}
+            required
+            defaultValue={sizeEntry(limits[name])}
+            disabled={busy}
+          />
+        </label>
+      ))}
+      <button type="submit" className="actionButton" disabled={busy}>
+        Save
+      </button>
+    </form>
+  );
+}
 
 /** Accounts that an administrator creates by address, before anybody has signed up with it. */
 export function NewAccounts({
-  register: { invited, accountBytes },
+  register: { invited, freeBytes },
   site,
   busy,
   invite,
@@ -333,7 +477,7 @@ export function NewAccounts({
   register: Register;
   site: string;
   busy: boolean;
-  invite: (invited: Invited) => void;
+  invite: (invitation: Invitation) => void;
   uninvite: (email: string) => void;
 }) {
   return (
@@ -346,7 +490,7 @@ export function NewAccounts({
           const entered = new FormData(event.currentTarget);
           invite({
             email: String(entered.get("email")).trim(),
-            storageBytes: enteredLimit(event.currentTarget),
+            storageBytes: enteredSize(entered, "limit"),
           });
         }}
       >
@@ -360,7 +504,7 @@ export function NewAccounts({
             disabled={busy}
           />
         </label>
-        <Limit bytes={accountBytes} busy={busy} />
+        <Limit own={undefined} plan={freeBytes} busy={busy} />
         <button type="submit" className="primary" disabled={busy}>
           Create account
         </button>
