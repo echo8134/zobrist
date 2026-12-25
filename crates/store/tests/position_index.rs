@@ -1318,7 +1318,7 @@ fn a_collection_has_the_documented_layout() {
     let path = directory.0.join("games");
     store(&path, &varied_games(128).unwrap()).unwrap();
     let mut bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes[..12], *b"ZOBRIST\0\x02\0\0\0");
+    assert_eq!(bytes[..12], *b"ZOBRIST\0\x03\0\0\0");
     let state = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
     let state = usize::try_from(state).unwrap();
     assert_eq!(bytes.len(), state + 44 + 60 + 16);
@@ -1329,7 +1329,7 @@ fn a_collection_has_the_documented_layout() {
     // Raise the format version whenever this changes.
     assert_eq!(
         (bytes.len(), crc32fast::hash(&bytes)),
-        (30386, 1_619_797_027)
+        (32132, 2_130_862_087)
     );
 }
 
