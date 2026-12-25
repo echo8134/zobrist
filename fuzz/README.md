@@ -11,6 +11,8 @@ These targets feed damaged input to the readers of zobrist. They need [cargo-fuz
 | `position_index` | A position index with a few changed bytes and valid checksums |
 | `upgrade` | A game database of format version 1 with one changed part and valid checksums |
 | `uci` | A program that answers with any bytes as a chess engine |
+| `remote` | Any bytes as a message between an app, the web server and a computer that runs an engine, and as a position that an app asks for |
+| `cloud` | Any bytes as what Lichess or ChessDB answers about a position |
 
 Run a target from this directory:
 
@@ -23,7 +25,7 @@ cargo fuzz run --sanitizer none pgn corpus/pgn ../demo -- -max_total_time=600
 - `RUSTC_BOOTSTRAP` lets the pinned stable compiler take the flags that cargo-fuzz passes. A nightly compiler does not need it.
 - `TMPDIR` names a file system in memory, because most targets write every input to a file.
 - zobrist forbids unsafe code, so the address sanitizer finds little and costs most of the speed.
-- New inputs go to the first directory. The others only give a start: `../demo` for `pgn` and `../crates/store/tests/fixtures` for `database` and `upgrade`.
+- New inputs go to the first directory. The others only give a start: `../demo` for `pgn`, `../crates/store/tests/fixtures` for `database` and `upgrade`, `seeds/remote` for `remote` and `seeds/cloud` for `cloud`.
 - `database` runs several times faster on one processor, for example behind `taskset -c 0`, because the store then starts no threads.
 - `position_index` starts from an index of its own. Give it `-max_len=1000000`, or that index does not fit.
 
