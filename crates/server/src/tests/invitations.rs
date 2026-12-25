@@ -97,6 +97,33 @@ async fn an_invited_address_gets_an_active_account_at_its_first_sign_in() {
 }
 
 #[tokio::test]
+async fn the_register_follows_every_first_sign_in() {
+    let preview = with_sign_in();
+    preview
+        .invite("same@example.test", 12288, StatusCode::OK)
+        .await;
+    let list = preview
+        .directory
+        .path()
+        .join("config.json.analyses/invited.json");
+    fs::remove_file(&list).unwrap();
+    fs::create_dir(&list).unwrap();
+    let attempt = preview.start().await;
+    preview
+        .reject(attempt.callback("One"), "/?login=failed")
+        .await;
+    let register = preview.register().await;
+    let ids: Vec<_> = register["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|account| account["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["alice", "bob", ONE]);
+    assert_eq!(register["accounts"][2]["state"], "active");
+}
+
+#[tokio::test]
 async fn other_addresses_and_removed_ones_still_wait() {
     let preview = with_sign_in();
     preview
@@ -151,9 +178,16 @@ async fn an_address_is_invited_once_and_never_beside_its_account() {
             .await,
         taken
     );
+    for email in ["Kim@example.test", "\u{212a}im@example.test"] {
+        preview.invite(email, 0, StatusCode::OK).await;
+    }
     assert_eq!(
         preview.register().await["invited"],
-        json!([{"email":"new@example.test","storageBytes":0}])
+        json!([
+            {"email":"new@example.test","storageBytes":0},
+            {"email":"kim@example.test","storageBytes":0},
+            {"email":"\u{212a}im@example.test","storageBytes":0}
+        ])
     );
 }
 
