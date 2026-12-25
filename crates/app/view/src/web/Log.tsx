@@ -13,6 +13,7 @@ const kinds = {
     "storageChanged",
     "tierChanged",
     "limitsChanged",
+    "deletionsRepeated",
   ],
   Email: ["emailsOn", "emailsOff"],
 } satisfies Record<string, LogEntry["kind"][]>;
@@ -37,6 +38,10 @@ function described(entry: LogEntry, name: (id: string) => string) {
       return `changed the plan of ${name(entry.account)} to ${tiers[entry.tier]}`;
     case "limitsChanged":
       return `changed the storage to ${size(entry.freeBytes)} for ${tiers.free}, ${size(entry.plusBytes)} for ${tiers.plus} and ${size(entry.totalBytes)} for all accounts`;
+    case "deletionsRepeated": {
+      const count = entry.accounts + entry.training;
+      return `repeated ${count} ${count === 1 ? "deletion" : "deletions"} after a backup was restored`;
+    }
     case "emailsOn":
       return `turned on emails to ${entry.to}`;
     case "emailsOff":

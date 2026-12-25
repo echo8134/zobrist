@@ -4,6 +4,7 @@ mod accounts;
 mod activity;
 mod administration;
 mod analyses;
+mod deletions;
 mod diagnostics;
 mod downloads;
 mod editor;
@@ -15,6 +16,7 @@ mod origin;
 mod puzzles;
 mod references;
 mod reports;
+mod restored;
 mod storage;
 mod training;
 mod web;
@@ -24,7 +26,9 @@ mod workos;
 mod tests;
 
 use std::error::Error;
+use std::io::{self, Write as _};
 use std::net::{IpAddr, Ipv4Addr};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,6 +40,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use clap::Parser;
+use clap::builder::ArgPredicate;
 use serde::Serialize;
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -64,7 +69,12 @@ struct Arguments {
     #[arg(long, value_parser = Origin::public)]
     public_origin: Option<Origin>,
     /// TCP port to listen on.
-    #[arg(long)]
+    #[arg(
+        long,
+        required = false,
+        required_unless_present = "repeat_deletions",
+        default_value_if("repeat_deletions", ArgPredicate::IsPresent, "0")
+    )]
     port: u16,
     /// Unix socket of the program that runs an engine for the players.
     #[arg(long, default_value = "/run/zobrist-engine/socket")]
@@ -75,6 +85,12 @@ struct Arguments {
     /// Directory containing `puzzles.json` and the puzzle packages that it lists.
     #[arg(long)]
     puzzles: Option<PathBuf>,
+    /// Repeat the deletions of this list on accounts from a backup, then exit.
+    #[arg(long, value_name = "LIST")]
+    repeat_deletions: Option<PathBuf>,
+    /// Go on although the list does not have these deletions any more, such as 5-9.
+    #[arg(long, value_name = "FIRST-LAST", requires = "repeat_deletions", value_parser = restored::numbers)]
+    without: Option<Range<u64>>,
     /// Set from `ZOBRIST_SAVE_DIAGNOSTICS`, never from the command line.
     #[arg(skip)]
     save_diagnostics: Option<SaveDiagnostics>,
@@ -83,9 +99,17 @@ struct Arguments {
     post: mail::Post,
 }
 
+fn main() -> Result<(), Box<dyn Error>> {
+    let arguments = Arguments::parse();
+    if let Some(newest) = &arguments.repeat_deletions {
+        let repeated = restored::repeat(&arguments, newest)?;
+        return Ok(writeln!(io::stdout().lock(), "{}", json!(repeated))?);
+    }
+    serve(arguments)
+}
+
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let mut arguments = Arguments::parse();
+async fn serve(mut arguments: Arguments) -> Result<(), Box<dyn Error>> {
     arguments.save_diagnostics = SaveDiagnostics::from_environment()?;
     let app = router(&arguments, Reports::from_environment()?, workos::exchange)?;
     let listener = TcpListener::bind((arguments.bind, arguments.port)).await?;

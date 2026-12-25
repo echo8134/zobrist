@@ -104,6 +104,28 @@ test("a long log says that older entries are missing", () => {
   );
 });
 
+test("the log says how many deletions the server repeated after a restore", () => {
+  const repeated = {
+    time,
+    by: "The server",
+    kind: "deletionsRepeated",
+  } as const;
+  const { texts } = lines(
+    { kind: "Accounts", term: "" },
+    {
+      ...page,
+      entries: [
+        { ...repeated, accounts: 1, training: 2 },
+        { ...repeated, accounts: 1, training: 0 },
+      ],
+    },
+  );
+  expect(texts.map((text) => text.replace(/ \| [^|]*$/, ""))).toEqual([
+    "The server | repeated 3 deletions after a backup was restored | The server",
+    "The server | repeated 1 deletion after a backup was restored | The server",
+  ]);
+});
+
 test("the log says when the plans change and who follows them", () => {
   const { texts } = lines(
     { kind: "Accounts", term: "" },

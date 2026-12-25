@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
+use crate::deletions::{Deletion, Deletions};
 use crate::log::{Event, Log};
 
 const RECORD: &str = "account.json";
@@ -297,6 +298,7 @@ struct Shared {
     sign_up: SignUp,
     administrators: HashSet<String>,
     log: Log,
+    deletions: Deletions,
     accounts: Mutex<BTreeMap<String, Account>>,
     /// Changes only while the accounts are locked, so that both together never exceed the total.
     invited: Mutex<Vec<Invited>>,
@@ -316,8 +318,11 @@ impl Storage {
         if !limits.fit() {
             return Err("One account cannot store more than all accounts together.".into());
         }
+        let deletions = Deletions::open(root.clone())
+            .map_err(|error| format!("Cannot open the list of deletions: {error}"))?;
         let storage = Self(Arc::new(Shared {
             log: Log::open(root.join("log")),
+            deletions,
             root,
             limits: Mutex::new(limits),
             sign_up,
@@ -421,6 +426,10 @@ impl Storage {
 
     pub(super) fn log(&self) -> &Log {
         &self.0.log
+    }
+
+    pub(super) fn deletions(&self) -> &Deletions {
+        &self.0.deletions
     }
 
     pub(super) fn is_administrator(&self, id: &str) -> bool {
@@ -842,16 +851,43 @@ impl Storage {
             account: id.to_owned(),
         };
         self.log().add(by, event).map_err(|_| Refusal::Failed)?;
-        if let Some(email) = &account.record.email {
-            self.log()
-                .forget(&email.to_ascii_lowercase(), id)
-                .map_err(|_| Refusal::Failed)?;
-        }
+        self.deletions()
+            .add(id, Deletion::Account)
+            .map_err(|_| Refusal::Failed)?;
         forget()
-            .and_then(|()| remove_folder(&self.folder(id)))
+            .and_then(|()| self.erase(&account.record))
             .map_err(|_| Refusal::Failed)?;
         accounts.remove(id);
         Ok(())
+    }
+
+    fn erase(&self, Record { id, email, .. }: &Record) -> io::Result<()> {
+        if let Some(email) = email {
+            self.log().forget(&email.to_ascii_lowercase(), id)?;
+        }
+        remove_folder(&self.folder(id))
+    }
+
+    /// The ID of the account whose folder has this name.
+    pub(super) fn id(&self, folder: &str) -> Option<String> {
+        self.accounts()
+            .keys()
+            .find(|id| self.folder(id).ends_with(folder))
+            .cloned()
+    }
+
+    /// Repeats a deletion in accounts from a backup, where the account can still be active.
+    pub(super) fn remove_again(&self, folder: &str) -> io::Result<()> {
+        let id = self.id(folder);
+        let mut accounts = self.accounts();
+        if let Some(account) = id.and_then(|id| accounts.remove(&id)) {
+            return self.erase(&account.record);
+        }
+        // Without a record there are at most analyses.
+        match fs::remove_dir_all(self.0.root.join(folder)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Takes the space for a new file, so that two saves never share the last free space. Call it

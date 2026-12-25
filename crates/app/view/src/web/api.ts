@@ -74,6 +74,7 @@ export type LogEntry = {
       byPlan?: boolean;
     }
   | ({ kind: "limitsChanged" } & PlanLimits)
+  | { kind: "deletionsRepeated"; accounts: number; training: number }
   | { kind: "blocked"; account: string }
   | { kind: "tierChanged"; account: string; tier: Tier }
   | { kind: "invited"; email: string; storageBytes: number }
