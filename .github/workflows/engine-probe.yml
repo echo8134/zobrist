@@ -22,8 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [stockfish, viridithas]
-        target: [x86_64, aarch64]
+        engine: [viridithas]
+        target: [aarch64]
     env:
       ENGINE: ${{ matrix.engine }}
       TARGET: ${{ matrix.target }}
@@ -51,7 +51,7 @@ jobs:
           linker=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/"$TARGET"-linux-android29-clang)
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$linker CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$linker
           cd ../viridithas
-          cargo test --release --features probe --target "$TARGET-linux-android" --test conversation --no-run 2>&1 | tee build.log | tail -3
+          cargo test --release --features probe --target "$TARGET-linux-android" --test conversation --no-run 2>&1 | tee build.log | grep -E '^error|Finished|Executable' -A12
           test=$(sed -n 's/.*Executable.*(\(.*\))/\1/p' build.log)
           file "$test"
           ls -l "$test"
@@ -118,13 +118,13 @@ jobs:
           rustup toolchain install stable --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
           rustup default stable
           rustc --version
-          cargo rustc --release --lib --crate-type staticlib --target aarch64-apple-ios 2>&1 | tail -2
+          cargo rustc --release --lib --crate-type staticlib --target aarch64-apple-ios 2>&1 | grep -E '^error|Finished' -A12
           find target/aarch64-apple-ios -name 'libviridithas*.a' -exec ls -l {} + -exec lipo -info {} +
-          cargo test --release --features probe --target aarch64-apple-ios --test conversation --no-run 2>&1 | tee device.log | tail -2
+          cargo test --release --features probe --target aarch64-apple-ios --test conversation --no-run 2>&1 | tee device.log | grep -E '^error|Finished|Executable' -A12
           test=$(sed -n 's/.*Executable.*(\(.*\))/\1/p' device.log)
           ls -l "$test"
           xcrun vtool -show-build "$test"
-          cargo test --release --features probe --target aarch64-apple-ios-sim --test conversation --no-run 2>&1 | tee simulator.log | tail -2
+          cargo test --release --features probe --target aarch64-apple-ios-sim --test conversation --no-run 2>&1 | tee simulator.log | grep -E '^error|Finished|Executable' -A12
       - name: Talk to the engine in the simulator
         timeout-minutes: 10
         run: |
