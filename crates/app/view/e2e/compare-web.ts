@@ -42,7 +42,13 @@ type Control = {
   /** How it looks, by the name of each property. */
   look: Record<string, string>;
 };
-type Part = { x: number; y: number; width: number; height: number };
+type Part = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  ground: string;
+};
 /** Everything of a page that is compared. */
 type Page = {
   controls: Record<string, Control>;
@@ -117,12 +123,16 @@ const readPage = `${shared}
       page.texts.push(partOf(parentElement) + " › " + plain(data));
   }
   const measured =
-    "header, nav, section[aria-label], cg-board, dialog[open], [role=dialog], [role=menu]";
+    "body, header, nav, section[aria-label], cg-board, dialog[open], [role=dialog], [role=menu]";
   for (const part of document.querySelectorAll(measured)) {
     if (!shown(part) || (part.matches("header") && partOf(part) !== "top bar")) continue;
     const name = part.matches("cg-board") ? "board" : partOf(part);
     const { x, y, width, height } = part.getBoundingClientRect();
-    page.parts[unique(page.parts, name)] = { x, y, width, height };
+    // Most parts are clear and show the color of what lies under them.
+    let ground = part;
+    const color = () => getComputedStyle(ground).backgroundColor;
+    while (ground.parentElement && color() === "rgba(0, 0, 0, 0)") ground = ground.parentElement;
+    page.parts[unique(page.parts, name)] = { x, y, width, height, ground: color() };
   }
   const letters = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
   for (const board of document.querySelectorAll("cg-board")) {
@@ -413,21 +423,21 @@ const scenes: Scene[] = [
       "two moves back": (side) => press(side, "Nf3", "Notation"),
       undo: (side) => press(side, "Undo"),
       "the board turned": (side) => press(side, "Turn the board"),
+      "the question before a new game": (side) => press(side, "New game"),
+      "the game kept": (side) => press(side, "Cancel"),
       "the position search": (side) => press(side, "Position search"),
-      "the question before a new game": async (side) => {
-        await press(side, "Notation");
-        await press(side, "New game");
-      },
-      "the databases": async (side) => {
-        await press(side, "Cancel");
-        await press(side, "Databases");
-      },
+      "the databases": (side) => press(side, "Databases"),
     },
   },
 ];
 
 /** Differences that belong there. The report names those that no longer show up. */
-const intended: { difference: RegExp; why: string }[] = [
+const intended: {
+  difference: RegExp;
+  why: string;
+  /** Where it belongs, if not in both. */
+  window?: Scene["window"];
+}[] = [
   {
     difference:
       /sidebar › (Events|Opening repertoire|My games)$|“(Events|Opening repertoire|My games)” in sidebar$/,
@@ -455,7 +465,19 @@ const intended: { difference: RegExp; why: string }[] = [
     why: "The website keeps analyses in the account and opens no files of the computer.",
   },
   {
-    difference: / (control|text): Engines? › (Engine A|Stockfish\b.*)$/,
+    difference:
+      /“(Position search|Databases)”$| control: (page › (Notation|Position search)|top bar › Databases)$/,
+    why: "A phone keeps its databases on the device. The website has none there, so Notation needs no tab.",
+    window: "narrow",
+  },
+  {
+    difference: /^extra control: top bar › (Save|Files)$/,
+    why: "The app keeps the one game of a phone by itself. The website saves games in the account.",
+    window: "narrow",
+  },
+  {
+    difference:
+      / (control|text): ((Engines?|menu Engine options) › (engine|Engine A|Stockfish\b.*)|Engine analysis › ((Settings for )?(engine|Engine A|Stockfish\b.*)|license and source|It runs on your device\. Its|are open\.|Analysing…|depth \d.*|[+-]\d.*))$|^other place: Engine analysis /,
     why: "The website has one engine of its own, and the app has the engine of this test.",
   },
 ];
@@ -513,9 +535,14 @@ function differences(app: Page, website: Page) {
     `${Math.round(width)} × ${Math.round(height)} at ${Math.round(x)}, ${Math.round(y)}`;
   for (const [name, part] of Object.entries(app.parts)) {
     const other = website.parts[name];
-    if (other && !samePlace(name, part, other))
+    if (!other) continue;
+    if (!samePlace(name, part, other))
       found.push(
         `other place: ${name} is ${place(part)} in the app and ${place(other)} on the website`,
+      );
+    if (part.ground !== other.ground)
+      found.push(
+        `other ground: ${name} is ${part.ground} in the app and ${other.ground} on the website`,
       );
   }
   if (app.boards.join() !== website.boards.join())
@@ -806,7 +833,10 @@ describe("the website beside the desktop app", () => {
           ? [`impossible step: ${web.problem}`]
           : differences(app.page, web.page);
         const isIntended = (entry: string) =>
-          intended.some(({ difference }) => difference.test(entry));
+          intended.some(
+            ({ difference, window: only = window }) =>
+              only === window && difference.test(entry),
+          );
         const result: Result = {
           scene: name,
           step,
