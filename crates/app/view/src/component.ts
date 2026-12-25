@@ -359,6 +359,8 @@ export type PageApp = App & {
 /** The facts that cross components. A component never calls another one. */
 export type Notices = {
   accountsChanged: undefined;
+  /** The player signed in to Zobrist or out again. */
+  zobristAccountChanged: undefined;
   libraryChanged: undefined;
   openPgn: { path: string };
   convertPgn: { path: string };

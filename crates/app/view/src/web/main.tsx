@@ -1,14 +1,28 @@
 import "@fontsource-variable/inter";
 import "./web.css";
 import { LogOut } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BoardSettingsProvider } from "../board/BoardSettings";
+import {
+  ActivityQuestion,
+  activityTextVersion as text,
+} from "../controls/ActivityQuestion";
+import { RecordActivity } from "../controls/activityEvents";
 import { IconButton } from "../controls/IconButton";
+import { ActivitySettings } from "../frame/ActivitySettings";
 import { AccountDetails } from "./Accounts";
 import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
+import { activityLog } from "./activityLog";
 import { type Client, message, readSession, type User } from "./api";
 import { leaveBoards, openBoards } from "./boards";
 import { type Draft, FeedbackForm } from "./Feedback";
@@ -20,6 +34,7 @@ import {
   openSession,
   type Session,
 } from "./Login";
+import { sitePages, UserPage } from "./pages";
 import { References } from "./References";
 import { keepSentGame, takeSentGame } from "./sentGame";
 import { startWebTheme } from "./theme";
@@ -191,6 +206,19 @@ function Workspace({
   const [retry, setRetry] = useState(0);
   const [collections, setCollections] = useState(user.collections);
   const [feedback, setFeedback] = useState<Draft>({ text: "" });
+  const [activity] = useState(() => activityLog(api, user.id));
+  const answer = useSyncExternalStore(activity.subscribe, activity.current);
+  const unsaved = useSyncExternalStore(activity.subscribe, activity.unsaved);
+  const [declined, setDeclined] = useState(false);
+  useEffect(() => {
+    void activity.read();
+    // Before the listener that ends a session with an access code, which drops all entries.
+    window.addEventListener("pagehide", activity.leave);
+    return () => {
+      window.removeEventListener("pagehide", activity.leave);
+      activity.close();
+    };
+  }, [activity]);
   const dirty = hasChanges(editor);
   useEffect(() => {
     // The frame opens the game on a board of its own.
@@ -269,17 +297,61 @@ function Workspace({
       </button>
     </p>
   );
+  const question = answer === null && !declined && (
+    <ActivityQuestion
+      share={() => activity.change({ log: "yes", topics: true, text })}
+      decline={() => {
+        setDeclined(true);
+        void activity.change({ log: "no", text });
+      }}
+    />
+  );
+  const privacy = answer !== undefined && (
+    <ActivitySettings
+      answer={answer}
+      unsaved={unsaved}
+      change={activity.change}
+      forget={activity.forget}
+    />
+  );
   if (frameRequested)
     return (
-      <>
+      <RecordActivity value={activity.record}>
+        {question}
         {offline}
         <div hidden={status !== "ready"}>
-          <AppFrame api={api} account={user.id} />
+          <AppFrame
+            key={generation}
+            api={api}
+            account={user.id}
+            site={sitePages({
+              user: (
+                <UserPage
+                  api={api}
+                  user={user}
+                  signOut={signOut}
+                  reopen={() => setGeneration(generation + 1)}
+                />
+              ),
+              feedback: (
+                <FeedbackForm
+                  api={api}
+                  draft={feedback}
+                  setDraft={setFeedback}
+                />
+              ),
+              administration: user.administrator && (
+                <Administration api={api} />
+              ),
+              privacy,
+            })}
+          />
         </div>
-      </>
+      </RecordActivity>
     );
   return (
-    <>
+    <RecordActivity value={activity.record}>
+      {question}
       {offline}
       <div hidden={status !== "ready"}>
         {expiring && dirty && !saving && (
@@ -329,6 +401,7 @@ function Workspace({
             <FeedbackForm api={api} draft={feedback} setDraft={setFeedback} />
           }
           administration={user.administrator && <Administration api={api} />}
+          privacy={privacy}
           collections={collections}
           cloud={(panel) => (
             <References
@@ -361,7 +434,7 @@ function Workspace({
           )}
         />
       </div>
-    </>
+    </RecordActivity>
   );
 }
 

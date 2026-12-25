@@ -1,10 +1,12 @@
 //! The Rust side of the web client, compiled to WebAssembly.
 
+mod cloud;
 mod engine;
 mod games;
 mod puzzles;
 mod stored;
 
+pub use cloud::{CloudMove, cloud_move, reaches_position};
 pub use engine::{BrowserEngine, EngineControls};
 pub use games::{BrowserGame, describe_position};
 pub use puzzles::{BrowserPuzzles, BrowserResults, Judged};
