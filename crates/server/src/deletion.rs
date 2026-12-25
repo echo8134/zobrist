@@ -53,9 +53,11 @@ impl Deletion {
             self.activity.forget(id).map_err(|_| Refusal::Failed)
         })?;
         drop(writing);
-        // The account is gone, so a failure in one place does not keep the other from forgetting.
-        let notes = self.feedback.forget_deleted_accounts();
-        deleted.close().and(notes).map_err(|_| Refusal::Failed)
+        // The account is gone, also if one of these fails. Then the notes go when an administrator
+        // opens the cases, and the files at the next start.
+        drop(self.feedback.forget_deleted_accounts());
+        drop(deleted);
+        Ok(())
     }
 
     /// Asks for a recent sign-in, because an open browser alone does not show who sits there. Its
