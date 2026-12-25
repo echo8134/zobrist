@@ -563,6 +563,14 @@ body:has(.themeEditor:modal) .area {
   line-height: 1.45;
   color: var(--analysis-muted);
 }
+.privacy {
+  display: grid;
+  justify-items: start;
+  gap: var(--button-row-gap);
+}
+.library.privacy > * {
+  margin-block: 0;
+}
 .sidebarChoice {
   display: flex;
   align-items: center;

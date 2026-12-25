@@ -15,6 +15,7 @@ const hooks = vi.hoisted(() => ({
   nextEffect: 0,
   waiting: [] as (() => void)[],
   changed: false,
+  record: vi.fn(),
 }));
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
@@ -47,7 +48,12 @@ vi.mock("react", async (original) => {
         },
       ];
     },
-    useRef: (current: unknown) => ({ current }),
+    use: () => hooks.record,
+    useRef(current: unknown) {
+      const index = hooks.nextState++;
+      hooks.states[index] ??= { current };
+      return hooks.states[index];
+    },
     useId: () => "scope",
     useEffect,
     useLayoutEffect: useEffect,
@@ -405,6 +411,7 @@ const open = (row: number, players: string, event: string) =>
   press(`#${row} · ${players} · ${event}`);
 
 beforeEach(() => {
+  hooks.record.mockClear();
   hooks.states.length = 0;
   hooks.effects.length = 0;
   hooks.waiting.length = 0;
@@ -840,6 +847,30 @@ test("at 2. Nf3 the reply stands with its games, and every step of the analysis 
   expect(board()?.fen).toBe(knight.fen);
   expect(currentMoves()).toEqual(["2. Nf3"]);
   expect(searches()).toEqual(sent);
+});
+
+test("the log gets one entry for a search, whatever the player looks at after it", async () => {
+  await secondPage();
+  await open(11, "Ada vs Ben", "Cup");
+  await press("Analyse game");
+  boardFen = e5.fen;
+  await settle();
+  expect(searches().length).toBeGreaterThan(4);
+  const found = { kind: "searched", place: "position", found: true };
+  expect(hooks.record.mock.calls).toEqual([
+    [found],
+    [{ kind: "clicked", button: "analyse-game" }],
+  ]);
+  hooks.record.mockClear();
+  position.mockResolvedValueOnce({
+    fen: e5.fen,
+    moves: [],
+    games: [],
+    total: 0,
+  });
+  choose("blitz");
+  await settle();
+  expect(hooks.record.mock.calls).toEqual([[{ ...found, found: false }]]);
 });
 
 test("a new search starts again at the analysis board, also after a failure", async () => {
