@@ -534,9 +534,9 @@ describe("My games", () => {
         await fetch(
           `${address.searchParams.get("redirect_uri")}?code=fixture-code&state=${address.searchParams.get("state")}`,
         );
-        await expect(app.$("main summary")).toHaveText(
-          expect.stringContaining("Connected as RookExample"),
-        );
+        await expect(
+          app.$('section[aria-labelledby="chess-accounts"]'),
+        ).toHaveText(expect.stringContaining("Connected as RookExample"));
 
         const linked = await showGamesImport(app, "Lichess");
         await expect(linked.$('p[role="status"]')).toHaveText(
@@ -559,7 +559,6 @@ describe("My games", () => {
 
         await app.$("nav").$("aria/User").click();
         await expect(main(app).$("h1")).toHaveText("User");
-        await main(app).$("summary").click();
         await expect(main(app).$("button=Disconnect")).toBeDisplayed();
         await expect(main(app).$(publicGames)).not.toExist();
         expect(await exportPaths()).toEqual([]);
@@ -661,9 +660,9 @@ describe("My games", () => {
       await fetch(
         `${address.searchParams.get("redirect_uri")}?code=fixture-code&state=${address.searchParams.get("state")}`,
       );
-      await expect(app.$("main summary")).toHaveText(
-        expect.stringContaining(`Connected as ${name}`),
-      );
+      await expect(
+        app.$('section[aria-labelledby="chess-accounts"]'),
+      ).toHaveText(expect.stringContaining(`Connected as ${name}`));
     };
     try {
       await signInAs("RookExample");
@@ -763,7 +762,6 @@ describe("My games", () => {
 
         // Another account never writes to the collection of the first.
         await app.$("nav").$("aria/User").click();
-        await app.$("main summary").click();
         await app.$("button=Disconnect").click();
         await expect(app.$("button=Connect")).toBeEnabled();
         await signInAs("KnightSample");
