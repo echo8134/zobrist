@@ -16,11 +16,10 @@ import {
 } from "../../component";
 import { Menu } from "../../controls/Menu";
 import { searchMeasurements } from "../../controls/searchMeasurements";
-import type { CloudEngine } from "../../generated/CloudEngine";
 import type { EngineOffer } from "../../generated/EngineOffer";
 import type { Response } from "../../generated/Response";
 import { addVariation, EngineAnalysis, followAnalysis } from "./EngineAnalysis";
-import { EnginesPage, EngineTools } from "./EnginesPage";
+import { chosenEngines, EnginesPage, EngineTools } from "./EnginesPage";
 import { removeCloud, restoreCloud, useCloudLookup } from "./LichessCloud";
 
 const ask = vi.hoisted(() => vi.fn());
@@ -55,11 +54,6 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-const cloudChoice = (preferred?: CloudEngine, removed: CloudEngine[] = []) => ({
-  preferred,
-  removed,
-});
-
 const engine = {
   name: "local-uci",
   path: "/programs/local-uci",
@@ -74,6 +68,8 @@ function stoppedTile(entries: (typeof engine)[] | undefined, error = "") {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
 }
@@ -85,13 +81,15 @@ test("a download leaves analysis available on the board and toolbar", () => {
     error: "",
   };
   vi.mocked(useSyncExternalStore).mockImplementation((_, current) =>
-    "removed" in Object(current()) ? cloudChoice() : state,
+    Array.isArray(current()) ? [] : state,
   );
   const tile = renderToStaticMarkup(
     createElement(EngineAnalysis, {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(tile).toContain('aria-label="Start engine" title="Start engine">');
@@ -154,7 +152,7 @@ test("the public catalog shows build choices and only one action for each review
   const cloud = page.slice(page.indexOf("Cloud engines"));
   expect(cloud).toContain("Lichess Engine");
   expect(cloud).toContain(">Free</small>");
-  expect(cloud).toContain(">Make default</button>");
+  expect(cloud).not.toContain("Make default");
   expect(cloud).toContain('aria-label="About Lichess Engine"');
   expect(cloud).toContain("position (FEN)");
   expect(cloud).not.toContain("Use Lichess Engine by default");
@@ -432,19 +430,19 @@ test("every catalog engine has a local logo or the first letter of its name", ()
 });
 
 test.each([
-  ["Lichess", "Lichess Engine", "ChessDB"],
-  ["ChessDB", "ChessDB", "Lichess"],
+  ["Lichess Engine", "ChessDB"],
+  ["ChessDB", "Lichess"],
 ] as const)(
-  "%s stays free as the default engine and with the other one off",
-  (service, name, off) => {
+  "%s stays free with the other one off and can never be the default",
+  (name, off) => {
     vi.mocked(useSyncExternalStore)
       .mockReturnValueOnce({ entries: [], error: "" })
-      .mockReturnValueOnce(cloudChoice(service, [off]));
+      .mockReturnValueOnce([off]);
     const page = renderToStaticMarkup(createElement(EnginesPage));
     expect(page).toContain(`<strong>${name}</strong><small>Free</small>`);
     expect(page.match(/>Free<\/small>/g)).toHaveLength(2);
-    expect(page.match(/>Default<\/span>/g)).toHaveLength(1);
-    expect(page.match(/>Make default<\/button>/g)).toHaveLength(1);
+    expect(page).not.toContain(">Default</span>");
+    expect(page).not.toContain("Make default");
   },
 );
 
@@ -578,19 +576,16 @@ test("the empty engine tile has no dormant lookup controls", () => {
   expect(ask).not.toHaveBeenCalled();
 });
 
-test.each([true, false])(
-  "the toolbar keeps its CPU icon with cloud default %s",
-  (preferred) => {
-    vi.mocked(useSyncExternalStore)
-      .mockReturnValueOnce({ entries: [], error: "" })
-      .mockReturnValueOnce(cloudChoice(preferred ? "Lichess" : undefined));
-    const toolbar = renderToStaticMarkup(
-      createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
-    );
-    expect(toolbar).toContain("lucide-cpu");
-    expect(toolbar).not.toContain("lucide-cloud");
-  },
-);
+test("the toolbar keeps its CPU icon beside the cloud engines", () => {
+  vi.mocked(useSyncExternalStore)
+    .mockReturnValueOnce({ entries: [], error: "" })
+    .mockReturnValueOnce([]);
+  const toolbar = renderToStaticMarkup(
+    createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
+  );
+  expect(toolbar).toContain("lucide-cpu");
+  expect(toolbar).not.toContain("lucide-cloud");
+});
 
 test.each([true, false])(
   "the Lichess icon follows its label when checked is %s",
@@ -657,7 +652,9 @@ test("the stopped tile uses the local default even when it is listed second", ()
 test("the selected path stays fixed until Rust has answered Start", async () => {
   const second = { ...engine, path: "/other/local-uci", is_default: false };
   vi.mocked(useSyncExternalStore).mockImplementation((_, current) =>
-    Object.assign({}, current(), { entries: [engine, second] }),
+    Array.isArray(current())
+      ? []
+      : Object.assign({}, current(), { entries: [engine, second] }),
   );
   const page = () => renderToStaticMarkup(createElement(EnginesPage));
   const origin = { revision: 10, place: [] };
@@ -697,6 +694,8 @@ test("revealing an engine through Compare or Split waits for Start", () => {
         game: 7,
         origin: { revision: 10, place: [] },
         draw: vi.fn(),
+        inCheck: false,
+        focused: false,
       }),
     ),
   );
@@ -741,14 +740,104 @@ test("duplicate and refused variations give feedback without redrawing the game"
 });
 
 test("the header shows only measured depth and speed, and the threads", () => {
-  expect(searchMeasurements(30, 7_555_000, 6)).toBe(
-    "depth 30 · 7,555 kN/s · 6 threads",
+  expect(
+    searchMeasurements({
+      depth: 30,
+      nodes: null,
+      nodesPerSecond: 7_555_000,
+      threads: 6,
+    }),
+  ).toBe("depth 30 · 7,555 kN/s · 6 threads");
+  expect(
+    searchMeasurements({
+      depth: 8,
+      nodes: null,
+      nodesPerSecond: null,
+      threads: 1,
+    }),
+  ).toBe("depth 8 · 1 thread");
+  expect(
+    searchMeasurements({
+      depth: null,
+      nodes: null,
+      nodesPerSecond: 7_555_000,
+      threads: null,
+    }),
+  ).toBe("7,555 kN/s");
+  expect(
+    searchMeasurements({
+      depth: 8,
+      nodes: null,
+      nodesPerSecond: null,
+      threads: null,
+    }),
+  ).toBe("depth 8");
+  expect(
+    searchMeasurements({
+      depth: null,
+      nodes: null,
+      nodesPerSecond: null,
+      threads: null,
+    }),
+  ).toBe("");
+  expect(
+    searchMeasurements({
+      depth: null,
+      nodes: null,
+      nodesPerSecond: 345,
+      threads: null,
+    }),
+  ).toBe("345 N/s");
+  expect(
+    searchMeasurements({
+      depth: 8,
+      nodes: 25_310_000,
+      nodesPerSecond: 1_100_000,
+      threads: null,
+    }),
+  ).toBe("depth 8 · 25,310 kN · 1,100 kN/s");
+});
+
+test("only the start of a run asks for the threat", async () => {
+  ask.mockClear();
+  ask.mockReturnValue(new Promise(() => {}));
+  const origin = { revision: 10, place: [] };
+  const search = followAnalysis(
+    7,
+    origin,
+    2,
+    vi.fn(),
+    "Engine A",
+    1,
+    undefined,
+    10,
   );
-  expect(searchMeasurements(8, null, 1)).toBe("depth 8 · 1 thread");
-  expect(searchMeasurements(null, 7_555_000, null)).toBe("7,555 kN/s");
-  expect(searchMeasurements(8, null, null)).toBe("depth 8");
-  expect(searchMeasurements(null, null, null)).toBe("");
-  expect(searchMeasurements(null, 345, null)).toBe("345 N/s");
+  search.stop();
+  expect(ask.mock.calls).toEqual([
+    [expect.objectContaining({ action: "Start", threat: 10 })],
+    [expect.not.objectContaining({ threat: 10 })],
+  ]);
+});
+
+test("only the start of a run asks for the threat", async () => {
+  ask.mockClear();
+  ask.mockReturnValue(new Promise(() => {}));
+  const origin = { revision: 10, place: [] };
+  const search = followAnalysis(
+    7,
+    origin,
+    2,
+    vi.fn(),
+    "Engine A",
+    1,
+    undefined,
+    10,
+  );
+  search.stop();
+  expect(ask.mock.calls).toEqual([
+    [expect.objectContaining({ action: "Start", threat: 10 })],
+    [expect.not.objectContaining({ threat: 10 })],
+  ]);
 });
 
 test("a poll from the first visit cannot put its lines on the board after the player returns", async () => {
@@ -780,6 +869,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
             type: "Searching",
             name: "Engine A",
             depth: 30,
+            nodes: null,
             nodes_per_second: 7_555_000,
             threads: null,
             hash: null,
@@ -788,6 +878,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
             lines: [
               {
                 evaluation,
+                chances: null,
                 notation: "1. e4 e5",
                 moves: ["e2e4", "e7e5"],
                 steps: [],
@@ -817,6 +908,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       type: "Searching",
       name: "Engine A",
       depth: null,
+      nodes: null,
       nodes_per_second: null,
       threads: null,
       hash: null,
@@ -832,6 +924,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       type: "Searching",
       name: "Engine A",
       depth: null,
+      nodes: null,
       nodes_per_second: null,
       threads: null,
       hash: null,
@@ -903,6 +996,8 @@ test("idle headers use installed versions and recognized binary names without a 
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(tile).toContain("Leela Chess Zero 0.32.0</h2>");
@@ -932,7 +1027,8 @@ test("opening Lichess Engine explicitly starts analysis without a local default 
   });
   vi.mocked(useSyncExternalStore)
     .mockReturnValueOnce({ entries: [], error: "" })
-    .mockReturnValueOnce(cloudChoice("Lichess"));
+    .mockReturnValueOnce([]);
+  chosenEngines.set(tile, "Lichess");
   const markup = renderToStaticMarkup(
     createElement(
       PublishAnalysis,
@@ -944,6 +1040,8 @@ test("opening Lichess Engine explicitly starts analysis without a local default 
           game: 7,
           origin: { revision: 10, place: [] },
           draw: vi.fn(),
+          inCheck: false,
+          focused: false,
         }),
       ),
     ),
@@ -984,7 +1082,8 @@ test("opening ChessDB offers more lines and sends the position only to ChessDB",
   });
   vi.mocked(useSyncExternalStore)
     .mockReturnValueOnce({ entries: [engine], error: "" })
-    .mockReturnValueOnce(cloudChoice("ChessDB"));
+    .mockReturnValueOnce([]);
+  chosenEngines.set(tile, "ChessDB");
   const markup = renderToStaticMarkup(
     createElement(
       PublishAnalysis,
@@ -996,6 +1095,8 @@ test("opening ChessDB offers more lines and sends the position only to ChessDB",
           game: 7,
           origin: { revision: 10, place: [] },
           draw: vi.fn(),
+          inCheck: false,
+          focused: false,
         }),
       ),
     ),
@@ -1033,7 +1134,9 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
   const stored = (depth: number | null, evaluation: string) => {
     vi.mocked(useSyncExternalStore)
       .mockReturnValueOnce({ entries: [engine], error: "" })
-      .mockReturnValueOnce(cloudChoice("ChessDB"));
+      .mockReturnValueOnce([]);
+    const tile = {};
+    chosenEngines.set(tile, "ChessDB");
     vi.mocked(useCloudLookup).mockReturnValue({
       type: "Evaluated",
       depth,
@@ -1041,6 +1144,7 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
         {
           moves: ["e8d7"],
           evaluation,
+          chances: null,
           notation: "42... Kxd7",
           steps: [
             {
@@ -1053,11 +1157,17 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
       ],
     });
     return renderToStaticMarkup(
-      createElement(EngineAnalysis, {
-        game: 7,
-        origin: { revision: 10, place: [] },
-        draw: vi.fn(),
-      }),
+      createElement(
+        FaceIdentity,
+        { value: tile },
+        createElement(EngineAnalysis, {
+          game: 7,
+          origin: { revision: 10, place: [] },
+          draw: vi.fn(),
+          inCheck: false,
+          focused: false,
+        }),
+      ),
     );
   };
   const tablebase = stored(null, "Draw");
@@ -1076,19 +1186,27 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
   expect(ask).not.toHaveBeenCalled();
 });
 
-test("an idle tile previews the preferred cloud engine and its disclosure without a lookup", () => {
+test("an idle tile previews its chosen cloud engine and the disclosure without a lookup", () => {
   vi.mocked(useSyncExternalStore)
     .mockReturnValueOnce({ entries: [engine], error: "" })
-    .mockReturnValueOnce(cloudChoice("ChessDB"));
+    .mockReturnValueOnce([]);
+  const tile = {};
+  chosenEngines.set(tile, "ChessDB");
   const markup = renderToStaticMarkup(
     createElement(
       StartFaceTasks,
       { value: false },
-      createElement(EngineAnalysis, {
-        game: 7,
-        origin: { revision: 10, place: [] },
-        draw: vi.fn(),
-      }),
+      createElement(
+        FaceIdentity,
+        { value: tile },
+        createElement(EngineAnalysis, {
+          game: 7,
+          origin: { revision: 10, place: [] },
+          draw: vi.fn(),
+          inCheck: false,
+          focused: false,
+        }),
+      ),
     ),
   );
   expect(markup).toContain("ChessDB</h2>");
@@ -1102,16 +1220,17 @@ test("an idle tile previews the preferred cloud engine and its disclosure withou
 
 test("removing the running cloud engine stops its tile and starts nothing else", () => {
   const tile = {};
+  chosenEngines.set(tile, "ChessDB");
   const publish = vi.fn();
   let reads = 0;
   vi.mocked(useLayoutEffect).mockImplementation((effect) => {
     effect();
   });
   vi.mocked(useSyncExternalStore).mockImplementation((_, current) =>
-    "removed" in Object(current())
+    Array.isArray(current())
       ? reads++ === 0
-        ? cloudChoice("ChessDB")
-        : cloudChoice(undefined, ["ChessDB"])
+        ? []
+        : ["ChessDB"]
       : { entries: [engine], error: "" },
   );
   vi.useFakeTimers();
@@ -1127,6 +1246,8 @@ test("removing the running cloud engine stops its tile and starts nothing else",
             game: 7,
             origin: { revision: 10, place: [] },
             draw: vi.fn(),
+            inCheck: false,
+            focused: false,
           }),
         ),
       ),
@@ -1154,12 +1275,14 @@ test("removing the running cloud engine stops its tile and starts nothing else",
 test("removing Lichess takes its extra line off local analysis", () => {
   vi.mocked(useSyncExternalStore)
     .mockReturnValueOnce({ entries: [engine], error: "" })
-    .mockReturnValueOnce(cloudChoice(undefined, ["Lichess"]));
+    .mockReturnValueOnce(["Lichess"]);
   const markup = renderToStaticMarkup(
     createElement(EngineAnalysis, {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(markup).toContain("local-uci</h2>");
@@ -1170,9 +1293,7 @@ test("removing Lichess takes its extra line off local analysis", () => {
 
 test("removing Lichess forgets Show Lichess line on the closed tiles of every board", () => {
   vi.mocked(useSyncExternalStore).mockImplementation((_, current) =>
-    "removed" in Object(current())
-      ? current()
-      : { entries: [engine], error: "" },
+    Array.isArray(current()) ? current() : { entries: [engine], error: "" },
   );
   const reopen = (board: object, number: number) =>
     renderToStaticMarkup(
@@ -1189,6 +1310,8 @@ test("removing Lichess forgets Show Lichess line on the closed tiles of every bo
               game: 7,
               origin: { revision: 10, place: [] },
               draw: vi.fn(),
+              inCheck: false,
+              focused: false,
             }),
           ),
         ),
@@ -1230,101 +1353,84 @@ test("removing Lichess forgets Show Lichess line on the closed tiles of every bo
   }
 });
 
-test("Cloud is the only marked default while the second local engine remains the fallback", () => {
+test("only the default local engine is marked and only local engines can become it", () => {
   const entries = [
     { ...engine, is_default: false },
     { ...engine, name: "lc0.exe", path: "/programs/lc0.exe" },
   ];
-  const render = (preferred: boolean) => {
-    vi.mocked(useSyncExternalStore)
-      .mockReturnValueOnce({ entries, error: "" })
-      .mockReturnValueOnce(cloudChoice(preferred ? "Lichess" : undefined));
-    return renderToStaticMarkup(createElement(EnginesPage));
-  };
-  const page = render(true);
+  vi.mocked(useSyncExternalStore)
+    .mockReturnValueOnce({ entries, error: "" })
+    .mockReturnValueOnce([]);
+  const page = renderToStaticMarkup(createElement(EnginesPage));
   expect(page.match(/>Default<\/span>/g)).toHaveLength(1);
-  expect(page).not.toContain('data-default="true"');
-  const cloudRows = page.slice(page.indexOf("Cloud engines"));
-  expect(
-    page
-      .slice(0, page.indexOf("Cloud engines"))
-      .match(/>Make default<\/button>/g),
-  ).toHaveLength(2);
-  expect(cloudRows.match(/>Make default<\/button>/g)).toHaveLength(1);
-  expect(cloudRows.indexOf(">Default</span>")).toBeLessThan(
-    cloudRows.indexOf("<strong>ChessDB</strong>"),
+  expect(page).toContain('data-default="true"><div');
+  expect(page.indexOf("local-uci")).toBeLessThan(
+    page.indexOf('data-default="true"'),
   );
-  const local = render(false);
-  expect(local.match(/>Default<\/span>/g)).toHaveLength(1);
-  expect(local).toContain('data-default="true"><div');
-  expect(local.indexOf("local-uci")).toBeLessThan(
-    local.indexOf('data-default="true"'),
+  expect(page.match(/>Make default<\/button>/g)).toHaveLength(1);
+  expect(page.slice(page.indexOf("Cloud engines"))).not.toContain(
+    "Make default",
   );
   expect(stoppedTile(entries)).toContain("Leela Chess Zero</h2>");
   expect(ask).not.toHaveBeenCalled();
 });
 
-test.each([false, true])(
-  "a pending local start stays local when switching to Lichess (%s)",
-  async (cloud) => {
-    const tile = {};
-    const publish = vi.fn();
-    const local = { ...engine, name: "lc0.exe", path: "/programs/lc0.exe" };
-    const state = {
-      entries: [{ ...engine, is_default: false }, local],
-      error: "",
-    };
-    ask
-      .mockRejectedValueOnce(new Error("Handshake failed"))
-      .mockResolvedValue({});
-    vi.mocked(useLayoutEffect).mockImplementation((effect) => {
-      effect();
-    });
-    vi.mocked(useSyncExternalStore).mockImplementation((_, current) =>
-      "removed" in Object(current())
-        ? cloudChoice(
-            cloud && ask.mock.calls.length > 0 ? "Lichess" : undefined,
-          )
-        : state,
-    );
-    try {
-      const markup = renderToStaticMarkup(
+test("a pending local start keeps its engine until it answers", async () => {
+  const tile = {};
+  const publish = vi.fn();
+  const local = { ...engine, name: "lc0.exe", path: "/programs/lc0.exe" };
+  const state = {
+    entries: [{ ...engine, is_default: false }, local],
+    error: "",
+  };
+  ask
+    .mockRejectedValueOnce(new Error("Handshake failed"))
+    .mockResolvedValue({});
+  vi.mocked(useLayoutEffect).mockImplementation((effect) => {
+    effect();
+  });
+  vi.mocked(useSyncExternalStore).mockImplementation((_, current) =>
+    Array.isArray(current()) ? [] : state,
+  );
+  try {
+    const markup = renderToStaticMarkup(
+      createElement(
+        PublishAnalysis,
+        { value: publish },
         createElement(
-          PublishAnalysis,
-          { value: publish },
-          createElement(
-            FaceIdentity,
-            { value: tile },
-            createElement(EngineAnalysis, {
-              game: 7,
-              origin: { revision: 10, place: [] },
-              draw: vi.fn(),
-            }),
-          ),
+          FaceIdentity,
+          { value: tile },
+          createElement(EngineAnalysis, {
+            game: 7,
+            origin: { revision: 10, place: [] },
+            draw: vi.fn(),
+            inCheck: false,
+            focused: false,
+          }),
         ),
-      );
-      expect(markup).toContain("Leela Chess Zero</h2>");
-      expect(markup).toContain('aria-label="Stop engine"');
-      expect(ask).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ action: "Start" }),
-      );
-      expect(publish).toHaveBeenLastCalledWith(
-        tile,
-        expect.objectContaining({ engine: local.path, running: true }),
-      );
-      expect(markup).toContain('aria-label="Show Lichess line"');
-      expect(markup).toContain('aria-pressed="false"');
-      expect(markup).not.toContain("Allow auto updates");
-    } finally {
-      await Promise.resolve();
-    }
-    expect(ask).toHaveBeenCalledTimes(2);
-    expect(ask).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        game: 7,
-        action: "Stop",
-        generation: ask.mock.calls[0]?.[0].generation,
-      }),
+      ),
     );
-  },
-);
+    expect(markup).toContain("Leela Chess Zero</h2>");
+    expect(markup).toContain('aria-label="Stop engine"');
+    expect(ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: "Start" }),
+    );
+    expect(publish).toHaveBeenLastCalledWith(
+      tile,
+      expect.objectContaining({ engine: local.path, running: true }),
+    );
+    expect(markup).toContain('aria-label="Show Lichess line"');
+    expect(markup).toContain('aria-pressed="false"');
+    expect(markup).not.toContain("Allow auto updates");
+  } finally {
+    await Promise.resolve();
+  }
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(ask).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      game: 7,
+      action: "Stop",
+      generation: ask.mock.calls[0]?.[0].generation,
+    }),
+  );
+});

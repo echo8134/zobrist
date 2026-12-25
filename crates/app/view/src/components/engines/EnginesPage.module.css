@@ -186,7 +186,7 @@
   justify-content: center;
 }
 
-.engine + * {
+.engine + :not(.gear) {
   box-sizing: border-box;
   width: 9em;
 }

@@ -163,6 +163,11 @@ type Props = {
   onAppearance?: () => void;
   /** Offers the menu of the board also where no tile holds the board. */
   menuWithoutTile?: boolean;
+  /**
+   * Lets the player choose the reply before the next picture arrives. The board marks it and
+   * plays it on that picture, or drops the mark if the reply is not legal there.
+   */
+  keepsNextMove?: boolean;
   onMove: (move: Move) => void;
   setup?:
     | {
@@ -212,6 +217,7 @@ export function Board({
   onFlip,
   onAppearance,
   menuWithoutTile = false,
+  keepsNextMove = false,
   onMove,
   onShapes,
   setup,
@@ -367,6 +373,16 @@ export function Board({
               if (played?.promotion) {
                 setPromotionInPicture({ picture, squares: { from, to } });
               } else {
+                if (keepsNextMove) {
+                  // The same side stays to move until the answer, so the board takes a move of
+                  // the other side as one to play later.
+                  groundApi.current?.set({
+                    turnColor: picture.turn,
+                    movable: {
+                      color: picture.turn === "white" ? "black" : "white",
+                    },
+                  });
+                }
                 onMove({ from, to, promotion: null });
               }
             },
@@ -427,6 +443,7 @@ export function Board({
       };
     } else {
       groundApi.current.set(drawn);
+      if (keepsNextMove) groundApi.current.playPremove();
     }
     const tool = setup?.draft.tool;
     if (!setup || !tool) {
@@ -475,6 +492,7 @@ export function Board({
     picture,
     bottomSide,
     waitingPromotion,
+    keepsNextMove,
     onMove,
     onShapes,
     setup,

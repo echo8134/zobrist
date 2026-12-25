@@ -541,21 +541,56 @@ pre {
   }
 }
 
-@media (max-width: 760px) {
+/* Controls that a finger can press, in a narrow window and on a wide one with touch. */
+@media (max-width: 760px), (pointer: coarse) {
   :root {
-    --bar: 48px;
     --icon-button-width: 40px;
     --icon-button-height: 40px;
-    --gap: var(--tile-gap);
-    --inset: var(--tile-content-margin);
+    --button-height: 40px;
     --entry-height: 40px;
-  }
-
-  /* The board as wide as the phone allows, between rows and controls a finger can press. */
-  .diagram {
+    --tab-height: 40px;
     --player-height: 36px;
     --player-control-width: 40px;
     --player-control-compact-width: 40px;
+  }
+  /* Safari on the iPhone zooms into a field with smaller text. */
+  .gameFrame :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  /* A finger that aims at another button must not block an account. */
+  .accounts .decision + .decision {
+    min-width: 0;
+    margin-left: auto;
+  }
+  .top {
+    --close-button-size: 40px;
+  }
+  .editor > .bar {
+    --close-button-size: 32px;
+  }
+  [role="menu"] {
+    --list-row-height: 40px;
+  }
+  [aria-label="Engine analysis"] header {
+    --move-line-height: 40px;
+  }
+  /* The rows of moves touch each other, so a tap between two of them still finds one. */
+  .editor [aria-label="Notation"] {
+    --analysis-reading-line: 32px;
+    --move-line-height: 32px;
+    --move-padding: 8px 6px;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --bar: 48px;
+    --gap: var(--tile-gap);
+    --inset: var(--tile-content-margin);
+  }
+
+  /* The board as wide as the phone allows. */
+  .diagram {
     --tile-board-margin: 0 var(--tile-content-margin);
     flex: none;
     height: min(calc(100vw + 116px), calc(55svh + 144px));
@@ -580,17 +615,11 @@ pre {
   .game .moves {
     max-height: clamp(6rem, calc(100dvh - min(100vw, 55svh) - 280px), 30dvh);
   }
-  :is(.draft, .page search) :is(input, textarea) {
-    font-size: 16px;
-  }
   .pgn textarea {
     min-height: 38dvh;
   }
   .history {
     min-width: 0;
-  }
-  .history select {
-    max-width: 45vw;
   }
   .empty {
     min-height: var(--collection-min-height);
@@ -854,7 +883,7 @@ pre {
   background: var(--tile-ground-color);
 }
 .history select {
-  max-width: 120px;
+  max-width: 9.25em;
 }
 @media (max-width: 960px) {
   .gameFrame {
@@ -937,8 +966,74 @@ pre {
   .top button[aria-current] {
     width: min(37vw, var(--tab-width));
   }
+  /* The menus and buttons share one row from 360 pixels, and a second row holds only the versions
+     of a saved analysis. */
   .editor > .bar {
+    --position-button-padding: 0 4px;
+    --button-padding: 0 5px;
+    --tile-content-margin: 2px;
     padding: 0 4px;
     gap: 1px;
+  }
+  .history {
+    order: 1;
+  }
+}
+/* On a phone held sideways the menus, the title and Save share one row, so that the whole board
+   fits under it. */
+@media (min-aspect-ratio: 8 / 5) and (max-height: 500px) and (pointer: coarse) {
+  :root {
+    --bar: 40px;
+  }
+  .editor {
+    grid-template-columns: auto minmax(100px, 1fr) auto;
+    grid-template-rows: minmax(var(--bar), auto) minmax(0, 1fr);
+  }
+  .editor:has(.pgn) {
+    grid-template-rows: minmax(var(--bar), auto) minmax(400px, 1fr);
+  }
+  .editor > .bar {
+    grid-column: 1;
+    margin-right: calc(-1 * var(--gap) / 2);
+    min-height: 0;
+  }
+  .draft {
+    grid-row: 1;
+    grid-column: 2;
+    margin-left: calc(-1 * var(--gap) / 2);
+  }
+  .actions {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .history svg,
+  .actions span[role="status"] {
+    display: none;
+  }
+  .history select {
+    max-width: 100px;
+  }
+  /* The disk alone leaves room for the versions of a saved analysis. The text still names the
+     button for a screen reader. */
+  .actions .primary:has(.lucide-save) {
+    gap: 0;
+    font-size: 0;
+  }
+  .editor > .desktop,
+  .draft:has(.pgn) {
+    grid-row: 2;
+  }
+  .editor > .desktop {
+    --low-board-height: calc(100svh - 2 * var(--bar) - 2 * var(--tile-gap));
+    --low-board-top: calc(var(--bar) + var(--tile-gap));
+  }
+  .cloudPane {
+    scroll-margin-top: calc(var(--bar) + var(--tile-gap));
+  }
+}
+@media (min-width: 761px) {
+  /* Here the analysis scrolls under the tabs instead of the page. */
+  .editor > .desktop {
+    --low-board-top: var(--tile-gap);
   }
 }

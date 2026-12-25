@@ -33,7 +33,7 @@ import {
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
-import { tile } from "./tiles";
+import { boardAction } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -380,7 +380,6 @@ describe("the PGN files page", () => {
     mkdirSync(folder);
     const path = `${folder}/test.pgn`;
     const files = () => browser.$("nav").$("aria/Files").click();
-    const tool = (name: string) => tile("Notation").$(`aria/${name}`);
     const form = () => browser.$("dialog:modal form");
     await files();
     await expect(button("New")).toBeDisplayed();
@@ -418,7 +417,7 @@ describe("the PGN files page", () => {
     await form().$("aria/White").setValue("Alpha");
     await browser.keys("Enter");
     await form().$("button=Close").click();
-    await tool("Save").click();
+    await boardAction("Save").click();
     await form().$("aria/Save").click();
     await expect(
       browser.$('header [role="tab"][data-board-tab] span:empty'),
@@ -708,6 +707,73 @@ describe("the PGN files page", () => {
     await browser.$("header").$("aria/Close Cora - Dan").click();
   });
 
+  it("keeps the list in place while a game is selected, so a double-click opens it", async () => {
+    const path = `${work}/a file with a longer name.pgn`;
+    copyFileSync(clean, path);
+    await open(path);
+    await expect(rows()).toBeElementsArrayOfSize(2);
+    const moved: string[] = [];
+    try {
+      for (let width = 1280; width >= 760; width -= 40) {
+        await browser.setWindowSize(width, 800);
+        const before = await list().getLocation("y");
+        await rows()[0]?.click();
+        await expect(count("1 selected")).toExist();
+        const after = await list().getLocation("y");
+        if (after !== before) moved.push(`${width}: ${after - before}px`);
+        // A new order drops the selection.
+        await list().$("button=White").click();
+        await expect(count("1 selected")).not.toExist();
+      }
+    } finally {
+      await browser.setWindowSize(1280, 800);
+    }
+    expect(moved).toEqual([]);
+  });
+
+  it("chooses the columns of a PGN file and keeps the delete button in the last one", async () => {
+    const path = `${work}/columns.pgn`;
+    writeFileSync(
+      path,
+      '[Event "Harbor"]\n[White "Ada"]\n[Black "Ben"]\n[Result "1-0"]\n[ECO "C20"]\n[WhiteElo "2100"]\n\n1. e4 e5 1-0\n\n1. d4 *\n',
+    );
+    await open(path);
+    const menu = () => browser.$('[role="menu"][aria-label="Game columns"]');
+    const item = (name: string) =>
+      menu().$(`[role="menuitemcheckbox"][aria-label="${name}"]`);
+    const headings = () => headCells().map((cell) => cell.getText());
+    await selection().$("aria/Choose game columns").click();
+    for (const name of ["ECO", "White Elo", "Date"]) await item(name).click();
+    await browser.keys("Escape");
+    await expect(selection().$("aria/Choose game columns")).toBeFocused();
+    expect(await headings()).toEqual([
+      "#▴",
+      "White",
+      "Black",
+      "Result",
+      "Event",
+      "ECO",
+      "White Elo",
+    ]);
+    expect(await cellTexts()).toEqual([
+      ["1", "Ada", "Ben", "1-0", "Harbor", "C20", "2100"],
+      ["2", "?", "?", "*", "?", "–", "–"],
+    ]);
+
+    await nativeClick(browser, list().$("aria/White"), "right");
+    for (const name of ["White", "Black", "Event", "ECO", "White Elo"])
+      await item(name).click();
+    await expect(item("Result")).toBeDisabled();
+    await browser.keys("Escape");
+    expect(await cellTexts()).toEqual([
+      ["1", "1-0"],
+      ["2", "*"],
+    ]);
+    await list().$("aria/Delete game 2").click();
+    await browser.$("dialog:modal").$("button=Delete").click();
+    await expect(rows()).toBeElementsArrayOfSize(1);
+  });
+
   it("copies, exports and trains with the selected games in the order of the list", async () => {
     const path = `${work}/chosen.pgn`;
     const [first, second, third] = [
@@ -745,7 +811,9 @@ describe("the PGN files page", () => {
     ).toEqual([
       "Copy selected games",
       "Export selected games…",
+      "Print selected games…",
       "Train with selected games…",
+      "Analyse selected games…",
       "Copy selected rows",
     ]);
     await browser.keys("Escape");
@@ -761,6 +829,29 @@ describe("the PGN files page", () => {
     expect(readFileSync(exported, "utf8")).toBe(`${third}\n${second}`);
     expect(readFileSync(path, "utf8")).toBe(contents);
 
+    await act("Print selected games…");
+    const printing = browser.$("dialog:modal");
+    await expect(printing.$("h2")).toHaveText("Print 2 games");
+    const titles = printing.$$('article [data-kind="players"]');
+    await expect(titles).toBeElementsArrayOfSize(2);
+    await expect(titles[0]).toHaveText("Eve – Finn");
+    await expect(titles[1]).toHaveText("Cora – Dan");
+    await printing.$("aria/Close print window").click();
+    await expect(printing).not.toExist();
+
+    await act("Analyse selected games…");
+    const analysis = browser.$("dialog:modal");
+    await expect(analysis.$("h2")).toHaveText("Analyse 2 games");
+    await expect(
+      analysis.$("p=Add a database with earlier games in Files first."),
+    ).toBeDisplayed();
+    await expect(
+      analysis.$("label=Find the new move").$("input"),
+    ).toBeDisabled();
+    await expect(analysis.$("button=Analyse…")).toBeDisabled();
+    await analysis.$("button=Cancel").click();
+    await expect(analysis).not.toExist();
+
     const drill = `${work}/chosen-drill.zobrist`;
     await answerNextPicker("PickNewDatabasePath", drill);
     await act("Train with selected games…");
@@ -769,7 +860,29 @@ describe("the PGN files page", () => {
     );
     expect(existsSync(drill)).toBe(true);
 
+    const analysed = `${work}/chosen-analysed.zobrist`;
+    await answerNextPicker("PickNewDatabasePath", analysed);
+    await act("Analyse selected games…");
+    await analysis.$("button=Analyse…").click();
+    await expect(analysis.$("h2")).toHaveText("2 games analysed");
+    expect(await analysis.$$("tbody td").map((cell) => cell.getText())).toEqual(
+      ["Eve", "Finn", "undated", "Cora", "Dan", "undated"],
+    );
+    await analysis.$("button=Close").click();
+    expect(existsSync(analysed)).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe(contents);
+
     writeFileSync(path, `${second}\n${contents}`);
+    const late = `${work}/chosen-late.zobrist`;
+    await answerNextPicker("PickNewDatabasePath", late);
+    await act("Analyse selected games…");
+    await analysis.$("button=Analyse…").click();
+    await expect(analysis.$("h2")).toHaveText("The analysis failed");
+    await expect(analysis.$('[role="alert"]')).toHaveText(
+      "This file changed since the list was read. Reopen the file and choose the game again.",
+    );
+    expect(existsSync(late)).toBe(false);
+    await analysis.$("button=Close").click();
     await act("Copy selected games");
     await expect(line()).toHaveText(
       "This file changed since the list was read. Reopen the file and choose the game again.",

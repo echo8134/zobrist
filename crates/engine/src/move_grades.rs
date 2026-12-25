@@ -75,6 +75,7 @@ mod tests {
         let lines: Vec<_> = lines
             .iter()
             .map(|(first, score)| Line {
+                chances: None,
                 score: *score,
                 moves: vec![(*first).to_owned()],
             })

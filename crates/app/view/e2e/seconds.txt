@@ -14,6 +14,7 @@
 10 drop-pgn.e2e.ts
 8 endgame-tablebase.e2e.ts
 33 engine-analysis.e2e.ts
+8 engine-game.e2e.ts
 7 engine-variation.e2e.ts
 27 engines.e2e.ts
 7 evaluation-graph.e2e.ts
@@ -22,6 +23,7 @@
 42 files.e2e.ts
 18 files-delete-game.e2e.ts
 17 game-data.e2e.ts
+9 guess-moves.e2e.ts
 21 home-recent-files.e2e.ts
 8 inline-comment-edit.e2e.ts
 93 lichess-cloud.e2e.ts

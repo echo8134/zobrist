@@ -47,7 +47,14 @@ section > .bar {
 .bar > :is(h1, h2) {
   margin-left: calc(var(--page-content-inset) - var(--page-row-inset));
 }
+/* A click selects a game and shows a text here. The room for it is fixed, so the bar never wraps
+   and moves the list between the two clicks of a double-click. */
 .bar > span[role="status"] {
+  flex: 1 1 70px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-left: var(--tab-strip-gap);
   color: var(--analysis-accent);
 }
@@ -110,7 +117,9 @@ section > .bar {
 }
 .find {
   box-sizing: border-box;
-  width: 170px;
+  flex: 9 1 100px;
+  min-width: 100px;
+  max-width: 170px;
   height: 26px;
   margin-left: 4px;
   padding: var(--field-padding);
@@ -121,7 +130,7 @@ section > .bar {
   font: inherit;
 }
 select.find {
-  width: auto;
+  flex: none;
 }
 .badge {
   color: var(--analysis-accent);

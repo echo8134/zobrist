@@ -27,8 +27,9 @@ mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{
-    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, GameReview,
-    LiveAnalysis, LiveQuery, ReviewAction, VariationAnswer,
+    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, EngineGameAction,
+    EngineGameAnswer, GameReview, GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest,
+    GuessStep, GuessVerdict, LiveAnalysis, LiveQuery, NewEngineGame, ReviewAction, VariationAnswer,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -363,9 +364,9 @@ pub enum MoveAction {
     },
     /// Set the recorded times after a move in a single edit.
     SetMoveTimes {
-        /// Remaining clock time, or blank to clear it.
+        /// Remaining clock time as `H:MM:SS` or `M:SS`, or blank to clear it.
         clock: String,
-        /// Time spent on this move, or blank to clear it.
+        /// Time spent on this move in the same form, or blank to clear it.
         elapsed: String,
     },
     /// Replace or clear the judgement of this move.
@@ -859,6 +860,26 @@ pub enum Response {
     ReviewGame {
         /// Its progress or its result.
         review: GameReview,
+    },
+    /// The answer to a guess in an open game.
+    GuessMove {
+        /// The verdict, the hint or the next question.
+        answer: GuessAnswer,
+    },
+    /// How strong an engine can play.
+    EngineStrengths {
+        /// Its ratings, weakest first. Empty if it only plays at its full strength.
+        ratings: Vec<i32>,
+    },
+    /// The board of a new game against an engine.
+    PlayEngine {
+        /// Absent when the game with the first position is no longer open.
+        opened: Option<OpenedGame>,
+    },
+    /// The game against an engine after an action.
+    EngineGame {
+        /// What became of it.
+        answer: EngineGameAnswer,
     },
     /// The grades of the moves at the current position of an open game.
     LiveAnalysis {
@@ -1556,6 +1577,15 @@ struct RecordedClock {
 enum Side {
     White,
     Black,
+}
+
+impl From<Side> for Color {
+    fn from(side: Side) -> Self {
+        match side {
+            Side::White => Self::White,
+            Side::Black => Self::Black,
+        }
+    }
 }
 
 impl From<Color> for Side {

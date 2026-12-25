@@ -3,9 +3,17 @@
 mod cloud;
 use cloud::CloudEngine;
 pub use cloud::{CloudAnswer, CloudLookup, CloudVariation};
+mod guess;
+use guess::GuessEngine;
+pub use guess::{
+    GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest, GuessStep, GuessVerdict,
+};
 mod live;
 use live::LiveSlot;
 pub use live::{LiveAnalysis, LiveQuery};
+mod opponent;
+use opponent::OpponentSlot;
+pub use opponent::{EngineGameAction, EngineGameAnswer, NewEngineGame};
 mod review;
 use review::ReviewSlot;
 pub use review::{GameReview, ReviewAction};
@@ -47,6 +55,10 @@ pub enum AnalysisRequest {
         #[serde(with = "line_count")]
         #[ts(as = "u8")]
         line_count: LineCount,
+        /// Used by Start only. The revision at which the player asked what the opponent
+        /// threatens. The run follows the game as usual once the position changes.
+        #[ts(optional)]
+        threat: Option<usize>,
         /// The operation for this run.
         action: AnalysisAction,
     },
@@ -58,6 +70,22 @@ pub enum AnalysisRequest {
         game: usize,
         /// The operation for its run.
         action: ReviewAction,
+    },
+    /// Let the player guess the moves of an open game, which stays as it is.
+    GuessMove(GuessRequest),
+    /// Ask a registered engine at which strengths it can play.
+    EngineStrengths {
+        /// The registered program.
+        engine: PathBuf,
+    },
+    /// Begin a game against an engine on a new board.
+    PlayEngine(NewEngineGame),
+    /// Go on with the game against an engine on this board.
+    EngineGame {
+        /// The open game's number.
+        game: usize,
+        /// What the player does.
+        action: EngineGameAction,
     },
     /// Grade the moves of the current position for a piece in the player's hand.
     LiveAnalysis(LiveQuery),
@@ -128,6 +156,9 @@ enum AnalysisState {
     Searching {
         name: String,
         depth: Option<u32>,
+        /// Positions searched so far.
+        #[ts(type = "number | null")]
+        nodes: Option<u64>,
         #[ts(type = "number | null")]
         nodes_per_second: Option<u64>,
         /// Search threads the engine runs with, if it has such a setting.
@@ -150,6 +181,7 @@ impl AnalysisState {
         Self::Searching {
             name: snapshot.name,
             depth: snapshot.depth,
+            nodes: snapshot.nodes,
             nodes_per_second: snapshot.nodes_per_second,
             threads: snapshot.threads,
             hash: snapshot.hash,
@@ -170,6 +202,8 @@ impl AnalysisState {
 pub struct AnalysisLine {
     moves: Vec<String>,
     evaluation: String,
+    /// The results that the engine expects, in percent from White's side.
+    chances: Option<String>,
     notation: String,
     steps: Vec<LineStep>,
 }
@@ -196,7 +230,11 @@ impl LineStep {
 
 impl AnalysisLine {
     fn at(line: Line, root: &Chess) -> Option<Self> {
-        Self::replay(line.moves, line.score.for_white(root.turn()), root)
+        let chances = line.chances.map(|chances| chances.for_white(root.turn()));
+        Some(Self {
+            chances,
+            ..Self::replay(line.moves, line.score.for_white(root.turn()), root)?
+        })
     }
 
     fn replay(moves: Vec<String>, evaluation: String, root: &Chess) -> Option<Self> {
@@ -209,6 +247,7 @@ impl AnalysisLine {
         Some(Self {
             moves,
             evaluation,
+            chances: None,
             notation,
             steps,
         })
@@ -256,7 +295,9 @@ pub(super) struct BoardAnalysis {
     // Match the page's ten-tile limit. A slow handshake must not block a neighbouring search.
     tiles: [Mutex<TileAnalysis>; 10],
     review: ReviewSlot,
+    guesses: GuessEngine,
     live: LiveSlot,
+    opponent: OpponentSlot,
 }
 
 impl BoardAnalysis {
@@ -274,13 +315,33 @@ impl BoardAnalysis {
 #[derive(Default)]
 struct TileAnalysis {
     generation: usize,
+    /// The revision whose position is searched with the other side to move.
+    threat: Option<usize>,
     run: Option<Result<Engine, String>>,
 }
 
 impl TileAnalysis {
     fn stop(&mut self, generation: usize) {
         self.generation = generation;
+        self.threat = None;
         self.run = None;
+    }
+
+    /// What to search at this revision and the position that its lines start from. A side in
+    /// check cannot pass, so there the search stays with the game.
+    fn follow(
+        &self,
+        revision: usize,
+        command: EnginePosition,
+        position: &Chess,
+    ) -> (EnginePosition, Chess) {
+        if self.threat == Some(revision)
+            && let Ok(passed) = position.clone().swap_turn()
+        {
+            (EnginePosition::after(&passed, &[], &passed), passed)
+        } else {
+            (command, position.clone())
+        }
     }
 }
 
@@ -293,25 +354,34 @@ pub(super) fn close(board: &BoardAnalysis) {
         analysis.stop(usize::MAX);
     }
     board.review.close();
+    board.guesses.close();
     board.live.close();
+    board.opponent.close();
 }
 
 impl AnalysisRequest {
     /// Snapshot the editor before doing file or process work on a blocking thread.
     pub async fn answer(self, games: &SharedGames, directory: PathBuf) -> tauri::Result<Response> {
-        let (game, tile, generation, engine, action, line_count) = match self {
+        let (game, tile, generation, engine, threat, action, line_count) = match self {
             Self::Analysis {
                 game,
                 tile,
                 generation,
                 engine,
+                threat,
                 action,
                 line_count,
-            } => (game, tile, generation, engine, action, line_count),
+            } => (game, tile, generation, engine, threat, action, line_count),
             Self::AddEngineVariation(row) => return row.answer(games).await,
             Self::ReviewGame { game, action } => {
                 return review::answer(action, game, games, directory).await;
             }
+            Self::GuessMove(request) => return request.answer(games, directory).await,
+            Self::EngineStrengths { engine } => {
+                return opponent::strengths(engine, directory).await;
+            }
+            Self::PlayEngine(new) => return new.answer(games, directory).await,
+            Self::EngineGame { game, action } => return action.answer(game, games).await,
             Self::LiveAnalysis(query) => return query.answer(games, directory).await,
         };
         let target = games.games.lock().await.open_games.get(&game).map(|open| {
@@ -344,13 +414,15 @@ impl AnalysisRequest {
             match action {
                 AnalysisAction::Start if generation > analysis.generation => {
                     analysis.stop(generation);
+                    analysis.threat = threat;
+                    let (command, _) = analysis.follow(revision, command.clone(), &position);
                     analysis.run = Some(
                         program_to_start(&directory, engine.as_deref())
                             .and_then(|(path, values)| {
                                 Engine::start_with_options(
                                     &path,
                                     revision,
-                                    command.clone(),
+                                    command,
                                     line_count,
                                     values,
                                     Some(this_computer().share),
@@ -367,6 +439,7 @@ impl AnalysisRequest {
             if generation != analysis.generation {
                 return AnalysisState::Stopped;
             }
+            let (command, position) = analysis.follow(revision, command, &position);
             match &mut analysis.run {
                 None => AnalysisState::Stopped,
                 Some(Err(message)) => AnalysisState::Failed {
@@ -424,6 +497,8 @@ impl EngineVariation {
         };
         if moves.is_empty()
             || analysis.generation != self.generation
+            // The lines of a threat begin with a move of the other side.
+            || analysis.threat == Some(self.revision)
             || !engine
                 .snapshot()
                 .is_ok_and(|snapshot| snapshot.revision == self.revision)
@@ -563,6 +638,36 @@ mod tests {
         assert_eq!(count("uci")?, 2);
         assert_eq!(count("quit")?, 2);
         Ok(())
+    }
+
+    #[test]
+    fn a_threat_passes_the_move_only_at_its_revision_and_never_in_check() {
+        let position = |fen: &str| {
+            fen.parse::<Fen>()
+                .unwrap()
+                .into_position::<Chess>(shakmaty::CastlingMode::Standard)
+                .unwrap()
+        };
+        let game = || EnginePosition {
+            command: "position startpos moves e2e4".into(),
+            chess960: false,
+        };
+        let tile = TileAnalysis {
+            threat: Some(3),
+            ..TileAnalysis::default()
+        };
+        let after_e4 = position("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
+        let (search, root) = tile.follow(3, game(), &after_e4);
+        assert_eq!(
+            search.command,
+            "position fen rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"
+        );
+        assert_eq!(root.turn(), shakmaty::Color::White);
+        let (search, root) = tile.follow(4, game(), &after_e4);
+        assert_eq!(search.command, "position startpos moves e2e4");
+        assert_eq!(root, after_e4);
+        let in_check = position("4k3/8/8/8/8/8/4R3/4K3 b - - 0 1");
+        assert_eq!(tile.follow(3, game(), &in_check).1, in_check);
     }
 
     #[test]
