@@ -357,6 +357,9 @@ fn preview_access_needs_a_safe_origin_and_a_long_single_line_code() {
         "https://cloud.example.test/api",
         "https://cloud.example.test?next=1",
         "https://cloud.example.test#top",
+        "https://.",
+        "https://..",
+        "https://...:8443",
     ] {
         assert!(
             CloudAccess::preview(origin, CODE.as_bytes()).is_none(),
@@ -628,6 +631,42 @@ fn a_sign_in_opens_the_collections_of_its_own_account_only() {
         no_search(CloudRefusal::Expired)
     );
     assert_eq!(fixture.targets().len(), 2);
+}
+
+#[test]
+fn a_connection_begun_by_an_earlier_sign_in_opens_nothing() {
+    let (release, hold) = gate();
+    let asked = AtomicUsize::new(0);
+    let fixture = Fixture::serve(move |target| {
+        if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            hold();
+            return healthy(target);
+        }
+        reply(200, r#"{"id":"user_other","collections":[]}"#)
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    let (cloud, games) = (
+        CloudState::new(None, account.clone()),
+        SharedGames::default(),
+    );
+    let board = new_board(&games);
+    let own = CloudConnection::Connected {
+        collections: Vec::new(),
+    };
+    let late = thread::scope(|scope| {
+        let late = scope.spawn(|| cloud.connect());
+        fixture.wait_for("/api/me", 1);
+        account.sign_in_with("another-session-token-0123456789abcdefghijk");
+        assert_eq!(cloud.connect(), own);
+        drop(release);
+        late.join().unwrap()
+    });
+    assert_eq!(late, no_connection(CloudRefusal::Expired));
+    assert_eq!(
+        search(&cloud, &games, &board, "alpha", 1),
+        no_search(CloudRefusal::CollectionMissing)
+    );
+    assert_eq!(fixture.targets(), ["/api/me", "/api/me"]);
 }
 
 #[test]

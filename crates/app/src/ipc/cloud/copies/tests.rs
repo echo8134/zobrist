@@ -182,7 +182,7 @@ impl Host {
             host: self,
             cloud: CloudState::new(
                 CloudAccess::preview(&self.origin, CODE.as_bytes()),
-                ZobristAccount::sample(&self.origin, None),
+                ZobristAccount::disabled(),
             ),
             games: SharedGames::default(),
         }
