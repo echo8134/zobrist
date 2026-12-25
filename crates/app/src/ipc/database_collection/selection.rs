@@ -69,7 +69,7 @@ pub(super) fn read(
 }
 
 /// The games with these numbers in a collection or, with a version, in a PGN file.
-pub(super) fn chosen(
+pub(in crate::ipc) fn chosen(
     source: &Path,
     pgn_version: Option<&str>,
     numbers: &[NonZeroU64],

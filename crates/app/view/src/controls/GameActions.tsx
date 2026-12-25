@@ -1,9 +1,18 @@
 import { ChevronDown } from "lucide-react";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
+import { ReceivingBoards } from "../component";
+import type { InsertedGame } from "../generated/InsertedGame";
+import type { NotationMove } from "../generated/NotationMove";
 import { ask } from "../ipc";
 import page from "./DocumentPage.module.css";
 import type { GameAction } from "./GameRows";
-import { Menu, type MenuAction, type MenuGroup, type MenuPoint } from "./Menu";
+import {
+  Menu,
+  type MenuAction,
+  type MenuGroup,
+  type MenuPoint,
+  type Submenu,
+} from "./Menu";
 
 const { trigger } = page;
 
@@ -63,15 +72,66 @@ export async function runGameAction(
   return `Created a training collection with ${count}`;
 }
 
+function moveAt(
+  line: readonly NotationMove[],
+  place: readonly number[],
+): NotationMove | undefined {
+  for (const move of line) {
+    if (move.place.join() === place.join()) return move;
+    for (const variation of move.variations) {
+      const found = moveAt(variation, place);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Makes the menu entry that puts a whole game on one of the open boards. There is none without
+ * such a board. `run` shows what happened or why nothing did.
+ */
+export function useInsertEntry(run: (work: () => Promise<string>) => void) {
+  const boards = useContext(ReceivingBoards);
+  return (
+    source: Omit<InsertedGame, "game">,
+  ): MenuAction | Submenu | undefined => {
+    const entries = boards.map(({ id, draw, name }) => ({
+      name,
+      disabled: false,
+      run: () =>
+        run(async () => {
+          const { answer } = await ask({
+            type: "InsertGame",
+            game: id,
+            ...source,
+          });
+          if (answer.type === "Refused") throw new Error(answer.reason);
+          if (answer.type === "Present")
+            return `${name} already has all moves of this game`;
+          draw(answer.picture);
+          const move = moveAt(answer.picture.notation, answer.after);
+          return move
+            ? `Inserted after ${move.number}${move.side === "white" ? "." : "..."} ${move.text}`
+            : "Inserted at the start";
+        }),
+    }));
+    const [only] = entries;
+    if (only && entries.length === 1)
+      return { ...only, name: `Insert into ${only.name}` };
+    return only && { name: "Insert into", entries };
+  };
+}
+
 /** The button in the bar with everything that the menu of a selected game offers. */
 export function GameActions({
   entries,
   disabled,
 }: {
-  entries: readonly (MenuAction | MenuGroup)[];
+  entries: readonly (MenuAction | Submenu | MenuGroup)[];
   disabled: boolean;
 }) {
   const [menu, setMenu] = useState<MenuPoint>();
+  const [submenu, setSubmenu] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -85,6 +145,7 @@ export function GameActions({
         title="Actions for the selected games"
         onClick={(event) => {
           const { left, bottom } = event.currentTarget.getBoundingClientRect();
+          setSubmenu(null);
           setMenu({ x: left, y: bottom });
         }}
       >
@@ -94,7 +155,7 @@ export function GameActions({
       {menu && (
         <Menu
           name="Actions"
-          placement={{ point: menu }}
+          placement={{ point: menu, submenu, onSubmenu: setSubmenu }}
           entries={entries}
           onClose={(reason) => {
             setMenu(undefined);

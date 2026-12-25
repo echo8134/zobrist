@@ -892,6 +892,88 @@ describe("games in a collection", () => {
     });
   }).timeout(90_000);
 
+  it("inserts a whole game into the open board that the player chooses", async () => {
+    const source = join(directory, "Model.pgn");
+    writeFileSync(
+      source,
+      `[Event "Harbor Open"]
+[Date "1990.05.01"]
+[White "Ada"]
+[Black "Ben"]
+[Result "1-0"]
+
+1. e4 e5 {Solid.} 2. Nf3 1-0
+
+[White "Cora"]
+[Black "Dan"]
+[SetUp "1"]
+[FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"]
+[Result "*"]
+
+1. e4 *
+`,
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await app.$("header").$("aria/New board").click();
+      await play(app, "e2", "e4", "e4");
+      await play(app, "c7", "c5", "c5");
+      await app.$("nav").$("button=Files").click();
+      await importPgn(app, source, browse);
+      await expectSelectedCollection(app, browse);
+      await expectNumbers(app, [1, 2]);
+
+      const entry = (name: string, menu = "Game actions") =>
+        app
+          .$(`[role="menu"][aria-label="${menu}"]`)
+          .$(`[role="menuitem"][aria-label="${name}"]`);
+      const openMenu = (number: number) =>
+        nativeClick(
+          app,
+          app.$(table).$(`aria/Preview game ${number}`),
+          "right",
+        );
+      const status = app.$('main:not([hidden]) span[role="status"]');
+      await openMenu(1);
+      await entry("Insert into New game").click();
+      await expect(status).toHaveText("Inserted after 1. e4");
+      await expectSelectedCollection(app, browse);
+      await openMenu(1);
+      await entry("Insert into New game").click();
+      await expect(status).toHaveText(
+        "New game already has all moves of this game",
+      );
+      await openMenu(2);
+      await entry("Insert into New game").click();
+      await expect(app.$('main:not([hidden]) p[role="alert"]')).toHaveText(
+        "This game starts from another position and never reaches the one on the board.",
+      );
+
+      const board = (index: number) =>
+        app.$$("header [data-board-tab]")[index]?.click();
+      await board(0);
+      const notation = () => tile("Notation", app);
+      const citation = () =>
+        notation().$("span=Ada – Ben, Harbor Open 1990, 1-0");
+      await expect(notation().$("ol ol button")).toHaveText(/^e5/);
+      await expect(citation()).toBeDisplayed();
+      await boardAction("Undo", app).click();
+      await expect(notation().$("ol ol")).not.toExist();
+      await expect(citation()).not.toExist();
+
+      await app.$("header").$("aria/New board").click();
+      await documentTab(app, browse).click();
+      await expectNumbers(app, [1, 2]);
+      await openMenu(1);
+      await nativeClick(app, entry("Insert into"));
+      await entry("New game (2)", "Insert into").click();
+      await expect(status).toHaveText("Inserted at the start");
+      await board(1);
+      await expect(citation()).toBeDisplayed();
+      await expect(notation().$("ol ol")).not.toExist();
+    });
+  }).timeout(60_000);
+
   it("opens separate games in the background without losing the filtered list", async () => {
     await onSharedCollection(async (app, browse) => {
       await showFilters(app);
