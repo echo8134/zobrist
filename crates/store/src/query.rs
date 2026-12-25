@@ -207,6 +207,19 @@ impl GameQuery {
         }
     }
 
+    /// Where White, Black, the date or the event of a game puts it in this order, or nothing if
+    /// the order is by something else.
+    fn group(&self, texts: [&[u8]; 4]) -> Option<u16> {
+        let [white, black, date, event] = texts;
+        match self.sort {
+            GameColumn::Number | GameColumn::Result => None,
+            GameColumn::White => Some(name_group(white)),
+            GameColumn::Black => Some(name_group(black)),
+            GameColumn::Date => Some(date_group(date)),
+            GameColumn::Event => Some(name_group(event)),
+        }
+    }
+
     fn compare(&self, left: &PgnGameRow, right: &PgnGameRow) -> Ordering {
         let order = match self.sort {
             GameColumn::Number => left.number.cmp(&right.number),
