@@ -42,7 +42,7 @@ export const steps: readonly Step[] = [
   },
   {
     title: "The other pages",
-    text: "Settings changes the board, the pieces and the colors. Feedback is the place for problems and ideas. The button at the top left shows the names of the pages.",
+    text: "Settings changes the board, the pieces and the colors. User is where you sign out. Feedback is the place for problems and ideas. The button at the top left shows the names of the pages.",
     scene: "Files",
     target: 'nav[aria-label="Pages"]',
     only: ["Basics"],
