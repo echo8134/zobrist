@@ -358,7 +358,7 @@ export function Frame() {
         return true;
       },
       (error: unknown) => {
-        setProblem(`Cannot reopen your boards. ${String(error)}`);
+        setProblem(`Could not reopen your boards. ${String(error)}`);
         restoring.current = undefined;
         return false;
       },
@@ -425,7 +425,9 @@ export function Frame() {
           }
         }
       } catch (error) {
-        setProblem(`Cannot save your boards before quitting. ${String(error)}`);
+        setProblem(
+          `Could not save your boards before quitting. ${String(error)}`,
+        );
       }
       setWaiting(null);
       closing = undefined;

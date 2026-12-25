@@ -100,13 +100,13 @@ impl Task {
             | Self::ChessComImport
             | Self::EngineDownload
             | Self::TablebaseDownload => {
-                "A download is still running. zobrist closes when it finishes. Close again to stop it and quit."
+                "A download is still running. Zobrist closes when it finishes. Close again to stop it and quit."
             }
             Self::GameAnalysis => {
-                "An analysis is still running. zobrist closes when it finishes. Close again to stop it and quit."
+                "An analysis is still running. Zobrist closes when it finishes. Close again to stop it and quit."
             }
             Self::Pgn(_) | Self::Import => {
-                "An import is still running. zobrist closes when it finishes. Close again to stop it and quit."
+                "An import is still running. Zobrist closes when it finishes. Close again to stop it and quit."
             }
         }
     }

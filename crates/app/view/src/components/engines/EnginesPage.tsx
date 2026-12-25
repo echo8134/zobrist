@@ -414,7 +414,7 @@ export function EngineSetup({ busy }: { busy: boolean }) {
       <button
         type="button"
         className={install}
-        title="Copy a standalone program into zobrist"
+        title="Copy a standalone program into Zobrist"
         disabled={busy}
         onClick={() => change("Install")}
       >

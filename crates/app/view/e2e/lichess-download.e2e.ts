@@ -276,7 +276,7 @@ describe("downloading public games from My games", () => {
             await window.close();
             await expect(
               app.$(
-                "p=A download is still running. zobrist closes when it finishes. Close again to stop it and quit.",
+                "p=A download is still running. Zobrist closes when it finishes. Close again to stop it and quit.",
               ),
             ).toBeDisplayed();
             const started = performance.now();

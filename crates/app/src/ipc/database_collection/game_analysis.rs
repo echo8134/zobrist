@@ -1042,7 +1042,7 @@ done
         let (analysis, ()) = club.during_second_game(&[1, 2], || {
             assert_eq!(
                 json!(club.games.prepare_to_close(false))["message"],
-                "An analysis is still running. zobrist closes when it finishes. Close again to stop it and quit."
+                "An analysis is still running. Zobrist closes when it finishes. Close again to stop it and quit."
             );
             club.games.prepare_to_close(true);
         })?;

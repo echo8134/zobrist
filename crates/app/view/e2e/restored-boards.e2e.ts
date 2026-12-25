@@ -635,7 +635,7 @@ describe("boards after quitting and starting zobrist", function () {
       );
       expect(await app.closeWindow()).toEqual(["main"]);
       await expect(app.$('[role="alert"]')).toHaveText(
-        expect.stringContaining("Cannot save your boards before quitting."),
+        expect.stringContaining("Could not save your boards before quitting."),
       );
       await addComment(app);
       rmdirSync(blocked);
