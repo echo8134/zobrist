@@ -6,8 +6,12 @@
 mod host;
 
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::{fs, io, path::Path};
 
 use clap::Parser;
+#[cfg(unix)]
+use tokio::net::UnixListener;
 
 #[derive(Parser)]
 #[command(about = "Run a chess engine for a zobrist server on this computer")]
@@ -29,7 +33,7 @@ struct Arguments {
 
 #[cfg(unix)]
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> std::io::Result<()> {
+async fn main() -> io::Result<()> {
     use std::collections::BTreeMap;
 
     let arguments = Arguments::parse();
@@ -40,8 +44,29 @@ async fn main() -> std::io::Result<()> {
             ("Hash".to_owned(), arguments.hash.to_string()),
         ]),
     )?;
-    let listener = tokio::net::UnixListener::bind(arguments.socket)?;
+    let listener = listen(&arguments.socket)?;
     axum::serve(listener, host::router(host)).await
+}
+
+/// Creates the socket, also in the place of one that a killed program left behind.
+#[cfg(unix)]
+fn listen(path: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::FileTypeExt as _;
+    use std::os::unix::net::UnixStream;
+
+    let abandoned = || {
+        let socket = fs::symlink_metadata(path).is_ok_and(|file| file.file_type().is_socket());
+        socket
+            && UnixStream::connect(path)
+                .is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused)
+    };
+    match UnixListener::bind(path) {
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse && abandoned() => {
+            fs::remove_file(path)?;
+            UnixListener::bind(path)
+        }
+        result => result,
+    }
 }
 
 #[cfg(not(unix))]
