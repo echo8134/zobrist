@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { TrainingNews, TrainingResult } from "./api";
-import { trainingResults, waitingResults } from "./training";
+import { forgetResults, trainingResults, waitingResults } from "./training";
 
 /** Collects what Rust would count. */
 class BrowserResults {
@@ -277,4 +277,13 @@ test("many results behind a slow answer go out together", async () => {
   await training.sync();
   const sent = api.syncTraining.mock.calls.map(([, entries]) => entries.length);
   expect(sent.slice(0, 2)).toEqual([0, 3]);
+});
+
+test("a deleted account leaves nothing here, and other accounts keep theirs", () => {
+  const kept = storage();
+  waitingResults("ada", kept).add(first);
+  kept.setItem(`zobrist.training.ada.${second.id}`, '{"at":');
+  waitingResults("ben", kept).add(third);
+  forgetResults("ada", kept);
+  expect(Object.keys(kept)).toEqual([`zobrist.training.ben.${third.id}`]);
 });
