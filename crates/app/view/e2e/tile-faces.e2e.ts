@@ -650,7 +650,7 @@ describe("the faces in their tiles", function () {
     for (const name of ["Database", "Database 2"]) {
       await expect(tile(name, app).$("p")).toBeDisplayed();
       await expect(tile(name, app).$("p")).toHaveText(
-        "Add a collection or import a PGN in Files.",
+        "Add a database or import a PGN in Files.",
       );
     }
   });

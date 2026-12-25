@@ -227,7 +227,7 @@ test("the unified picker and a listed PGN open independent documents, refreshed 
   expect(renderPage()).toContain("First.pgn");
   expect(renderPage()).toContain("Next.pgn");
   expect(renderPage()).not.toContain("PGN games");
-  expect(renderPage()).not.toContain("Search collection");
+  expect(renderPage()).not.toContain("Search files");
   expect(renderPage(first.path)).toContain("Club 10");
   expect(renderPage(next.path)).toContain("This PGN is empty");
   vi.mocked(ask).mockResolvedValueOnce({

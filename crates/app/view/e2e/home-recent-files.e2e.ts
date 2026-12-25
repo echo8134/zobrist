@@ -220,7 +220,7 @@ describe("recent PGN files in Files", () => {
       ]);
       await app.$("nav").$("aria/Files").click();
       await app
-        .$(`section[aria-label="Collection"] button[title="${league}"]`)
+        .$(`section[aria-label="Files and folders"] button[title="${league}"]`)
         .click();
       await expect(selection(app).$(`p=${league}`)).toBeDisplayed();
       await expect(selection(app).$("td=Lea")).toBeDisplayed();

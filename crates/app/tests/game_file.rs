@@ -998,7 +998,7 @@ fn refuses_invalid_comparison_sources_and_out_of_range_opening_plies() -> io::Re
         )?;
         assert_eq!(
             refusal["answer"],
-            json!({"type":"Refused","reason":"Choose distinct collections to compare."})
+            json!({"type":"Refused","reason":"Choose distinct databases to compare."})
         );
     }
     let open = ask(

@@ -14,7 +14,7 @@ import { removeFolder } from "./remove-folder";
 
 export const root = fileURLToPath(new URL("../../../../", import.meta.url));
 export const fixture = join(root, "crates/cli/tests/fixtures/browse.pgn");
-export const table = 'main:not([hidden]) table[aria-label="Collection games"]';
+export const table = 'main:not([hidden]) table[aria-label="Database games"]';
 
 export async function expectNumbers(
   app: WebdriverIO.Browser,

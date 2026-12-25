@@ -73,7 +73,7 @@ describe("dropping files on the window", () => {
       const selection = () =>
         app.$('main:not([hidden]) section[aria-label="Selection"]');
       const collection = () =>
-        app.$('main:not([hidden]) section[aria-label="Collection"]');
+        app.$('main:not([hidden]) section[aria-label="Files and folders"]');
       const status = () => collection().$('[role="status"]');
       const tab = () => app.$('header [role="tab"][data-board-tab]');
       const move = () =>
@@ -233,7 +233,7 @@ describe("dropping files on the window", () => {
       }
       await app.$("nav").$("aria/Files").click();
       const clubEntry = await app
-        .$('section[aria-label="Collection"]')
+        .$('section[aria-label="Files and folders"]')
         .$(`button[title="${club}"]`);
       // Deliver both actions in one turn, before the window can receive the read's answer.
       await app.execute(
@@ -246,7 +246,7 @@ describe("dropping files on the window", () => {
       );
       await expect(
         app.$(
-          'main:not([hidden]) section[aria-label="Collection"] [role="status"]',
+          'main:not([hidden]) section[aria-label="Files and folders"] [role="status"]',
         ),
       ).toHaveText("Drop one PGN file at a time.");
       await documentTab(app, club).click();

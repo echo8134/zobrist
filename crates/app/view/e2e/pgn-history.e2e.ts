@@ -154,7 +154,7 @@ describe("earlier PGN states", function () {
     writeFileSync(path, damaged);
     await visitPage(work, "Files", async (session) => {
       await session
-        .$(`section[aria-label="Collection"] button[title="${path}"]`)
+        .$(`section[aria-label="Files and folders"] button[title="${path}"]`)
         .click();
       await showHistory(session, path);
       await checkStateNumbers(session, [1]);
@@ -398,7 +398,7 @@ describe("earlier PGN states", function () {
       await expect(history(session).$("p=No earlier states.")).toBeDisplayed();
       await session.$("nav").$("aria/Files").click();
       await session
-        .$('section[aria-label="Collection"]')
+        .$('section[aria-label="Files and folders"]')
         .$(`button[title="${club}"]`)
         .click();
       await expect(
