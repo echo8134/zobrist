@@ -1,0 +1,153 @@
+import { useState } from "react";
+import { searchText } from "../controls/searchText";
+import { clock, enteredLimit, Limit, Person, SHOWN } from "./Accounts";
+import type { Account, AccountDecision, Register } from "./api";
+
+const states = { waiting: "Waiting", active: "Approved", blocked: "Blocked" };
+const methods = { google: "Google", email: "Email" };
+
+export type SignUpFilter = { state: Account["state"] | "all"; term: string };
+
+/** Everybody who signed up, the newest first. */
+export function SignUps({
+  register,
+  busy,
+  decide,
+  initial = { state: "waiting", term: "" },
+}: {
+  register: Register;
+  busy: boolean;
+  decide: (account: Account, decision: AccountDecision) => void;
+  initial?: SignUpFilter;
+}) {
+  const [{ state, term }, setFilter] = useState(initial);
+  const signUps = register.accounts.filter(
+    (account) => account.signedUp || account.state === "waiting",
+  );
+  const wanted = searchText(term.trim());
+  const matches = signUps
+    .filter(
+      (account) =>
+        (state === "all" || account.state === state) &&
+        [account.name, account.email ?? account.id].some((shown) =>
+          searchText(shown).includes(wanted),
+        ),
+    )
+    .toSorted(
+      (a, b) =>
+        (b.signedUp?.time ?? 0) - (a.signedUp?.time ?? 0) ||
+        a.id.localeCompare(b.id),
+    );
+  return (
+    <>
+      <search className="filters">
+        <select
+          aria-label="State"
+          value={state}
+          onChange={(event) =>
+            setFilter({
+              state: event.target.value as SignUpFilter["state"],
+              term,
+            })
+          }
+        >
+          {Object.entries(states).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+          <option value="all">All sign-ups</option>
+        </select>
+        <input
+          type="search"
+          aria-label="Search sign-ups"
+          placeholder="Search sign-ups"
+          autoComplete="off"
+          value={term}
+          onChange={(event) => setFilter({ state, term: event.target.value })}
+        />
+      </search>
+      <p className="notice" role="status">
+        {signUps.length === 0
+          ? "Nobody has signed up yet."
+          : `${Math.min(matches.length, SHOWN)} of ${matches.length > SHOWN ? `${matches.length.toLocaleString("en")} matches` : signUps.length} shown`}
+      </p>
+      <ul className="accounts">
+        {matches.slice(0, SHOWN).map((account) => (
+          <SignUp
+            // A new answer of the server replaces what was typed.
+            key={`${account.id} ${account.state}`}
+            account={account}
+            suggestion={register.accountBytes}
+            busy={busy}
+            decide={(decision) => decide(account, decision)}
+          />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function SignUp({
+  account,
+  suggestion,
+  busy,
+  decide,
+}: {
+  account: Account;
+  suggestion: number;
+  busy: boolean;
+  decide: (decision: AccountDecision) => void;
+}) {
+  const { signedUp, state } = account;
+  return (
+    <li>
+      <Person account={account} />
+      <span className="state" data-state={state}>
+        {states[state]}
+      </span>
+      <span className="contact">
+        {signedUp ? (
+          <>
+            <time dateTime={new Date(signedUp.time * 1000).toISOString()}>
+              {clock.format(signedUp.time * 1000)}
+            </time>
+            , {methods[signedUp.method]}
+          </>
+        ) : (
+          "Date unknown"
+        )}
+      </span>
+      {state !== "active" && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            decide({
+              state: "active",
+              storageBytes: enteredLimit(event.currentTarget),
+            });
+          }}
+        >
+          <Limit
+            // A declined account has no storage of its own yet.
+            bytes={(state === "blocked" && account.storageBytes) || suggestion}
+            busy={busy}
+          />
+          <button type="submit" className="primary decision" disabled={busy}>
+            Approve
+          </button>
+          {state === "waiting" && (
+            <button
+              type="button"
+              className="actionButton decision"
+              disabled={busy}
+              onClick={() => decide({ state: "blocked", storageBytes: 0 })}
+            >
+              Decline
+            </button>
+          )}
+        </form>
+      )}
+    </li>
+  );
+}

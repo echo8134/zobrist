@@ -1,12 +1,13 @@
 import { ChevronDown } from "lucide-react";
 import {
   type ReactNode,
+  use,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { isSaveKey } from "../component";
+import { Answered, isSaveKey } from "../component";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { EditableTag } from "../generated/EditableTag";
 import type { GamePicture } from "../generated/GamePicture";
@@ -96,6 +97,7 @@ export function GameDataForm({
   onSave,
   onClose,
 }: Props) {
+  const answered = use(Answered);
   const resultId = useId();
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -248,22 +250,27 @@ export function GameDataForm({
               />
             </div>
             <div className={pickers}>
-              <button
-                type="button"
-                className="actionButton"
-                disabled={busy}
-                onClick={() => void choose("File")}
-              >
-                Existing PGN…
-              </button>
-              <button
-                type="button"
-                className="actionButton"
-                disabled={busy}
-                onClick={() => void choose("New")}
-              >
-                New PGN…
-              </button>
+              {answered("PickPgnPath") && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="actionButton"
+                    disabled={busy}
+                    onClick={() => void choose("File")}
+                  >
+                    Existing PGN…
+                  </button>
+                  <button
+                    type="button"
+                    className="actionButton"
+                    disabled={busy}
+                    onClick={() => void choose("New")}
+                  >
+                    New PGN…
+                  </button>
+                </>
+              )}
               {entries.length > 0 && (
                 <div className={choice}>
                   <select
