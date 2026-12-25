@@ -1,6 +1,7 @@
-import { type ComponentProps, useEffect, useState } from "react";
+import { type ComponentProps, use, useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard, Site } from "../component";
+import { RecordActivity } from "../controls/activityEvents";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
 import { Phone } from "../phone/Phone";
@@ -9,6 +10,10 @@ import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
+import { cloudAccountChanged } from "./cloudAccount";
+import { cloudAnswers } from "./cloudAnswers";
+import { engineAnswers } from "./engineAnswers";
+import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
 import { usePhoneView } from "./phone";
 import { takeSentGame } from "./sentGame";
@@ -49,9 +54,11 @@ export default function AppFrame({
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
   const phone = usePhoneView();
+  const record = use(RecordActivity);
   useEffect(() => {
     let left = false;
     let stop = () => {};
+    const signedOut = new AbortController();
     async function begin() {
       const { games, keeper } = await openBoards();
       if (left) return;
@@ -62,7 +69,27 @@ export default function AppFrame({
       const refused = sent && (await openSent(sent));
       if (left) return;
       if (refused) setProblem(refused);
-      stop = answerWhileSignedIn({ ...start, ...games.answers, ...answers });
+      const engine = engineAnswers(games);
+      const leave = answerWhileSignedIn({
+        ...start,
+        ...games.answers,
+        ...engine.answers,
+        ...cloudAnswers({
+          api,
+          boards: games,
+          signedOut: signedOut.signal,
+          searched: (found) =>
+            record({ kind: "searched", place: "position", found }),
+        }),
+        ...filesAnswers(api, account),
+        ...answers,
+      });
+      stop = () => {
+        leave();
+        signedOut.abort();
+        engine.stop();
+      };
+      cloudAccountChanged();
       setReady(true);
     }
     begin().catch(() =>
@@ -72,7 +99,7 @@ export default function AppFrame({
       left = true;
       stop();
     };
-  }, [api, account]);
+  }, [api, account, record]);
 
   return (
     <div className="desktop appFrame">

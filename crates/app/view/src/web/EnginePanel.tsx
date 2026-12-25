@@ -37,13 +37,13 @@ export function EnginePanel({ pgn, place }: EnginePlace) {
     picture &&
     !ending &&
     searchMeasurements({
-      depth: picture.depth ?? null,
+      depth: picture.depth,
       nodes: null,
-      nodesPerSecond: picture.nodesPerSecond ?? null,
+      nodesPerSecond: picture.nodes_per_second,
       threads: null,
     });
-  const lineCount = picture?.lineCount ?? askedLines;
-  const maximumLines = picture?.maximumLines ?? 5;
+  const lineCount = picture?.line_count ?? askedLines;
+  const maximumLines = picture?.maximum_lines ?? 5;
   return (
     <section className={panel} aria-label="Engine analysis">
       <header>
