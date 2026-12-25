@@ -82,6 +82,7 @@ type Part = ReactElement<{
   onPointerDown?: (event: object) => void;
   onPointerMove?: (event: object) => void;
   onPointerLeave?: () => void;
+  onContextMenu?: (event: object) => void;
   "data-square"?: string;
   "data-piece"?: string;
   "data-leaving"?: boolean;
@@ -369,6 +370,20 @@ describe.each([
     click("e5");
     show(afterE4, [e5], marks);
     expect(marked()).toEqual([]);
+  });
+
+  test("a right click on a board without a menu keeps the menu of the browser away", () => {
+    show(start);
+    const preventDefault = vi.fn();
+    const event = {
+      button: 2,
+      ...middleOf("e2"),
+      preventDefault,
+      stopPropagation: nothing,
+    };
+    if (own) for (const { props } of shown) props.onContextMenu?.(event);
+    else ground.all("CG-BOARD")[0]?.hear("contextmenu", event);
+    expect(preventDefault).toHaveBeenCalled();
   });
 
   test("moves that are dropped go back on the board", () => {

@@ -361,8 +361,9 @@ export function OwnBoard({
             event.stopPropagation();
             return;
           }
-          if (!offersMenu || event.button !== 2) return;
+          if (event.button !== 2) return;
           event.preventDefault();
+          if (!offersMenu) return;
           event.stopPropagation();
           setMenu({ picture, point: { x: event.clientX, y: event.clientY } });
         }}
