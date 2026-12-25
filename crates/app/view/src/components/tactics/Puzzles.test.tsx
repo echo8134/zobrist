@@ -20,10 +20,8 @@ const puzzle: Puzzle = {
 
 function lines(element: React.ReactElement) {
   return renderToStaticMarkup(element)
-    .replace(/<\/(h2|p)>/g, "\n")
-    .replace(/<[^>]+>/g, "")
-    .trim()
-    .split("\n");
+    .split(/<[^>]+>/)
+    .filter((text) => text !== "");
 }
 const task = (verdict?: { answer: PuzzleAnswer; found: boolean }) =>
   lines(<PuzzleTask puzzle={puzzle} verdict={verdict} />);
