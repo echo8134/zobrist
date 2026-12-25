@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
-import { Answered, ExerciseBoard, PreviewBoard } from "../component";
+import { Answered, ExerciseBoard, PreviewBoard, Site } from "../component";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
 import styles from "./AppFrame.module.css";
@@ -37,9 +37,11 @@ async function openSent({ pgn }: Draft) {
 export default function AppFrame({
   api,
   account,
+  site,
 }: {
   api: Client;
   account: string;
+  site: ComponentProps<typeof Site>["value"];
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
@@ -80,11 +82,13 @@ export default function AppFrame({
       )}
       {ready && (
         <Answered value={answered}>
-          <PreviewBoard value={ReadOnlyBoard}>
-            <ExerciseBoard value={MoveBoard}>
-              <Frame />
-            </ExerciseBoard>
-          </PreviewBoard>
+          <Site value={site}>
+            <PreviewBoard value={ReadOnlyBoard}>
+              <ExerciseBoard value={MoveBoard}>
+                <Frame />
+              </ExerciseBoard>
+            </PreviewBoard>
+          </Site>
         </Answered>
       )}
     </div>

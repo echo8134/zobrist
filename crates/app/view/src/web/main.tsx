@@ -34,6 +34,7 @@ import {
   openSession,
   type Session,
 } from "./Login";
+import { sitePages, UserPage } from "./pages";
 import { References } from "./References";
 import { keepSentGame, takeSentGame } from "./sentGame";
 import { startWebTheme } from "./theme";
@@ -306,13 +307,46 @@ function Workspace({
       }}
     />
   );
+  const privacy = answer !== undefined && (
+    <ActivitySettings
+      answer={answer}
+      unsaved={unsaved}
+      change={activity.change}
+      forget={activity.forget}
+    />
+  );
   if (frameRequested)
     return (
       <RecordActivity value={activity.record}>
         {question}
         {offline}
         <div hidden={status !== "ready"}>
-          <AppFrame api={api} account={user.id} />
+          <AppFrame
+            key={generation}
+            api={api}
+            account={user.id}
+            site={sitePages({
+              user: (
+                <UserPage
+                  api={api}
+                  user={user}
+                  signOut={signOut}
+                  reopen={() => setGeneration(generation + 1)}
+                />
+              ),
+              feedback: (
+                <FeedbackForm
+                  api={api}
+                  draft={feedback}
+                  setDraft={setFeedback}
+                />
+              ),
+              administration: user.administrator && (
+                <Administration api={api} />
+              ),
+              privacy,
+            })}
+          />
         </div>
       </RecordActivity>
     );
@@ -368,16 +402,7 @@ function Workspace({
             <FeedbackForm api={api} draft={feedback} setDraft={setFeedback} />
           }
           administration={user.administrator && <Administration api={api} />}
-          privacy={
-            answer !== undefined && (
-              <ActivitySettings
-                answer={answer}
-                unsaved={unsaved}
-                change={activity.change}
-                forget={activity.forget}
-              />
-            )
-          }
+          privacy={privacy}
           collections={collections}
           cloud={(panel) => (
             <References

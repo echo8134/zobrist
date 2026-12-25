@@ -1,0 +1,18 @@
+.plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--user-caption-gap) var(--user-row-gap);
+  margin-top: var(--user-caption-gap);
+  color: var(--version-line-color);
+}
+
+.licenses h2 {
+  margin: 0;
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.licenses a {
+  color: var(--analysis-accent);
+}
