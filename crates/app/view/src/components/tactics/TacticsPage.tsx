@@ -190,6 +190,7 @@ function Contents({
   const [players, setPlayers] = useState<string[]>();
   const [player, choose] = useState<string | null>(null);
   const [startsWithPuzzle, setStartsWithPuzzle] = useState(false);
+  const [allPuzzles, showAllPuzzles] = useState(false);
   const [problem, report] = useState<string>();
 
   const receive = useEffectEvent((names: string[], owner: string | null) => {
@@ -237,6 +238,20 @@ function Contents({
             </select>
           </label>
         )}
+        {players && solving === "puzzles" && (
+          <label>
+            Show
+            <select
+              value={allPuzzles ? "all" : "left"}
+              onChange={({ target: { value } }) =>
+                showAllPuzzles(value === "all")
+              }
+            >
+              <option value="left">Left to solve</option>
+              <option value="all">All puzzles</option>
+            </select>
+          </label>
+        )}
         {players && solving === "mistakes" && (
           <label>
             Mistakes by
@@ -254,7 +269,13 @@ function Contents({
       </div>
       {problem && <p role="alert">{problem}</p>}
       {players && solving === "puzzles" && (
-        <Puzzles path={path} app={app} active={active} />
+        <Puzzles
+          key={String(allPuzzles)}
+          path={path}
+          all={allPuzzles}
+          app={app}
+          active={active}
+        />
       )}
       {players && solving === "mistakes" && (
         <Exercises
@@ -294,7 +315,7 @@ function Exercises({
       waiting={(from) =>
         `Looking for mistakes from game ${from.toLocaleString("en")} on…`
       }
-      none={<NoMistakes player={player} />}
+      none={() => <NoMistakes player={player} />}
     >
       {({ shown, next, pager }) => (
         <OneExercise
