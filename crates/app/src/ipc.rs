@@ -96,14 +96,14 @@ use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, GameBuilder};
 
-use zobrist_board::{
-    BoardShapes, CurrentPlace, EditorPicture, LegalMove, MoveSquares, NotationMove, Side, Tag,
-    comment_texts, first_game, pgn_text, square, start_position,
-};
 pub use zobrist_board::{
     DatabaseGame, Diagram, EditableTag, GameResult, MoveAction, MoveEdit, MoveSymbol,
     PositionDraft, PositionFields, PositionInput, PositionSymbol, PreviewPosition, Promotion,
     ShapeEdit,
+};
+use zobrist_board::{
+    EditorPicture, LegalMove, MoveSquares, Side, comment_texts, first_game, pgn_text, square,
+    start_position,
 };
 
 mod cloud;
