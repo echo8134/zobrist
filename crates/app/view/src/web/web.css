@@ -446,14 +446,14 @@ select {
 
 .notice,
 .game .moves,
-details,
+details:where(:not(.appFrame *)),
 .empty {
   padding: var(--tile-text-margin);
 }
 .notice,
 .empty,
 .draft label,
-summary {
+summary:where(:not(.appFrame *)) {
   color: var(--muted);
 }
 .notice,
@@ -461,7 +461,7 @@ pre,
 [role="alert"] {
   overflow-wrap: anywhere;
 }
-[role="alert"] {
+[role="alert"]:where(:not(.appFrame *)) {
   color: var(--refusal-color);
 }
 .game .notice {
@@ -486,7 +486,7 @@ pre,
   min-height: var(--entry-height);
   font-size: var(--analysis-heading-size);
 }
-details {
+details:where(:not(.appFrame *)) {
   border-top: var(--rule);
 }
 pre {
