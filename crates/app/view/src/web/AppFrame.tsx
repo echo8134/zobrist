@@ -43,7 +43,7 @@ export default function AppFrame() {
   }, []);
 
   return (
-    <div className="desktop">
+    <div className="desktop appFrame">
       {problem && (
         <p className={problemLine} role="alert">
           {problem}{" "}
