@@ -180,6 +180,41 @@ test("a reload brings back every open game in its order, without asking the serv
   expect(analyses).not.toHaveBeenCalled();
 });
 
+test("a game that arrives with the sign-in lies in front of the kept ones and stays there", async () => {
+  const { page } = browser();
+  const first = await page("one");
+  signIn(await first.keeper.signIn(api, "ann"));
+  first.games.open(fresh("Ann-Bob 1. e4"));
+  first.games.open(fresh("Cid-Dan 1. d4"));
+  await checkpoint([1, 2], 1);
+  first.close();
+
+  const second = await page("one");
+  const answers = await second.keeper.signIn(api, "ann");
+  const { opened } = await second.games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text: pgn("Eve-Fay 1. c4"),
+  });
+  await second.keeper.select(opened?.game ?? 0);
+  signIn(answers);
+  const inFront = {
+    boards: [
+      { game: 1, picture: { unsaved: true } },
+      { game: 2, picture: { unsaved: true } },
+      { game: 3, picture: { unsaved: false } },
+    ],
+    selected: 3,
+  };
+  expect(await restore()).toMatchObject(inFront);
+  second.close();
+
+  // A reload before the player does anything.
+  const third = await page("one");
+  signIn(await third.keeper.signIn(api, "ann"));
+  expect(await restore()).toMatchObject(inFront);
+  expect(third.games.text(3)?.pgn).toBe(pgn("Eve-Fay 1. c4"));
+});
+
 test("leaving takes the comment that is still being typed", async () => {
   const { page, records } = browser();
   const { games, keeper } = await page("one");
