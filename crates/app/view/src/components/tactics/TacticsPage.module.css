@@ -28,6 +28,8 @@
 }
 .packages {
   max-width: var(--user-content-width);
+}
+.packages ul {
   margin: var(--list-gap-above) 0;
   padding: 0;
   border-top: 1px solid var(--list-line-color);
@@ -51,7 +53,4 @@
   flex: 1 1 150px;
   color: var(--analysis-muted);
   font-variant-numeric: tabular-nums;
-}
-.source {
-  color: var(--analysis-muted);
 }

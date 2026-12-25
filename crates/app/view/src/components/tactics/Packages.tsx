@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useState,
 } from "react";
@@ -19,7 +20,7 @@ import { type PuzzleSource, Puzzles } from "./Puzzles";
 import styles from "./TacticsPage.module.css";
 
 const { page } = exercisePage;
-const { packages: list, size, source: sourceLine } = styles;
+const { game, packages: packageList, size } = styles;
 
 /** The ratings of a package, with its part where the range has several. */
 export function ratings({
@@ -106,6 +107,8 @@ export function usePackages(active: boolean) {
     problem,
     download: (id: string) => void follow(startDownload(id)),
     remove: (id: string) => change(ask({ type: "RemovePuzzlePackage", id })),
+    /** Tells why a package did not open. A damaged one is no longer among the downloaded ones. */
+    refuse: (cause: unknown) => void change(Promise.reject(cause)),
   };
 }
 
@@ -124,13 +127,13 @@ export function PackageList({
   solve: (id: string) => void;
 }) {
   return (
-    <section aria-label="Ready-made puzzles">
+    <section className={packageList} aria-label="Ready-made puzzles">
       <h2>Ready-made puzzles</h2>
       <p>
-        Download puzzles of your strength. A puzzle that you solve comes back
-        after some days, and one that you miss comes back sooner.
+        Choose puzzles by their rating on Lichess. One that you solve comes back
+        after some days, and one that you miss stays in the list.
       </p>
-      <ul className={list}>
+      <ul>
         {offered(packages).map((offer) => {
           const { id, puzzles, bytes, downloaded } = offer;
           const name = ratings(offer);
@@ -187,7 +190,7 @@ export function PackageList({
           );
         })}
       </ul>
-      <p className={sourceLine}>
+      <p className={game}>
         The puzzles and their ratings come from the open database of Lichess
         (CC0).
       </p>
@@ -225,11 +228,14 @@ export function PackageContents({
   opened,
   app,
   active,
+  refuse,
   children,
 }: {
   opened: PuzzlePackage;
   app: PageApp;
   active: boolean;
+  /** Hears why the package did not open. */
+  refuse: (cause: unknown) => void;
   children: ReactNode;
 }) {
   const { id, puzzles } = opened;
@@ -239,6 +245,10 @@ export function PackageContents({
   const [problem, report] = useState<string>();
   // A new list of the packages has new objects for the same package.
   const source = useMemo(() => packagePuzzles(id, puzzles), [id, puzzles]);
+  const refused = useEffectEvent((cause: unknown) => {
+    report(errorText(cause));
+    refuse(cause);
+  });
   useEffect(() => {
     let current = true;
     ask({ type: "OpenPuzzlePackage", id }).then(
@@ -246,7 +256,7 @@ export function PackageContents({
         if (current) setStarts(starts);
       },
       (cause) => {
-        if (current) report(errorText(cause));
+        if (current) refused(cause);
       },
     );
     return () => {

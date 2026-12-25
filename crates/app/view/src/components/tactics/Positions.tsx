@@ -136,7 +136,7 @@ export function Positions<Position extends { number: number }>({
                 setNext(start);
               }
             : undefined,
-        leftOut: Math.max(0, seen - found.length - known.count),
+        leftOut: Math.max(0, seen + 1 - start - found.length - known.count),
         pager: (
           <nav className={pager} aria-label="Positions">
             <IconButton

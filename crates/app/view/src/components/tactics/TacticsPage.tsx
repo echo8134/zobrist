@@ -88,7 +88,8 @@ export function TacticsPage({
   const [databases, setDatabases] = useState<
     { path: string; name: string }[] | string
   >();
-  const { packages, loading, problem, download, remove } = usePackages(active);
+  const { packages, loading, problem, download, remove, refuse } =
+    usePackages(active);
   const [path, setPath] = useState("");
   const [packageId, setPackageId] = useState("");
   const [kind, setKind] = useState<Kind>();
@@ -164,6 +165,7 @@ export function TacticsPage({
         opened={opened}
         app={app}
         active={active}
+        refuse={refuse}
       >
         {open}
         <h2 className={title}>Puzzles {ratings(opened)}</h2>
