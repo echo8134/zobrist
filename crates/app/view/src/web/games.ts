@@ -1,22 +1,10 @@
 import type { DesktopRequest } from "../generated/DesktopRequest";
-import type { GameFile } from "../generated/GameFile";
 import type { GamePicture } from "../generated/GamePicture";
 import type { OpenedGame } from "../generated/OpenedGame";
 import type { VariationAnswer } from "../generated/VariationAnswer";
 import type { Answers } from "./answers";
 import type { BrowserGame } from "./rust/zobrist_browser";
-
-/** A game as the server has it. The PGN comes from the same writer as that of the open game. */
-export type Held = { file: GameFile; pgn: string };
-
-/** An open game as text, enough to open it again. */
-export type GameText = {
-  pgn: string;
-  place: number[];
-  held: Held | null;
-  /** The PGN of the game that this one is a copy of, until the player saves it. */
-  copyOf: string | null;
-};
+import { analysisPath, type GameText, type Held } from "./saving";
 
 type OpenGame = {
   rust: BrowserGame;
@@ -55,7 +43,7 @@ function draw(rust: BrowserGame, text: GameText): GamePicture {
     ...JSON.parse(rust.picture()),
     tablebaseUnavailableReason: null,
     ...(text.copyOf !== null && { canSaveCopy: true }),
-    file: text.held?.file ?? null,
+    file: text.held && { path: analysisPath(text.held), number: 1 },
     unsaved: text.pgn !== (text.held?.pgn ?? text.copyOf ?? newGame),
   };
 }

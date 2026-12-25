@@ -204,6 +204,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
   const { pages, open: openPage, back, toBoard } = usePages();
   const answered = use(Answered);
   const saves = inBrowser && answered("SaveGameAs");
+  const lists = inBrowser && answered("GetFileCollection");
   const databases = useDatabases(() => openPage("Databases"));
   const cloud = useCloud();
   const [asked, setAsked] = useState<Asked>();
@@ -423,7 +424,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
                 : undefined
             }
             openFiles={
-              saves || shown.tabs.length > 1
+              lists || shown.tabs.length > 1
                 ? () => openPage("Files")
                 : undefined
             }
@@ -450,7 +451,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       {shownPage === "Files" && (
         <FileList
           shown={shown}
-          saved={saves}
+          saved={lists}
           back={back}
           show={showGame}
           open={openFile}
