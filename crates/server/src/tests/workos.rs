@@ -319,7 +319,7 @@ async fn sign_in_never_uses_a_matching_name_or_email_to_select_a_profile() {
         profile,
         json!({"id":"workos:f3e11feade7a88e6c0532ad312001651c6c341d383c09a752761815fd8f79ba2",
         "name":"Alice", "email":"same@example.test", "state":"active",
-        "storageBytes":1_073_741_824, "usedBytes":0, "administrator":true, "collections":[{"id":"archive","name":"Archive"}]})
+        "storageBytes":1_073_741_824, "usedBytes":0, "administrator":true,"tier":"free", "collections":[{"id":"archive","name":"Archive"}]})
     );
     preview
         .api(

@@ -19,7 +19,7 @@ use tokio::task::spawn_blocking;
 
 use crate::ApiError;
 use crate::administration::authorize;
-use crate::storage::{Person, Storage};
+use crate::storage::{Person, Storage, Tier};
 
 const DAY: u64 = 24 * 60 * 60;
 const KEPT_DAYS: u64 = 90;
@@ -39,6 +39,7 @@ pub(super) enum Event {
     Activated { account: String, storage_bytes: u64 },
     Blocked { account: String },
     StorageChanged { account: String, storage_bytes: u64 },
+    TierChanged { account: String, tier: Tier },
     EmailsOn { to: String },
     EmailsOff,
 }
@@ -58,7 +59,8 @@ impl Entry {
         let about = match &self.event {
             Event::Activated { account, .. }
             | Event::Blocked { account }
-            | Event::StorageChanged { account, .. } => Some(account.as_str()),
+            | Event::StorageChanged { account, .. }
+            | Event::TierChanged { account, .. } => Some(account.as_str()),
             Event::SignedUp | Event::SignedIn | Event::EmailsOn { .. } | Event::EmailsOff => None,
         };
         about.into_iter().chain([self.by.as_str()])

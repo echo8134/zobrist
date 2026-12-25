@@ -24,6 +24,9 @@ struct Config {
     sign_up: SignUp,
     #[serde(default)]
     storage: Limits,
+    /// Whether players can agree to share what they use.
+    #[serde(default)]
+    activity: bool,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +64,7 @@ pub(super) struct Accounts {
     codes: Vec<([u8; 32], User)>,
     pub(super) workos: Option<Arc<WorkOs>>,
     pub(super) storage: Storage,
+    pub(super) activity: bool,
 }
 
 #[derive(Clone)]
@@ -190,6 +194,7 @@ impl Accounts {
             codes,
             workos,
             storage,
+            activity: config.activity,
         })
     }
 

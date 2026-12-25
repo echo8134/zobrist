@@ -1,6 +1,7 @@
 //! Shared reference searches and private, versioned analyses for the web client.
 
 mod accounts;
+mod activity;
 mod administration;
 mod analyses;
 mod diagnostics;
@@ -130,6 +131,11 @@ fn router(
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
         .merge(engine::routes(engine.clone(), storage.clone()))
+        .merge(if accounts.activity {
+            activity::routes(storage.clone())
+        } else {
+            Router::new()
+        })
         .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
