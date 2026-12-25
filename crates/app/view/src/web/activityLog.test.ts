@@ -203,6 +203,48 @@ test("a page that closes while a no is on its way sends it again at the next vis
   expect([stored, second.current(), second.unsaved()]).toEqual([no, no, false]);
 });
 
+test("a first look that fails is repeated every minute and still sends what was taken back", async () => {
+  for (const [next, name] of [
+    [no, "bea"],
+    [topicsOff, "cy"],
+  ] as const) {
+    account = name;
+    stored = yes;
+    stuck = true;
+    const first = await opened();
+    await first.change(next);
+    first.close();
+
+    request.mockClear();
+    request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const log = await opened();
+    expect([log.current(), log.unsaved()]).toEqual([next, true]);
+    log.record(flip);
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(calls("PUT")).toHaveLength(2);
+    stuck = false;
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect([stored, log.current(), log.unsaved()]).toEqual([next, next, false]);
+    expect(batches()).toEqual([]);
+    log.close();
+  }
+
+  account = "ada";
+  stored = yes;
+  request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const log = await opened();
+  expect([log.current(), log.unsaved()]).toEqual([undefined, false]);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(log.current()).toEqual(yes);
+});
+
+test("a server without a log is asked only once", async () => {
+  stored = 404;
+  await opened();
+  await vi.advanceTimersByTimeAsync(5 * MINUTE);
+  expect(request).toHaveBeenCalledOnce();
+});
+
 test("topics that are taken back late do not turn a no from another device into a yes", async () => {
   const log = await opened();
   stuck = true;

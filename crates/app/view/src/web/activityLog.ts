@@ -116,10 +116,16 @@ export function activityLog(api: Client, account: string) {
 
   function tryAgain() {
     stop();
-    if (unstored() === "log") answer = { log: "no", text };
-    else if (answer?.log === "yes") answer = { ...answer, topics: false };
+    answer =
+      unstored() === "log"
+        ? { log: "no", text }
+        : { log: "yes", topics: false, text };
     failed = true;
     for (const notify of listeners) notify();
+    lookAgain();
+  }
+
+  function lookAgain() {
     again ??= setTimeout(() => {
       again = undefined;
       // Another tab can have settled it.
@@ -154,10 +160,17 @@ export function activityLog(api: Client, account: string) {
 
   async function read() {
     const before = changes;
-    const found = await api.activity().catch(() => undefined);
-    if (changes !== before) return;
-    if (found === undefined || !unstored()) return show(found);
-    answer = found;
+    try {
+      const found = await api.activity();
+      if (changes !== before) return;
+      if (!unstored()) return show(found);
+    } catch (error) {
+      if (changes !== before) return;
+      const missing = error instanceof ApiError && error.status === 404;
+      if (!missing && unstored()) return tryAgain();
+      show(undefined);
+      return missing ? undefined : lookAgain();
+    }
     await takeBack();
   }
 
