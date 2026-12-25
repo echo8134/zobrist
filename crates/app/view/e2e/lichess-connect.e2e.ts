@@ -18,7 +18,9 @@ import { visitPage } from "./desktop-session";
 import { answerNextPicker } from "./file-picker";
 import { exportOrigin, exportPaths, replyWith, signInAs } from "./game-export";
 import { expectSelectedCollection, showFiles } from "./library";
+import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
+import { choose } from "./tiles";
 
 const pictures = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -29,10 +31,14 @@ const env = () => ({ ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port });
 const directory = (work: string) => join(work, "data", identifier);
 const addresses = (work: string) => join(directory(work), "browser-addresses");
 
-async function openBrowser(app: WebdriverIO.Browser, work: string) {
+async function openBrowser(
+  app: WebdriverIO.Browser,
+  work: string,
+  button = "Connect",
+) {
   const file = addresses(work);
   const previous = existsSync(file) ? readFileSync(file, "utf8") : "";
-  const connect = app.$("button=Connect");
+  const connect = app.$(`button=${button}`);
   await expect(connect).toBeEnabled();
   await connect.click();
   await expect(app.$("main:not([hidden])")).toHaveText(
@@ -220,6 +226,74 @@ describe("connecting a Lichess account", () => {
       "User",
       async (app) => {
         await expect(app.$("button=Connect")).toBeDisplayed();
+      },
+      env(),
+    );
+  });
+
+  it("signs in from the tile of the opening explorer and shows the moves at once", async () => {
+    await replyWith(404);
+    await visitPage(
+      work,
+      "Files",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await app.$("header").$("aria/New board").click();
+        await choose("Cloud options", "Lichess Masters", app);
+        const pane = app.$(
+          'main:not([hidden]) section[aria-label="Lichess Masters"]',
+        );
+        const signIn = pane.$("button=Sign in with Lichess");
+        await expect(signIn).toBeDisplayed();
+        await expect(pane.$("button=Retry")).not.toExist();
+
+        await openBrowser(app, work, "Sign in with Lichess");
+        await pane.$("button=Cancel").click();
+        await expect(signIn).toBeEnabled();
+
+        const url = await openBrowser(app, work, "Sign in with Lichess");
+        expect(await exportPaths()).toEqual([]);
+        await fetch(
+          `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+        );
+        await expect(pane.$('button[aria-label="Play e4"]')).toBeDisplayed();
+        expect(await exportPaths()).toHaveLength(1);
+        await app.$("nav").$("aria/User").click();
+        await expect(app.$("main:not([hidden]) summary")).toHaveText(
+          expect.stringContaining("Connected as RookExample"),
+        );
+      },
+      env(),
+    );
+  });
+
+  it("leads from the explorer to User when Lichess refuses the saved connection", async () => {
+    await replyWith(404);
+    mkdirSync(directory(work), { recursive: true });
+    writeFileSync(
+      join(directory(work), "accounts.json"),
+      '{"lichess":{"id":"rookexample","username":"RookExample","token":"withdrawn"}}',
+    );
+    await visitPage(
+      work,
+      "Files",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await app.$("header").$("aria/New board").click();
+        await choose("Cloud options", "Lichess Masters", app);
+        const pane = app.$(
+          'main:not([hidden]) section[aria-label="Lichess Masters"]',
+        );
+        // The driver's own click focuses the button afterwards, which brings the board back.
+        await nativeClick(app, pane.$("button=Open User"));
+        await app.$("main:not([hidden]) summary").click();
+        await app.$("main:not([hidden])").$("button=Disconnect").click();
+        const url = await openBrowser(app, work);
+        await fetch(
+          `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+        );
+        await app.$("header [data-board-tab]").click();
+        await expect(pane.$('button[aria-label="Play e4"]')).toBeDisplayed();
       },
       env(),
     );

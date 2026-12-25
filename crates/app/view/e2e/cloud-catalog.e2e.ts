@@ -588,7 +588,7 @@ describe("the Cloud panel of a board", () => {
       const lichess = app.$(
         'main:not([hidden]) section[aria-label="Lichess Masters"]',
       );
-      await expect(lichess).toHaveText(/Connect Lichess in User/);
+      await expect(lichess).toHaveText(/Sign in with Lichess/);
       await expect(cloudButton(app)).toHaveAttribute(
         "title",
         "Search this position in Zobrist Complete",

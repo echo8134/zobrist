@@ -159,6 +159,8 @@ type Beside = {
     targets: readonly AnalysisTarget[];
     add: (() => object | undefined) | undefined;
     close: (tiles: readonly object[]) => void;
+    /** Shows the page of the component. */
+    showPage: () => void;
   }) => ReactNode;
   /**
    * The face beside the board, which is also the content of a tile. It lives while its board
@@ -237,6 +239,11 @@ export type Game = {
   /** Draws a picture that Rust answered to a request of the component's own. With `from`, only while the board still stands there. */
   draw(picture: GamePicture, from?: BoardPlace): void;
 };
+
+/** The open boards that can take a whole game from a list, the last used one first. */
+export const ReceivingBoards = createContext<
+  readonly (Pick<Game, "id" | "draw"> & { name: string })[]
+>([]);
 
 type AskedOfGame = Extract<DesktopRequest, { game: number }>;
 /** Every request about one game that Rust answers with the new picture, without the game. */
