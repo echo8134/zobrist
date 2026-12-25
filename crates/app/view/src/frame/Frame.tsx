@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import {
   type PointerEvent,
+  use,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -33,6 +34,7 @@ import {
 } from "../board/tabs";
 import {
   AccountRevision,
+  Answered,
   type App,
   BoardIdentity,
   type Component,
@@ -252,6 +254,7 @@ export function Frame() {
   const [tour, setTour] = useState<
     "Account" | "For a new player" | "After the account" | "From the menu"
   >();
+  const asksForAccount = use(Answered)("ZobristAccount");
   const signsIn = useRef(false);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
@@ -461,9 +464,13 @@ export function Frame() {
   const welcomeNewPlayer = useCallback(async () => {
     const player = await ask({ type: "IsNewPlayer" });
     if (!player.new) return;
-    const { row } = await ask({ type: "ZobristAccount", action: "State" });
-    setTour(row.state === "SignedOut" ? "Account" : "For a new player");
-  }, []);
+    // The website shows this frame only to a player who has signed in there.
+    const signedOut =
+      asksForAccount &&
+      (await ask({ type: "ZobristAccount", action: "State" })).row.state ===
+        "SignedOut";
+    setTour(signedOut ? "Account" : "For a new player");
+  }, [asksForAccount]);
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
     if (restoring.current !== undefined) return;

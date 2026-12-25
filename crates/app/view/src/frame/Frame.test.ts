@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Boards } from "../board/BoardPage";
 import { apply, type Change, type Shown, type Tab } from "../board/tabs";
+import { Answered } from "../component";
 import { Frame } from "./Frame";
 import { hasUnappliedInput, usePaneChanges } from "./PaneChanges";
 import { ApplicationMenus, TopBar } from "./TopBar";
@@ -369,6 +370,45 @@ test.each([true, false])(
         boards: [4, 7],
         selected: 4,
       });
+      for (const dispose of cleanup) dispose?.();
+    } finally {
+      effects.length = 0;
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+test.each([
+  { app: "desktop app", accounts: true },
+  { app: "website", accounts: false },
+])(
+  "the welcome in the $app asks for the account only where it can",
+  async ({ accounts }) => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("document", { body: { inert: false } });
+    ask
+      .mockClear()
+      .mockResolvedValueOnce({
+        type: "RestoreBoards",
+        boards: [],
+        selected: null,
+      })
+      .mockResolvedValueOnce({ type: "IsNewPlayer", new: true });
+    if (accounts)
+      ask.mockResolvedValueOnce({ row: { state: "SignedOut", message: null } });
+    try {
+      renderToStaticMarkup(
+        createElement(
+          Answered,
+          { value: (type) => accounts || type !== "ZobristAccount" },
+          createElement(Frame),
+        ),
+      );
+      const cleanup = effects.map((effect) => effect());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const asked = ask.mock.calls.map(([{ type }]) => type);
+      expect(asked).toContain("IsNewPlayer");
+      expect(asked.includes("ZobristAccount")).toBe(accounts);
       for (const dispose of cleanup) dispose?.();
     } finally {
       effects.length = 0;
