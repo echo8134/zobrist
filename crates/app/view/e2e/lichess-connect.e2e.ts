@@ -226,7 +226,8 @@ describe("connecting a Lichess account", () => {
   });
 
   it("imports a study on request and keeps its chapters after disconnect", async () => {
-    const destination = join(work, "Blitz.zobrist");
+    // Without a library folder a test build saves beside its own data.
+    const saved = join(directory(work), "Databases", "My blitz games.zobrist");
     const studies = 'section[aria-label="My Lichess Studies"]';
     const list = "/api/study/by/RookExample";
     await replyWith(
@@ -267,15 +268,21 @@ describe("connecting a Lichess account", () => {
         await expect(choose).toBeEnabled();
         await expect(group).toHaveText(expect.stringContaining("Endgames"));
         await answerNextPicker("PickNewDatabasePath", null, app);
-        await choose.click();
+        await group
+          .$('button[aria-label="Choose a place for My blitz games"]')
+          .click();
         await app.waitUntil(() =>
           app.execute<boolean, []>("return Boolean(window.pickerRequest)"),
         );
         expect(await exportPaths()).toEqual([list]);
-        await answerNextPicker("PickNewDatabasePath", destination, app);
         await expect(choose).toBeEnabled();
         await choose.click();
-        await expectSelectedCollection(app, destination);
+        await expect(group.$("bdi")).toHaveText(saved);
+        await expect(group).toHaveText(
+          expect.stringContaining("Imported 2 games from “My blitz games”."),
+        );
+        await group.$("button=Open database").click();
+        await expectSelectedCollection(app, saved);
         const main = app.$("main:not([hidden])");
         await expect(main.$("td=Ada")).toBeDisplayed();
         await expect(main.$("td=Cara")).toBeDisplayed();
@@ -305,7 +312,7 @@ describe("connecting a Lichess account", () => {
         ).toBeDisplayed();
         await showFiles(app);
         await expect(app.$('section[aria-label="General"]')).toHaveText(
-          expect.stringContaining("Blitz"),
+          expect.stringContaining("My blitz games"),
         );
         await expect(app.$(studies)).not.toExist();
         expect(await exportPaths()).toEqual([
@@ -354,20 +361,17 @@ describe("connecting a Lichess account", () => {
               .map((button) => button.getAttribute("aria-label"));
           const count = group.$("h2 span");
           const title = group.$('input[aria-label="Search Lichess studies"]');
-          const shortList = [
-            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(
-              (row) => `Import Training ${row}`,
-            ),
-            "Import Rook endings (Shelf010)",
-          ];
+          const last = group.$(
+            'button[aria-label="Import Zwischenzug puzzles"]',
+          );
           await group.$("h2 button").click();
           await expect(count).toHaveText("200");
-          expect(await imports()).toEqual(shortList);
-          await expect(group).toHaveText(
-            expect.stringContaining(
-              "Showing 10 of 200 studies. Search titles to find the others.",
-            ),
-          );
+          expect(await imports()).toHaveLength(200);
+          // The list scrolls by itself, so the whole group stays within the window.
+          expect(await group.getSize("height")).toBeLessThan(500);
+          await expect(last).not.toBeDisplayed({ withinViewport: true });
+          await last.scrollIntoView();
+          await expect(last).toBeDisplayed({ withinViewport: true });
 
           await title.setValue("ROOK endings");
           await expect(count).toHaveText("2");
@@ -384,7 +388,7 @@ describe("connecting a Lichess account", () => {
 
           await title.clearValue();
           await expect(count).toHaveText("200");
-          expect(await imports()).toEqual(shortList);
+          expect(await imports()).toHaveLength(200);
 
           await app.setWindowSize(420, 720);
           const refresh = group.$("aria/Refresh Lichess studies");
@@ -403,7 +407,7 @@ describe("connecting a Lichess account", () => {
 
           await title.setValue("zWISCHENZUG");
           const choose = group.$(
-            'button[aria-label="Import Zwischenzug puzzles"]',
+            'button[aria-label="Choose a place for Zwischenzug puzzles"]',
           );
           await expect(count).toHaveText("1");
           expect(await imports()).toEqual(["Import Zwischenzug puzzles"]);
@@ -411,6 +415,10 @@ describe("connecting a Lichess account", () => {
           await answerNextPicker("PickNewDatabasePath", destination, app);
           await choose.click();
           await expectSelectedCollection(app, destination);
+          expect(await app.execute("return window.pickerRequest")).toEqual({
+            type: "PickNewDatabasePath",
+            name: "Zwischenzug puzzles",
+          });
           const collection = app.$("main:not([hidden])");
           await expect(collection.$("td=Eve")).toBeDisplayed();
           expect(await exportPaths()).toEqual([

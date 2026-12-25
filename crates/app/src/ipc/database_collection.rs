@@ -211,6 +211,11 @@ pub enum DatabaseRequest {
         /// The new native database path.
         destination: PathBuf,
     },
+    /// Choose a free path in the library for a new database, without asking the player.
+    PlaceNewDatabase {
+        /// The name for the database, without an ending.
+        name: String,
+    },
     /// Convert a CBH or 2CBH collection to a new native database and register it.
     ImportChessBase {
         /// The chosen CBH or 2CBH header, beside its companions.
@@ -320,6 +325,7 @@ impl DatabaseRequest {
                 write,
             )
             .map(Response::ImportDatabase),
+            Self::PlaceNewDatabase { name } => library::place(directory, &name),
             Self::ImportChessBase {
                 source,
                 destination,
@@ -685,6 +691,36 @@ mod tests {
         DatabaseRequest::RemoveDatabase { path: path.clone() }.apply(&directory, None)?;
         drop(fs::File::options().write(true).open(&path)?);
         fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn a_new_database_gets_a_free_place_in_the_library_without_a_question() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let directory = folder.path().join("data");
+        fs::create_dir(&directory)?;
+        let place = |name| {
+            let request: DatabaseRequest =
+                serde_json::from_value(json!({"type":"PlaceNewDatabase", "name":name}))?;
+            request
+                .apply(&directory, None)
+                .map(|answer| json!(answer)["path"].clone())
+        };
+        let own = directory.join("Databases");
+        assert_eq!(
+            place("Caro-Kann: Advance")?,
+            json!(own.join("Caro-Kann - Advance.zobrist"))
+        );
+        fs::write(own.join("Endgames.zobrist"), "")?;
+        assert_eq!(place("Endgames")?, json!(own.join("Endgames 2.zobrist")));
+
+        let library = folder.path().join("Chess");
+        fs::create_dir(&library)?;
+        crate::ipc::local_library::choose(&directory, Some(&library))?;
+        assert_eq!(
+            place("Endgames")?,
+            json!(library.join("Databases").join("Endgames.zobrist"))
+        );
+        Ok(())
     }
 
     #[test]

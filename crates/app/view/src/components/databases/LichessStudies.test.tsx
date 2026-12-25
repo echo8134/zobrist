@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import type { LichessStudy } from "../../generated/LichessStudy";
-import { StudyList, useLichessStudies } from "./LichessStudies";
+import {
+  type StudyImport,
+  StudyList,
+  useLichessStudies,
+} from "./LichessStudies";
 
 // Static rendering runs no effects or events, so the account, the loaded list,
 // the typed title and the opened group arrive as initial state.
@@ -33,11 +37,14 @@ function training(count: number, names: Record<number, string> = {}) {
   });
 }
 
-function Files() {
+function Files({ latest = null }: { latest?: StudyImport | null }) {
   return useLichessStudies({
     active: true,
     busy: false,
+    latest,
     onImport: vi.fn(),
+    onChoosePlace: vi.fn(),
+    onOpen: vi.fn(),
   });
 }
 
@@ -64,6 +71,7 @@ test("only studies with the same title need an ID to distinguish their import bu
       ]}
       busy={false}
       onImport={vi.fn()}
+      onChoosePlace={vi.fn()}
     />,
   );
   expect(markup).toContain('aria-label="Import Rook endings (Study001)"');
@@ -74,28 +82,41 @@ test("only studies with the same title need an ID to distinguish their import bu
   expect(markup).not.toContain("Study002");
 });
 
-test("opening the group shows the first ten studies in Lichess order and counts them all", () => {
-  const nine = openGroup(training(9));
-  expect(nine.imports).toEqual(
-    [1, 2, 3, 4, 5, 6, 7, 8, 9].map((row) => `Training ${row}`),
+test("opening the group lists every study in Lichess order and counts them", () => {
+  const { imports, count, markup } = openGroup(training(163));
+  expect(imports).toHaveLength(163);
+  expect(imports.slice(0, 2)).toEqual(["Training 1", "Training 2"]);
+  expect(imports.at(-1)).toBe("Training 163");
+  expect(count).toBe("163");
+  expect(markup).toContain('aria-label="Search Lichess studies"');
+});
+
+test("each study can be imported at once or to a chosen place", () => {
+  const { markup } = openGroup(training(1));
+  expect(markup).toContain('aria-label="Import Training 1"');
+  expect(markup).toContain('aria-label="Choose a place for Training 1"');
+});
+
+test("an import without a question tells where the study went or why it failed", () => {
+  function report(latest: StudyImport) {
+    shown.answers = [{ name: "RookExample" }, { kind: "Ready", studies: [] }];
+    shown.title = "";
+    return renderToStaticMarkup(<Files latest={latest} />).replace(
+      /<[^>]+>/g,
+      "",
+    );
+  }
+  const name = "Endgames";
+  const path = "/Zobrist/Databases/Endgames.zobrist";
+  expect(report({ kind: "Importing", name })).toContain(
+    "Importing “Endgames”…",
   );
-  expect(nine.count).toBe("9");
-  expect(nine.markup).not.toContain("Showing");
-  const ten = openGroup(training(10));
-  expect(ten.imports).toEqual(
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((row) => `Training ${row}`),
+  expect(report({ kind: "Saved", name, path, games: 1 })).toContain(
+    `Imported 1 game from “Endgames”. Saved as${path}`,
   );
-  expect(ten.count).toBe("10");
-  expect(ten.markup).not.toContain("Showing");
-  const all = openGroup(training(200));
-  expect(all.imports).toEqual(
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((row) => `Training ${row}`),
-  );
-  expect(all.count).toBe("200");
-  expect(all.markup).toContain(
-    "Showing 10 of 200 studies. Search titles to find the others.",
-  );
-  expect(all.markup).toContain('aria-label="Search Lichess studies"');
+  expect(
+    report({ kind: "Failed", name, message: "Too many requests." }),
+  ).toContain("“Endgames” was not imported. Too many requests.");
 });
 
 test("the group search finds the last of 200 studies in any capitalization", () => {
@@ -104,7 +125,6 @@ test("the group search finds the last of 200 studies in any capitalization", () 
   expect(imports).toEqual(["Zwischenzug puzzles"]);
   expect(count).toBe("1");
   expect(markup).toContain('value=" zWISCHENZUG "');
-  expect(markup).not.toContain("Showing");
 });
 
 test("the group search finds a study without its accents", () => {
@@ -117,9 +137,11 @@ test("the group search finds a study without its accents", () => {
 test("a title shared by rows 10 and 11 carries an ID before and after the search", () => {
   const studies = training(200, { 10: "Rook endings", 11: "Rook endings" });
   const before = openGroup(studies);
-  expect(before.imports.at(-1)).toBe("Rook endings (Study010)");
+  expect(before.imports.slice(9, 11)).toEqual([
+    "Rook endings (Study010)",
+    "Rook endings (Study011)",
+  ]);
   expect(before.markup).toContain("<small>Study010</small>");
-  expect(before.markup).not.toContain("Study011");
   const found = openGroup(studies, "ROOK");
   expect(found.imports).toEqual([
     "Rook endings (Study010)",
@@ -131,12 +153,12 @@ test("a title shared by rows 10 and 11 carries an ID before and after the search
   expect(missing.markup).toContain("No matching studies.");
 });
 
-test("the group search has no row limit until it is cleared", () => {
+test("clearing the group search brings every study back", () => {
   const studies = training(200);
   const found = openGroup(studies, " Training 1 ");
   expect(found.imports).toHaveLength(111);
   expect(found.count).toBe("111");
   const cleared = openGroup(studies, "  ");
-  expect(cleared.imports).toHaveLength(10);
+  expect(cleared.imports).toHaveLength(200);
   expect(cleared.count).toBe("200");
 });
