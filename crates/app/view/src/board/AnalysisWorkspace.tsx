@@ -248,7 +248,7 @@ export function AnalysisWorkspace({
                   bottomSide={bottomSide}
                   focused={focused}
                   inert={false}
-                  menuWithoutTile
+                  offersMenu
                   ahead={ahead}
                   onFlip={turnBoard}
                   onMove={onMove}

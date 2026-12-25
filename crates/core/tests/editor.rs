@@ -11,8 +11,8 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, Role};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{
-    AnnotationError, EditVariationError, EditableTag, GameEditor, MoveSymbol, NoSuchPlace, Place,
-    PlayError, PositionSymbol, TagError,
+    AnnotationError, EditVariationError, EditableTag, GameEditor, InsertGameError, MoveSymbol,
+    NoSuchPlace, Place, PlayError, PositionSymbol, TagError,
 };
 use zobrist_core::ending::Ending;
 use zobrist_core::game::{Game, MAX_VARIATION_DEPTH, Tag};
@@ -222,6 +222,66 @@ fn adding_a_line_extends_an_annotated_variation_and_keeps_the_board_at_its_origi
     assert_state(&editor, &[0], before)
 }
 
+fn game(tags: &str, moves: &str) -> io::Result<Game> {
+    Ok(open(&format!("{tags}\n\n{moves}\n"))?.into_game())
+}
+
+#[test]
+fn an_inserted_game_shares_known_moves_and_ends_with_its_citation() -> io::Result<()> {
+    let before = "1. e4 c5 2. Nf3 *\n";
+    let after = "1. e4 c5 (1... e5 2. Nf3 {Ada – Ben, Harbor Open 1990, 1-0}) 2. Nf3 *\n";
+    let inserted = game(
+        "[Event \"Harbor Open\"]\n[Date \"1990.05.01\"]\n[White \"Ada\"]\n[Black \"Ben\"]\n[Result \"1-0\"]",
+        "1. e4 $1 {Best} e5 (1... c5) 2. Nf3 1-0",
+    )?;
+    let mut editor = open(before)?;
+    editor.go_to(Place(vec![0, 0])).unwrap();
+    let position = editor.position().clone();
+    assert_eq!(editor.insert_game(&inserted), Ok(Some(Place(vec![0]))));
+    assert_eq!(editor.position(), &position);
+    assert_state(&editor, &[0, 0], after)?;
+    assert_eq!(editor.insert_game(&inserted), Ok(None));
+    assert_state(&editor, &[0, 0], after)?;
+    assert!(editor.undo());
+    assert_state(&editor, &[0, 0], before)?;
+    assert!(!editor.can_undo());
+    Ok(())
+}
+
+#[test]
+fn an_inserted_game_goes_on_from_the_board_that_it_reaches_in_another_order() -> io::Result<()> {
+    let mut editor = open("1. Nf3 Nf6 2. g3 g6 3. Bg2 *\n")?;
+    editor.go_to(Place(vec![0; 4])).unwrap();
+    let inserted = game("", "1. g3 Nf6 2. Nf3 g6 3. d4 d5 *")?;
+    assert_eq!(editor.insert_game(&inserted), Ok(Some(Place(vec![0; 4]))));
+    assert_state(
+        &editor,
+        &[0; 4],
+        "1. Nf3 Nf6 2. g3 g6 3. Bg2 (3. d4 d5) *\n",
+    )
+}
+
+#[test]
+fn a_refused_game_leaves_the_board_as_it_was() -> io::Result<()> {
+    let before = "1. e4 *\n";
+    let mut editor = open(before)?;
+    let ending = game(
+        "[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]",
+        "1. e4 *",
+    )?;
+    assert_eq!(
+        editor.insert_game(&ending),
+        Err(InsertGameError::NeverMeets)
+    );
+    assert_eq!(
+        editor.insert_game(&game("", "1. d4 -- 2. c4 *")?),
+        Err(InsertGameError::NullMove)
+    );
+    assert_state(&editor, &[], before)?;
+    assert!(!editor.can_undo());
+    Ok(())
+}
+
 #[test]
 fn refusing_a_line_or_repeating_one_preserves_the_game_and_both_history_stacks() -> io::Result<()> {
     let before = "1. e4 e5 *\n";
@@ -413,6 +473,10 @@ fn enforces_the_actual_variation_depth_even_when_a_place_is_short() -> io::Resul
     assert_eq!(
         editor.add_variation(&uci_line("b1c3")?),
         Err(PlayError::TooDeep)
+    );
+    assert_eq!(
+        editor.insert_game(&game("", "1. d4 d5 2. Nc3 *")?),
+        Err(InsertGameError::TooDeep)
     );
     assert_state(&editor, &[depth, 1], &limit)?;
     editor.play(G1, F3, None).unwrap();

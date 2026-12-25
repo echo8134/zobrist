@@ -1,13 +1,12 @@
-import {
-  type ReactNode,
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { CloseTile } from "../component";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { GameRow } from "../generated/GameRow";
-import { Menu, type MenuAction, type MenuGroup, type MenuPoint } from "./Menu";
+import {
+  Menu,
+  type MenuAction,
+  type MenuGroup,
+  type MenuPoint,
+  type Submenu,
+} from "./Menu";
 
 export type GameSelection = {
   anchor: number;
@@ -97,14 +96,17 @@ export type GameAction = (typeof gameActions)[number][0];
 /** What a menu offers for the selected games, or for a single game outside the selection. */
 export function gameEntries({
   selected,
+  insert,
   act,
   copy,
 }: {
   selected: boolean;
+  insert?: MenuAction | Submenu | undefined;
   act?: (action: GameAction) => void;
   copy?: () => void;
-}): MenuAction[] {
+}): (MenuAction | Submenu)[] {
   return [
+    ...(insert ? [insert] : []),
     ...(act
       ? gameActions.map(([action, one, several]) => ({
           name: selected ? several : one,
@@ -151,6 +153,8 @@ type Props = {
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
         act?: (number: number, action: GameAction) => void;
+        /** The entry that puts a game on an open board. */
+        insert?: (number: number) => MenuAction | Submenu | undefined;
         /** More entries for the menu of a game. */
         group?: ((number: number) => MenuGroup) | undefined;
         showPreview?: () => void;
@@ -172,6 +176,7 @@ export function GameLine({
         select: (event: Modifiers) => void;
         copy?: () => void;
         act?: (action: GameAction) => void;
+        insert?: MenuAction | Submenu | undefined;
         group?: MenuGroup | undefined;
         preview?: () => void;
       }
@@ -182,8 +187,8 @@ export function GameLine({
   const [menu, setMenu] = useState<{
     point: MenuPoint;
     trigger: HTMLElement;
+    submenu?: string | null;
   }>();
-  const closeTile = useContext(CloseTile);
   const Element = button ? "button" : "tr";
   return (
     <>
@@ -229,7 +234,11 @@ export function GameLine({
       {menu && (
         <Menu
           name="Game actions"
-          placement={{ point: menu.point }}
+          placement={{
+            point: menu.point,
+            submenu: menu.submenu ?? null,
+            onSubmenu: (submenu) => setMenu({ ...menu, submenu }),
+          }}
           entries={[
             ...(row?.preview
               ? [{ name: "Preview game", disabled: false, run: row.preview }]
@@ -246,12 +255,6 @@ export function GameLine({
             },
             ...(row ? gameEntries(row) : []),
             ...(row?.group ? [row.group] : []),
-            ...(closeTile
-              ? [
-                  { separator: "tile" },
-                  { name: "Close tile", disabled: false, run: closeTile },
-                ]
-              : []),
           ]}
           onClose={(reason) => {
             setMenu(undefined);
@@ -312,6 +315,7 @@ export function GameRows({
                   ...(browse.act && {
                     act: (action) => browse.act?.(row.number, action),
                   }),
+                  insert: browse.insert?.(row.number),
                   group: browse.group?.(row.number),
                   preview: () => {
                     browse.select(selectGames(rows, selection, row.number, {}));

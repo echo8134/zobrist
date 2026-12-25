@@ -356,7 +356,7 @@ describe("the board menus", () => {
       await expect(source.$("option=Lichess Online")).toExist();
       await expect(pane.$("p")).toBeDisplayed();
       await expect(pane.$("p")).toHaveText(
-        "Add a collection or import a PGN in Files.",
+        "Add a database or import a PGN in Files.",
       );
     },
   );

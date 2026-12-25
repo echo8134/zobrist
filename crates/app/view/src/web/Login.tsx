@@ -118,17 +118,29 @@ export function NoAccess({
 }
 
 type Props = {
-  google: boolean;
+  /** Unknown until the server has answered. */
+  google: boolean | undefined;
+  /** The address asked for the access code field. */
+  code?: boolean;
   resume?: boolean;
   error: string;
   recovery?: "google" | "code" | undefined;
   signIn: (credentials: string | BrowserSession) => Promise<boolean>;
 };
 
-export function Login({ google, resume, recovery, error, signIn }: Props) {
+export function Login({
+  google,
+  code: codeRequested = false,
+  resume,
+  recovery,
+  error,
+  signIn,
+}: Props) {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState(error);
-  const [codeShown, setCodeShown] = useState(recovery === "code");
+  const [codeShown, setCodeShown] = useState(
+    codeRequested || recovery === "code",
+  );
   const codeField = useRef<HTMLInputElement>(null);
   const recoverGoogle = recovery === "google";
   const newTab = recoverGoogle
@@ -242,13 +254,15 @@ export function Login({ google, resume, recovery, error, signIn }: Props) {
             </button>
           </form>
         ) : (
-          <button
-            type="button"
-            className="code"
-            onClick={() => setCodeShown(true)}
-          >
-            Use an access code
-          </button>
+          google === false && (
+            <button
+              type="button"
+              className="code"
+              onClick={() => setCodeShown(true)}
+            >
+              Use an access code
+            </button>
+          )
         )}
       </div>
     </main>

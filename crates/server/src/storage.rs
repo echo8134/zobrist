@@ -14,6 +14,8 @@ const RECORD: &str = "account.json";
 const MAX_WAITING: usize = 100;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
 const BLOCK: u64 = 4096;
+/// The folder of an account that holds its feedback, which does not count as used storage.
+pub(super) const FEEDBACK: &str = "feedback";
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -76,6 +78,25 @@ struct Record {
 struct Account {
     record: Record,
     used_bytes: u64,
+}
+
+/// Whose data something is. Only the account holds the name and address, so no copy gets old.
+#[derive(Clone, Serialize)]
+pub(super) struct Person {
+    pub(super) id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+}
+
+impl From<&Account> for Person {
+    fn from(Account { record, .. }: &Account) -> Self {
+        Self {
+            id: record.id.clone(),
+            name: record.name.clone(),
+            email: record.email.clone(),
+        }
+    }
 }
 
 /// What an account may know about itself, and an administrator about every account.
@@ -294,6 +315,14 @@ impl Storage {
             .map(|account| self.overview(account))
     }
 
+    pub(super) fn person(&self, id: &str) -> Option<Person> {
+        self.accounts().get(id).map(Person::from)
+    }
+
+    pub(super) fn people(&self) -> Vec<Person> {
+        self.accounts().values().map(Person::from).collect()
+    }
+
     pub(super) fn register(&self) -> Register {
         let accounts = self.accounts();
         Register {
@@ -383,7 +412,7 @@ fn blocks(length: u64) -> u64 {
     length.div_ceil(BLOCK).saturating_mul(BLOCK)
 }
 
-/// Everything in the folder of an account except its record.
+/// Everything in the folder of an account except its record and its feedback.
 fn used(folder: &Path) -> io::Result<u64> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -394,9 +423,9 @@ fn used(folder: &Path) -> io::Result<u64> {
     for entry in entries {
         let entry = entry?;
         let file = entry.metadata()?;
-        bytes = bytes.saturating_add(if file.is_dir() {
+        bytes = bytes.saturating_add(if file.is_dir() && entry.file_name() != FEEDBACK {
             used(&entry.path())?
-        } else if entry.file_name() == RECORD {
+        } else if file.is_dir() || entry.file_name() == RECORD {
             0
         } else {
             blocks(file.len())

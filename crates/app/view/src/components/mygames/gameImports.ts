@@ -36,7 +36,7 @@ export function importReport({
   const games = (count: number) => `${count} ${count === 1 ? "game" : "games"}`;
   return [
     added > 0 ? `Added ${games(added)} to ${title}.` : "No new games.",
-    skipped > 0 && `Skipped ${games(skipped)} already in the collection.`,
+    skipped > 0 && `Skipped ${games(skipped)} already in the database.`,
     leftOut > 0 &&
       `Left out ${games(leftOut)} that Zobrist could not read, such as a chess variant.`,
   ]

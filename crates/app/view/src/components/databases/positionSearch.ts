@@ -110,6 +110,11 @@ export function cloudAt(key: string) {
 
 export const cloudMessages: Record<CloudRefusal, string> = {
   Unavailable: "Zobrist Cloud is not set up on this device.",
+  SignedOut: "Sign in to Zobrist to use the Cloud databases.",
+  SignInUnused:
+    "You are signed in, but Zobrist Cloud does not accept sign-ins from the app yet.",
+  Waiting: "Your Zobrist account is waiting for approval.",
+  Blocked: "Your Zobrist account is blocked.",
   Offline:
     "Zobrist Cloud could not be reached. Check your connection and try again.",
   Expired: "The Zobrist Cloud session has expired. Reconnect to continue.",
@@ -173,6 +178,10 @@ export const cloudSession = {
         () => failed,
       )
       .then(publish);
+  },
+  /** A sign-in can lift a refusal, while an open session keeps its choices. */
+  accountsChanged() {
+    if (session.type === "Refused") cloudSession.connect();
   },
   subscribe(notify: () => void) {
     followers.add(notify);
@@ -449,7 +458,10 @@ function newSearch() {
       const click = cloud;
       waiting = click;
       const leave = cloudSession.subscribe(() => {
-        if (connecting()) return;
+        // A sign-in continues the click that asked for it.
+        const signedOut =
+          session.type === "Refused" && session.refusal === "SignedOut";
+        if (connecting() || signedOut) return;
         leave();
         if (waiting !== click || cloud !== click || !listeners.size) return;
         const found = cloudDestination(board);

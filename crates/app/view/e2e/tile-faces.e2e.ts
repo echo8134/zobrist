@@ -288,7 +288,6 @@ describe("the faces in their tiles", function () {
     await expect(
       app.$("main:not([hidden]) li").$("span=Default"),
     ).toBeDisplayed();
-    await app.$("header").$("aria/Collapse the icon bar").click();
     await app.$("header").$("aria/New board").click();
   });
 
@@ -650,7 +649,7 @@ describe("the faces in their tiles", function () {
     for (const name of ["Database", "Database 2"]) {
       await expect(tile(name, app).$("p")).toBeDisplayed();
       await expect(tile(name, app).$("p")).toHaveText(
-        "Add a collection or import a PGN in Files.",
+        "Add a database or import a PGN in Files.",
       );
     }
   });

@@ -43,7 +43,7 @@ beforeEach(() => {
 test("the report names what was added, what was known and what was left out", () => {
   const rook = "/data/Lichess RookExample.zobrist";
   expect(importReport({ added: 2, skipped: 1, leftOut: 1, path: rook })).toBe(
-    "Added 2 games to Lichess RookExample. Skipped 1 game already in the collection. Left out 1 game that Zobrist could not read, such as a chess variant.",
+    "Added 2 games to Lichess RookExample. Skipped 1 game already in the database. Left out 1 game that Zobrist could not read, such as a chess variant.",
   );
   expect(
     importReport({
@@ -54,7 +54,7 @@ test("the report names what was added, what was known and what was left out", ()
     }),
   ).toBe("Added 1 game to Lichess RookExample.");
   expect(importReport({ added: 0, skipped: 3, leftOut: 0, path: rook })).toBe(
-    "No new games. Skipped 3 games already in the collection.",
+    "No new games. Skipped 3 games already in the database.",
   );
   expect(importReport({ added: 0, skipped: 0, leftOut: 0, path: rook })).toBe(
     "No new games.",
@@ -116,7 +116,7 @@ test("a month is requested once, and a repeated import adds nothing", async () =
   ask.mockResolvedValueOnce({ added: 0, skipped: 2, leftOut: 0, path });
   await startMarch();
   expect(chessComImport.current()?.message).toBe(
-    "No new games. Skipped 2 games already in the collection.",
+    "No new games. Skipped 2 games already in the database.",
   );
   expect(app.tell.mock.calls).toEqual([["libraryChanged", undefined]]);
 });

@@ -3,6 +3,7 @@ import {
   Database,
   Folder,
   History,
+  Info,
   type LucideIcon,
   PanelLeft,
   Plus,
@@ -10,8 +11,8 @@ import {
   Save,
   Search,
   Settings,
+  ShieldCheck,
   User,
-  Users,
   X,
 } from "lucide-react";
 import {
@@ -76,15 +77,22 @@ const {
   name: pageName,
 } = iconBarStyles;
 
-type Page = "Analysis" | "My analyses" | "Accounts" | "User" | "Settings";
+type Page =
+  | "Analysis"
+  | "My analyses"
+  | "Administration"
+  | "Feedback"
+  | "User"
+  | "Settings";
 type Destination = { page: Page; icon: LucideIcon };
 
 const destinations: readonly (readonly Destination[])[] = [
   [
     { page: "My analyses", icon: Folder },
-    { page: "Accounts", icon: Users },
+    { page: "Administration", icon: ShieldCheck },
   ],
   [
+    { page: "Feedback", icon: Info },
     { page: "User", icon: User },
     { page: "Settings", icon: Settings },
   ],
@@ -189,8 +197,9 @@ type Props = {
   collections: ApiUser["collections"];
   cloud?: (panel: CloudPanel) => ReactNode;
   account: ReactNode;
+  feedback: ReactNode;
   /** The page for administrators. Other players have none. */
-  accounts?: ReactNode;
+  administration?: ReactNode;
 };
 
 export function Analyses({
@@ -203,7 +212,8 @@ export function Analyses({
   collections,
   cloud,
   account,
-  accounts,
+  feedback,
+  administration,
 }: Props) {
   const [catalog, setCatalog] = useState(false);
   const [engine, setEngine] = useState(false);
@@ -760,9 +770,9 @@ export function Analyses({
       >
         {destinations.map((group) => (
           <div className={pageGroup} key={group[0]?.page}>
-            {(accounts
+            {(administration
               ? group
-              : group.filter(({ page }) => page !== "Accounts")
+              : group.filter(({ page }) => page !== "Administration")
             ).map(({ page: next, icon: Icon }) => (
               <button
                 key={next}
@@ -898,7 +908,8 @@ export function Analyses({
               </div>
             </>
           )}
-          {page === "Accounts" && accounts}
+          {page === "Administration" && administration}
+          {page === "Feedback" && feedback}
           {page === "User" && <div className="account">{account}</div>}
           {page === "Settings" && (
             <div className="desktop settings">

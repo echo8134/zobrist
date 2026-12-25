@@ -21,10 +21,10 @@ let app: WebdriverIO.Browser;
 const main = () => app.$("main:not([hidden])");
 const entry = () =>
   main().$(
-    'section[aria-label="Collections"] button[aria-label="Masters.zobrist"]',
+    'section[aria-label="Databases"] button[aria-label="Masters.zobrist"]',
   );
 const refresh = () =>
-  main().$('section[aria-label="Selected collection"] h2 button');
+  main().$('section[aria-label="Selected database"] h2 button');
 const count = () => main().$("span=2 games");
 
 function databaseCommand(...args: string[]) {
@@ -74,7 +74,7 @@ describe("local databases", () => {
         );
         await reload(app);
         await showFiles(app);
-        const overview = main().$('section[aria-label="Collections"]');
+        const overview = main().$('section[aria-label="Databases"]');
         await main().$("aria/List").click();
         const group = overview.$('section[aria-label="General"]');
         await expect(group.$("h2")).toHaveText(/^General\s*1$/);
@@ -105,9 +105,7 @@ describe("local databases", () => {
         renameSync(database, moved);
         await refresh().click();
         await expect(
-          main().$(
-            'section[aria-label="Selected collection"] p[role="status"]',
-          ),
+          main().$('section[aria-label="Selected database"] p[role="status"]'),
         ).toHaveText("File unavailable");
         await expect(count()).not.toExist();
         renameSync(moved, database);
@@ -121,7 +119,7 @@ describe("local databases", () => {
         const manage = async (name: string) => {
           await main().$("aria/Manage Masters.zobrist").click();
           const command = app
-            .$('[role="menu"][aria-label="Manage collection"]')
+            .$('[role="menu"][aria-label="Manage database"]')
             .$(`aria/${name}`);
           await expect(command).toBeDisplayed();
           return command;
@@ -157,7 +155,7 @@ describe("local databases", () => {
 
         await main().$("aria/Manage Masters.zobrist").click();
         await app
-          .$('[role="menu"][aria-label="Manage collection"]')
+          .$('[role="menu"][aria-label="Manage database"]')
           .$("button=Remove from Files")
           .click();
         await expect(entry()).not.toExist();

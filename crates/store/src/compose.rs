@@ -13,7 +13,7 @@ use zobrist_core::pgn::Entry;
 
 use crate::codec::{self, Decoder, Dictionary, Location};
 use crate::storage::{Source, VALUES};
-use crate::writer::{Exchange, Growth, STAGED, stage};
+use crate::writer::{Exchange, Growth, STAGED, publish_new, stage};
 use crate::{Database, DatabaseWriter, PendingWrite, PgnBatch, PgnWriteConflict, StagingDirectory};
 
 impl Database {
@@ -581,7 +581,7 @@ impl PgnBatch {
                 let prepared = writer.complete(&task)?;
                 task.begin_publication()?;
                 remember(&mut Database::open(&prepared).map_err(io::Error::other)?)?;
-                fs::hard_link(prepared, path)?;
+                publish_new(&prepared, &path)?;
                 drop(writer);
                 parent.sync_all()?;
                 Ok(report)
@@ -684,7 +684,7 @@ fn replace_alone(path: &Path) -> io::Result<File> {
 }
 
 fn changed_collection() -> io::Error {
-    io::Error::other("The collection changed while the game was being saved. Please retry.")
+    io::Error::other("The database changed while the game was being saved. Please retry.")
 }
 
 /// With no sources create an empty database. A single input is a verified, byte-identical
@@ -750,7 +750,7 @@ fn copy_verified(source: &Path, destination: &Path, task: &PendingWrite) -> io::
     drop(copy);
     let parent = crate::open_directory(target.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     task.begin_publication()?;
-    fs::hard_link(&path, &target)?;
+    publish_new(&path, &target)?;
     drop(staging);
     parent.sync_all()?;
     Ok(games)
@@ -1097,13 +1097,13 @@ mod tests {
             Ok(games)
         };
         let refuse =
-            |_: &mut Database| Err(io::Error::other("Could not save the collection identity."));
+            |_: &mut Database| Err(io::Error::other("Could not save the database identity."));
         assert_eq!(
             batch()?
                 .add_new_to_database(&path, None, key, refuse)
                 .unwrap_err()
                 .to_string(),
-            "Could not save the collection identity."
+            "Could not save the database identity."
         );
         assert!(!path.try_exists()?);
         compose_collection(&[], &path, &PendingWrite::default())?;
@@ -1124,14 +1124,14 @@ mod tests {
                 .add_new_to_database(&path, Some(other), key, |_| Ok(()))
                 .unwrap_err()
                 .to_string(),
-            "The collection changed while the game was being saved. Please retry."
+            "The database changed while the game was being saved. Please retry."
         );
         assert_eq!(
             batch()?
                 .add_new_to_database(&path, Some(identity), key, refuse)
                 .unwrap_err()
                 .to_string(),
-            "Could not save the collection identity."
+            "Could not save the database identity."
         );
         assert_eq!(fs::read(&path)?, saved);
         Ok(())

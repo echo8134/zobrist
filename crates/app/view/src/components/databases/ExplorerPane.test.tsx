@@ -114,7 +114,7 @@ test("both Lichess references open without a local collection and stay independe
     .mockReturnValueOnce(online);
   expect(
     actions("Database options", { addReference }).map(({ name }) => name),
-  ).toEqual(["Choose comparison sources…", "Add a collection in Files"]);
+  ).toEqual(["Choose comparison sources…", "Add a database in Files"]);
   for (const source of ["Masters", "Online"]) {
     const action = lichess({ addReference }, source);
     expect(action.disabled).toBe(false);
@@ -138,7 +138,7 @@ test("both Lichess references open without a local collection and stay independe
   expect(table).toContain("2,000");
   expect(table).toContain('aria-label="Games" aria-pressed="false"');
   expect(
-    render(online, { type: "Refused", reason: "Connect Lichess in User." }),
+    render(online, { type: "Refused", reason: "Lichess is busy." }),
   ).toContain("Retry");
   expect(
     render(online, {
@@ -148,6 +148,20 @@ test("both Lichess references open without a local collection and stay independe
       moves: [],
     }),
   ).toContain("No games match this position.");
+});
+
+test("a player without a usable Lichess connection gets a way to sign in, not Retry", () => {
+  const face = {};
+  positionSearch(face).setExplorer("Masters");
+  const missing = render(face, { type: "SignInNeeded", expired: false });
+  expect(missing).toContain("Sign in with Lichess</button>");
+  expect(missing).toContain("This also lets Zobrist read your studies.");
+  expect(missing).not.toContain("Retry");
+  // A new sign-in needs the old connection out of the way, which only User can do.
+  const expired = render(face, { type: "SignInNeeded", expired: true });
+  expect(expired).toContain("Open User</button>");
+  expect(expired).not.toContain("Sign in with Lichess");
+  expect(expired).not.toContain("Retry");
 });
 
 test("repeating a Lichess action reveals its open pane and keeps the filters", () => {

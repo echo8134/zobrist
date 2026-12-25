@@ -1,4 +1,4 @@
-import { Bot } from "lucide-react";
+import { Bot, Info } from "lucide-react";
 import {
   Children,
   type EffectCallback,
@@ -239,7 +239,7 @@ function iconBarCommands() {
   };
 }
 
-test("Assistant stands directly above User in both sidebar sizes", () => {
+test("Feedback and Assistant stand directly above User in both sidebar sizes", () => {
   for (const open of [true, false]) {
     const bar = renderToStaticMarkup(
       <IconBar open={open} currentPage="Assistant" {...iconBarCommands()} />,
@@ -252,6 +252,7 @@ test("Assistant stands directly above User in both sidebar sizes", () => {
       "Opening repertoire",
       "My games",
       "Tactics",
+      "Feedback",
       "Assistant",
       "User",
       "Settings",
@@ -302,7 +303,7 @@ test("the Assistant entry opens its page from a click or a key at either width, 
   }
 });
 
-test("the Assistant page opens on an empty feedback form under its own heading, and its tab and its entry name it", () => {
+test("the Assistant page says that it comes later, without a form", () => {
   expect(pageEntry("Assistant")).toEqual({
     page: "Assistant",
     icon: Bot,
@@ -318,10 +319,31 @@ test("the Assistant page opens on an empty feedback form under its own heading, 
     />,
   );
   expect(assistant).toMatch(
-    /^<main[^>]*data-section="Assistant"[^>]*><h1[^>]*>Assistant<\/h1><section[^>]*><h2[^>]*>Beta feedback<\/h2>.*<\/section><\/main>$/,
+    /<h1[^>]*>Assistant<\/h1><div[^>]*><p[^>]*>Assistant is coming later\. To write feedback, choose Feedback just above it in the sidebar\.<\/p><\/div><\/main>$/,
   );
-  expect(assistant.match(/<textarea[^>]*><\/textarea>/g)).toHaveLength(2);
-  expect(assistant).toMatch(
+  expect(assistant).not.toContain("<textarea");
+});
+
+test("the Feedback page opens on an empty feedback form under its own heading, and its tab and its entry name it", () => {
+  expect(pageEntry("Feedback")).toEqual({
+    page: "Feedback",
+    icon: Info,
+    name: "Feedback",
+  });
+  const feedback = renderToStaticMarkup(
+    <PageArea
+      page="Feedback"
+      active
+      tabs={[]}
+      change={vi.fn()}
+      pages={libraryPages()}
+    />,
+  );
+  expect(feedback).toMatch(
+    /^<main[^>]*data-section="Feedback"[^>]*><h1[^>]*>Feedback<\/h1><section[^>]*><h2[^>]*>Beta feedback<\/h2>.*<\/section><\/main>$/,
+  );
+  expect(feedback.match(/<textarea[^>]*><\/textarea>/g)).toHaveLength(2);
+  expect(feedback).toMatch(
     /<button type="button" class="actionButton" disabled="">.*Copy feedback<\/button>/,
   );
 });
@@ -379,6 +401,7 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   ).toEqual([
     ["Board appearance", ' aria-current="true"'],
     ["Theme", ""],
+    ["Sidebar", ""],
     ["Keyboard shortcuts", ""],
     ["Local library", ""],
     ["Endgame tablebases", ""],
@@ -401,7 +424,10 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   expect(page).toMatch(
     /<div hidden=""><section [^>]*aria-label="About"><h2>About<\/h2>.*zobrist <!-- -->1\.2\.3<\/p>/,
   );
-  expect(page.match(/ hidden=""/g)).toHaveLength(5);
+  expect(page.match(/ hidden=""/g)).toHaveLength(6);
+  expect(page).toMatch(
+    /<div hidden=""><section [^>]*aria-label="Sidebar"><h2>Sidebar<\/h2>.*<input type="checkbox"\/>Open the sidebar when Zobrist starts<\/label>/,
+  );
 });
 
 function savedProfile(saved: Record<string, string>) {

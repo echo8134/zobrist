@@ -1186,7 +1186,7 @@ impl Package {
             fs::create_dir_all(&root)?;
             if root.canonicalize()? != root {
                 return Err(io::Error::other(
-                    "The local engine folder points outside the collection.",
+                    "The folder for installed engines is a link to another place. Replace it with a normal folder.",
                 ));
             }
         }

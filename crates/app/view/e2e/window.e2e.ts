@@ -1,4 +1,10 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -9,7 +15,9 @@ import {
   fromMiddleOfBoard,
   startPositionWithWhiteAtBottom,
 } from "./board";
+import { withDesktopApp } from "./desktop-session";
 import { nativeKey } from "./native-key";
+import { removeFolder } from "./remove-folder";
 import { inWindow, rectangleOf, tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -260,11 +268,13 @@ describe("the window", () => {
       "Opening repertoire",
       "My games",
       "Tactics",
+      "Feedback",
       "Assistant",
       "User",
       "Settings",
     ]);
     expect(await entryNamesAreDisplayed()).toEqual([
+      true,
       true,
       true,
       true,
@@ -280,7 +290,7 @@ describe("the window", () => {
         const [, lower] = document.querySelectorAll("nav > div");
         return [...lower.querySelectorAll("button")].map((button) => button.textContent);
       `),
-    ).toEqual(["Assistant", "User", "Settings"]);
+    ).toEqual(["Feedback", "Assistant", "User", "Settings"]);
     expect(await currentEntries()).toEqual(["Files"]);
     expect(await tabs().length).toBe(0);
     await expect(pageTab()).toHaveAttribute("aria-selected", "true");
@@ -348,6 +358,7 @@ describe("the window", () => {
     "Opening repertoire",
     "My games",
     "Tactics",
+    "Feedback",
     "Assistant",
     "User",
     "Settings",
@@ -408,17 +419,28 @@ describe("the window", () => {
     nativeKey("paste");
   }
 
-  it("previews feedback on Assistant with and without technical details and returns to it from User", async () => {
+  it("says on Assistant that it comes later and shows no form there", async () => {
     await entry("Assistant").click();
     await expect(heading()).toHaveText("Assistant");
+    await expect(browser.$("main:not([hidden])").$("p")).toHaveText(
+      "Assistant is coming later. To write feedback, choose Feedback just above it in the sidebar.",
+    );
+    await expect(feedbackMessage()).not.toExist();
+    await expect(entry("Assistant").$("svg.lucide-bot")).toBeDisplayed();
+    expect(await screenshot("assistant")).toEqual({ width: 1280, height: 800 });
+  });
+
+  it("previews feedback on its own page with and without technical details and returns to it from User", async () => {
+    await entry("Feedback").click();
+    await expect(heading()).toHaveText("Feedback");
     await expect(feedback("h2")).toHaveText("Beta feedback");
     await expect(feedback("p=Coming soon")).not.toExist();
-    await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
-    await expect(pageTab()).toHaveText("Assistant");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Feedback");
+    await expect(pageTab()).toHaveText("Feedback");
     await expect(pageTab()).toHaveAttribute("aria-selected", "true");
-    expect(await currentEntries()).toEqual(["Assistant"]);
-    await expect(entry("Assistant").$("svg.lucide-bot")).toBeDisplayed();
-    await expect(entry("User").$("svg.lucide-bot")).not.toExist();
+    expect(await currentEntries()).toEqual(["Feedback"]);
+    await expect(entry("Feedback").$("svg.lucide-info")).toBeDisplayed();
+    await expect(entry("User").$("svg.lucide-info")).not.toExist();
 
     await expect(feedbackMessage()).toHaveValue("");
     await expect(feedbackPreview()).toHaveValue("");
@@ -432,7 +454,7 @@ describe("the window", () => {
     await expect(feedbackPreview()).toHaveValue(
       `Example message.${versionDetails}`,
     );
-    expect(await screenshot("assistant")).toEqual({ width: 1280, height: 800 });
+    expect(await screenshot("feedback")).toEqual({ width: 1280, height: 800 });
     await feedbackDetails().click();
     await expect(feedbackDetails()).not.toBeSelected();
     await expect(feedbackPreview()).toHaveValue("Example message.");
@@ -452,18 +474,18 @@ describe("the window", () => {
     expect(await currentEntries()).toEqual(["User"]);
     await expect(copyFeedback()).not.toExist();
 
-    await entry("Assistant").click();
-    await expect(heading()).toHaveText("Assistant");
+    await entry("Feedback").click();
+    await expect(heading()).toHaveText("Feedback");
     await expect(feedbackMessage()).toHaveValue("Example message.");
-    await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
-    await expect(pageTab()).toHaveText("Assistant");
-    expect(await currentEntries()).toEqual(["Assistant"]);
+    await expect(pageTab()).toHaveAttribute("aria-label", "Feedback");
+    await expect(pageTab()).toHaveText("Feedback");
+    expect(await currentEntries()).toEqual(["Feedback"]);
     await expect(browser.$$('header [role="tab"]')).toBeElementsArrayOfSize(1);
   });
 
   it("copies the exact feedback preview and leaves it selected when the clipboard refuses", async () => {
-    await entry("Assistant").click();
-    await expect(heading()).toHaveText("Assistant");
+    await entry("Feedback").click();
+    await expect(heading()).toHaveText("Feedback");
     await feedbackMessage().setValue("First example.");
     await feedbackDetails().click();
     const report = `First example.${versionDetails}`;
@@ -525,9 +547,9 @@ describe("the window", () => {
     await expect(copyFeedback()).toBeDisabled();
   });
 
-  it("gives Assistant and User the title row that Settings has", async () => {
+  it("gives Feedback, Assistant and User the title row that Settings has", async () => {
     const rows = [];
-    for (const page of ["Settings", "Assistant", "User"]) {
+    for (const page of ["Settings", "Feedback", "Assistant", "User"]) {
       await entry(page).click();
       await expect(heading()).toHaveText(page);
       rows.push({
@@ -540,6 +562,7 @@ describe("the window", () => {
     }
     expect(rows).toEqual([
       { page: "Settings", top: 0, height: 34 },
+      { page: "Feedback", top: 0, height: 34 },
       { page: "Assistant", top: 0, height: 34 },
       { page: "User", top: 0, height: 34 },
     ]);
@@ -704,6 +727,7 @@ describe("the window", () => {
       "Opening repertoire",
       "My games",
       "Tactics",
+      "Feedback",
       "Assistant",
       "User",
       "Settings",
@@ -718,22 +742,23 @@ describe("the window", () => {
       false,
       false,
       false,
+      false,
     ]);
     expect(await browser.$("nav").getSize("width")).toBe(48);
     expect(await currentEntries()).toEqual(["Settings"]);
   });
 
-  it("opens Assistant from its icon in the collapsed bar with the keyboard", async () => {
-    await expect(entry("Assistant")).toHaveAttribute("title", "Assistant");
-    expect(await entry("Assistant").getComputedLabel()).toBe("Assistant");
-    await expect(entry("Assistant").$("svg.lucide-bot")).toBeDisplayed();
+  it("opens Feedback from its icon in the collapsed bar with the keyboard", async () => {
+    await expect(entry("Feedback")).toHaveAttribute("title", "Feedback");
+    expect(await entry("Feedback").getComputedLabel()).toBe("Feedback");
+    await expect(entry("Feedback").$("svg.lucide-info")).toBeDisplayed();
     await browser.execute(
-      `document.querySelector('nav [aria-label="Assistant"]').focus()`,
+      `document.querySelector('nav [aria-label="Feedback"]').focus()`,
     );
-    await expect(entry("Assistant")).toBeFocused();
+    await expect(entry("Feedback")).toBeFocused();
     nativeKey("enter");
 
-    await expect(heading()).toHaveText("Assistant");
+    await expect(heading()).toHaveText("Feedback");
     await expect(feedbackMessage()).toBeDisplayed();
     await expect(copyFeedback()).toBeDisabled();
     await browser.execute(
@@ -747,9 +772,9 @@ describe("the window", () => {
     await expect(feedbackPreview()).toBeFocused();
     nativeKey("shift-tab");
     await expect(feedbackDetails()).toBeFocused();
-    await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
-    await expect(pageTab()).toHaveText("Assistant");
-    expect(await currentEntries()).toEqual(["Assistant"]);
+    await expect(pageTab()).toHaveAttribute("aria-label", "Feedback");
+    await expect(pageTab()).toHaveText("Feedback");
+    expect(await currentEntries()).toEqual(["Feedback"]);
   });
 
   it("shows pages after clicks on their icons in the collapsed bar", async () => {
@@ -770,6 +795,7 @@ describe("the window", () => {
     await expect(pageTab()).toHaveAttribute("aria-label", "Events");
     await expect(pageTab()).toHaveText("Events");
     expect(await entryNamesAreDisplayed()).toEqual([
+      true,
       true,
       true,
       true,
@@ -1585,3 +1611,41 @@ describe("the window", () => {
     );
   });
 });
+
+it("starts with a collapsed sidebar until the player chooses an open one in Settings", async () => {
+  mkdirSync(screenshots, { recursive: true });
+  const data = mkdtempSync(join(screenshots, "sidebar-"));
+  const bar = (app: WebdriverIO.Browser, name: string) =>
+    app.$("header").$(`aria/${name} the icon bar`);
+  const openAtStart = (app: WebdriverIO.Browser) =>
+    app.$('main:not([hidden]) section[aria-label="Sidebar"] input');
+  const showChoice = async (app: WebdriverIO.Browser) => {
+    await app.$("nav").$("aria/Settings").click();
+    await app.$("main:not([hidden])").$("button=Sidebar").click();
+  };
+  try {
+    await withDesktopApp(data, async (app) => {
+      await expect(bar(app, "Open")).toBeDisplayed();
+      expect(await app.$("nav").getSize("width")).toBe(48);
+      await bar(app, "Open").click();
+      expect(await app.$("nav").getSize("width")).toBe(208);
+    });
+    await withDesktopApp(data, async (app) => {
+      expect(await app.$("nav").getSize("width")).toBe(48);
+      await showChoice(app);
+      await expect(openAtStart(app)).not.toBeSelected();
+      await openAtStart(app).click();
+      await expect(openAtStart(app)).toBeSelected();
+      expect(await app.$("nav").getSize("width")).toBe(48);
+      await app.saveScreenshot(join(screenshots, "sidebar-setting.png"));
+    });
+    await withDesktopApp(data, async (app) => {
+      await expect(bar(app, "Collapse")).toBeDisplayed();
+      expect(await app.$("nav").getSize("width")).toBe(208);
+      await showChoice(app);
+      await expect(openAtStart(app)).toBeSelected();
+    });
+  } finally {
+    removeFolder(data);
+  }
+}).timeout(60_000);

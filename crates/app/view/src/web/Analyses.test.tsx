@@ -164,6 +164,7 @@ function draw() {
         return view.shown ? "Cloud listens" : "Cloud rests";
       },
       account: <button type="submit">Sign out</button>,
+      feedback: null,
     });
     for (const { props } of parts(page)) {
       const { ref, children } = props;

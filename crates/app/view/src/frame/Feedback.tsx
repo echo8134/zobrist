@@ -1,7 +1,7 @@
 import { Copy } from "lucide-react";
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import styles from "./Assistant.module.css";
+import styles from "./Feedback.module.css";
 import { FeedbackSteps, noSteps } from "./FeedbackSteps";
 
 const {
@@ -15,7 +15,7 @@ const {
   refusal,
 } = styles;
 
-export function Assistant({
+export function Feedback({
   version: answer,
 }: {
   version: Promise<{ version: string }>;

@@ -337,6 +337,7 @@ export function BoardPage({
       picture={playable}
       preview={panel ? undefined : preview}
       bottomSide={tab.bottomSide}
+      offersMenu
       onFlip={tools.turn.run}
       onAppearance={() => setAppearanceOpen(true)}
       onMove={onMove}
@@ -500,6 +501,7 @@ export function BoardPage({
                 }))}
                 add={add}
                 close={close}
+                showPage={() => change({ type: "showPage", page: "Engines" })}
               />
             )
           }
