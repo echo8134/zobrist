@@ -10,7 +10,6 @@ export const activityNames = {
     "flip-board",
     "more-lines",
     "new-analysis",
-    "save-game",
   ],
   Place: ["analyses", "position"],
 } as const;

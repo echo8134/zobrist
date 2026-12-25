@@ -668,7 +668,6 @@ test("the log hears of pages, buttons and searches, but not of Feedback or Admin
     { kind: "clicked", button: "new-analysis" },
     { kind: "clicked", button: "engine-analysis" },
     { kind: "opened", page: "cloud" },
-    { kind: "clicked", button: "save-game" },
   ]);
 });
 

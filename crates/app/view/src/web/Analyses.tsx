@@ -632,7 +632,6 @@ export function Analyses({
   }
 
   function submit() {
-    record({ kind: "clicked", button: "save-game" });
     form.current?.requestSubmit();
   }
 
