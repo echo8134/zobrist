@@ -11,6 +11,7 @@ import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
+import { PhoneWelcome } from "./PhoneWelcome";
 import { usePhoneView } from "./phone";
 import { takeSentGame } from "./sentGame";
 import { welcomeAnswers } from "./welcome";
@@ -88,7 +89,14 @@ export default function AppFrame({
         <Answered value={answered}>
           <PreviewBoard value={ReadOnlyBoard}>
             <ExerciseBoard value={MoveBoard}>
-              {phone ? <Phone saves={answered("SaveGameAs")} /> : <Frame />}
+              {phone ? (
+                <>
+                  <Phone saves={answered("SaveGameAs")} />
+                  <PhoneWelcome />
+                </>
+              ) : (
+                <Frame />
+              )}
             </ExerciseBoard>
           </PreviewBoard>
         </Answered>

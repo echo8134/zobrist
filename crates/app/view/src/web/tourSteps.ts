@@ -17,6 +17,16 @@ export const welcome = {
   text: "Analyse your games in the browser. What you save is in your account, so you find it again on every computer.",
 };
 
+/** All that a new player reads in the phone view. It has no tour, so this names its buttons. */
+export const phoneWelcome = {
+  title: welcome.title,
+  sentences: [
+    "Play moves on the board, and Zobrist writes them down. Go back and play another move to start a variation.",
+    "Save at the top puts the game into your account. Files opens it again, here or on a computer.",
+    "A wide window on a computer also has a guided tour, in the Application menu.",
+  ],
+};
+
 /**
  * The tour of the web app. The build puts this file in the place of `frame/tourSteps.ts`. A step
  * about a feature comes here together with that feature.
