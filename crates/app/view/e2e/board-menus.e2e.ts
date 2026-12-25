@@ -322,12 +322,12 @@ describe("the board menus", () => {
       const close = pane.$("aria/Close Database");
       await app.$("header").$("aria/New board").moveTo();
       const bounds = await source.getSize();
-      expect(bounds.width).toBe(517);
+      expect(bounds.width).toBe(545);
       const expectControls = async (
         opacity: 0 | 1,
         events: "none" | "auto",
       ) => {
-        for (const control of [grip, maximize, close])
+        for (const control of [maximize, close])
           await app.waitUntil(
             async () =>
               Number((await control.getCSSProperty("opacity")).value) ===
@@ -340,7 +340,7 @@ describe("the board menus", () => {
         `const rect = arguments[0].getBoundingClientRect();
          return [screenX + Math.floor(rect.x + rect.width / 2),
            screenY + Math.floor(rect.y + rect.height / 2)].join(" ");`,
-        await pane.getElement(),
+        await grip.getElement(),
       );
       nativePointer("move", ...String(center).split(" "));
       await expectControls(1, "auto");

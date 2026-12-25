@@ -962,6 +962,10 @@ describe("games in a collection", () => {
       await expect(citation()).not.toExist();
 
       await app.$("header").$("aria/New board").click();
+      // The new tab comes to the front late, and would cover the games again.
+      await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+        2,
+      );
       await documentTab(app, browse).click();
       await expectNumbers(app, [1, 2]);
       await openMenu(1);

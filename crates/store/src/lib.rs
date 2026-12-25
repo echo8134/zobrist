@@ -295,6 +295,25 @@ impl Database {
         Ok(State::verify(&self.source, &self.state.segments)?)
     }
 
+    /// Reads the whole index and compares its checksums with the stored ones. An index is also
+    /// damaged if it leaves so many games that they need one.
+    ///
+    /// Such a collection still answers everything from its games, but slowly.
+    pub fn verify_index(&self) -> Result<(), OpenError> {
+        let pieces = self.index.as_ref().map_or(&[][..], |index| &index.pieces);
+        // One that could not be opened leaves all games.
+        let covered = pieces.last().map_or(0, |piece| piece.covered.games);
+        if self.index.is_none() && !self.state.indexes.is_empty()
+            || self.game_count() - covered >= writer::UNINDEXED
+        {
+            return Err(OpenError::Damaged);
+        }
+        for piece in pieces {
+            piece.verify()?;
+        }
+        Ok(())
+    }
+
     /// The number of games in the collection.
     #[must_use]
     pub fn game_count(&self) -> u64 {

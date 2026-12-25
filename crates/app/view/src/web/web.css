@@ -321,8 +321,7 @@ select {
   display: flex;
   flex: 1;
   min-height: 0;
-  /* No tile buttons stand over the top player row here, and no picker joins the move controls. */
-  --board-top-room: 0px;
+  /* No picker joins the move controls here. */
   --player-control-count: 0;
 }
 

@@ -18,6 +18,7 @@ use zobrist_store::{
 };
 
 use crate::ipc::drawing::BoardShapes;
+use crate::ipc::file_collection::new_database_name;
 use crate::ipc::local_library::{self, LibraryFolder, plain};
 use crate::ipc::{DatabaseGame, MoveSquares};
 
@@ -421,6 +422,23 @@ pub(in crate::ipc) fn import_chess_com_games(
     })
 }
 
+/// Where a database goes when the player is not asked for a place.
+fn own_folder(directory: &Path) -> io::Result<PathBuf> {
+    if let Some(folder) = LibraryFolder::Databases.destination(directory) {
+        return Ok(folder);
+    }
+    let folder = directory.join("Databases");
+    fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
+pub(super) fn place(directory: &Path, name: &str) -> io::Result<Response> {
+    let folder = own_folder(directory)?;
+    Ok(Response::PlaceNewDatabase {
+        path: folder.join(new_database_name(Some(&folder), name)),
+    })
+}
+
 /// The first game creates the collection and lists it in Files as My games. A later import
 /// requires the same games in the same order. Only an interrupted first registration
 /// can be completed without a matching entry in Files.
@@ -455,13 +473,7 @@ fn add_online_games(
     {
         (entry.path.clone(), entry.registering)
     } else {
-        let folder = if let Some(folder) = LibraryFolder::Databases.destination(directory) {
-            folder
-        } else {
-            let folder = directory.join("Databases");
-            fs::create_dir_all(&folder)?;
-            folder
-        };
+        let folder = own_folder(directory)?;
         let free = (1..100)
             .map(|number| match number {
                 1 => folder.join(format!("{provider} {username}.zobrist")),

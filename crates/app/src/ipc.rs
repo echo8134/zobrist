@@ -44,7 +44,8 @@ pub use database_collection::{
     BetterLine, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry, DatabaseImport,
     DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove,
     ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    PreviewPosition, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer,
+    TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -784,6 +785,8 @@ pub enum Response {
         players: Vec<String>,
         /// The one with more games than anybody else, whose own collection this probably is.
         owner: Option<String>,
+        /// Whether the first game is a puzzle, and the others probably are too.
+        puzzles: bool,
     },
     /// Marked mistakes for the page Tactics.
     ListExercises {
@@ -797,6 +800,22 @@ pub enum Response {
     AnswerExercise {
         /// Holds the better lines only once the exercise is over.
         answer: ExerciseAnswer,
+    },
+    /// Puzzles for the page Tactics.
+    ListPuzzles {
+        /// In the order of the games. They do not tell the solutions.
+        puzzles: Vec<Puzzle>,
+        /// The number of the last game looked at. Those without a puzzle are left out.
+        #[ts(type = "number")]
+        seen: u64,
+        /// The game to continue from, unless this was the last one.
+        #[ts(type = "number | null")]
+        next: Option<NonZeroU64>,
+    },
+    /// What a move in a puzzle is worth, or its solution.
+    AnswerPuzzle {
+        /// Holds the solution only once the puzzle is over.
+        answer: PuzzleAnswer,
     },
     /// Where the training of a repertoire stands.
     TrainRepertoire {
@@ -1335,6 +1354,11 @@ pub enum Response {
         warnings: u32,
         /// Any problem cleaning up the staging folder.
         cleanup: Option<String>,
+    },
+    /// The path that Rust chose for a new database.
+    PlaceNewDatabase {
+        /// A name that is free in the library.
+        path: PathBuf,
     },
     /// The result of opening the selected native database.
     InspectDatabase {
