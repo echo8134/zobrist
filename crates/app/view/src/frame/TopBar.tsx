@@ -107,6 +107,7 @@ type ApplicationCommands = {
   iconBarOpen: boolean;
   onToggleIconBar: () => void;
   splitAction: MenuAction;
+  onShowTour: () => void;
 };
 
 /** The groups of the Application menu. No entry has a command of its own. */
@@ -116,6 +117,7 @@ export function applicationMenus({
   iconBarOpen,
   onToggleIconBar,
   splitAction,
+  onShowTour,
   onShowShortcuts,
   version,
 }: ApplicationCommands & {
@@ -146,6 +148,7 @@ export function applicationMenus({
     {
       name: "Help",
       entries: [
+        { name: "Guided tour", disabled: false, run: onShowTour },
         { name: "Keyboard shortcuts", disabled: false, run: onShowShortcuts },
         ...(version === undefined
           ? []
@@ -233,6 +236,7 @@ type Props = {
   onCancelDrag: () => void;
   onOpenTab: () => void;
   onOpenFiles: () => void;
+  onShowTour: () => void;
   onBeforeTabPress: () => void;
 };
 
@@ -249,6 +253,7 @@ export function TopBar({
   onCancelDrag,
   onOpenTab,
   onOpenFiles,
+  onShowTour,
   onBeforeTabPress,
 }: Props) {
   const { asksToClose, preview } = shown;
@@ -597,6 +602,7 @@ export function TopBar({
         iconBarOpen={iconBarOpen}
         onToggleIconBar={onToggleIconBar}
         splitAction={splitAction}
+        onShowTour={onShowTour}
       />
       <div className={splitControl} ref={splitButton}>
         <button

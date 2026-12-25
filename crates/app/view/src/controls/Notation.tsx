@@ -17,6 +17,7 @@ import {
 import type { GameResult } from "../generated/GameResult";
 import type { MoveAction } from "../generated/MoveAction";
 import type { NotationMove } from "../generated/NotationMove";
+import { CommentText } from "./CitedGames";
 import controls from "./CollectionPage.module.css";
 import { Menu, type MenuAction, type MenuPoint } from "./Menu";
 import { symbols, variationTools } from "./moveTools";
@@ -1064,7 +1065,7 @@ function renderComments(
           onComment?.(comments, event.currentTarget, index);
         }}
       >
-        {text}
+        <CommentText text={text} />
       </span>
     );
     return index === 0 ? note : [" ", note];

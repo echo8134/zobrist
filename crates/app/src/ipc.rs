@@ -39,7 +39,7 @@ pub use analysis::{
 };
 pub use assistant::{
     AnswerState, AssistantAction, AssistantConnection, AssistantExchange, AssistantModel,
-    AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel,
+    AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel, Knowledge,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -47,9 +47,9 @@ pub use broadcasts::{
 };
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
-    BetterLine, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry, DatabaseImport,
-    DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove,
-    ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
+    BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
+    DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
+    ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
     PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer,
     TrainingMove, TrainingQuery, TrainingStep,
 };
@@ -742,6 +742,13 @@ pub enum Response {
         skipped: u64,
         /// Why the games could not be saved.
         error: Option<String>,
+    },
+    /// How comments name the games in Reference Games.
+    ListCitations {
+        /// Absent before the first citation.
+        path: Option<PathBuf>,
+        /// Every game with something to cite, in the order of the collection.
+        games: Vec<CitedGame>,
     },
     /// Current profile metadata by path.
     LibraryCards {

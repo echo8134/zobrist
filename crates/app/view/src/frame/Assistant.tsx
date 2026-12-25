@@ -53,7 +53,7 @@ function nameOf(provider: AssistantProvider) {
 }
 
 function Exchange({ exchange }: { exchange: AssistantExchange }) {
-  const { question, model, answer, state } = exchange;
+  const { question, model, lookups, answer, state } = exchange;
   return (
     <li className={exchangeRow}>
       <p className={questionText}>{question}</p>
@@ -61,6 +61,9 @@ function Exchange({ exchange }: { exchange: AssistantExchange }) {
       {answer && <p className={answerText}>{answer}</p>}
       {state.type === "Answering" && !answer && (
         <p className={note}>Thinking…</p>
+      )}
+      {lookups.length > 0 && (
+        <p className={note}>Looked up: {lookups.join(", ")}.</p>
       )}
       {state.type === "Stopped" && <p className={note}>Stopped.</p>}
       {state.type === "Failed" && (
@@ -357,7 +360,9 @@ export function Assistant({
                 <p className={note}>
                   Your questions and this conversation go to{" "}
                   {nameOf(chosen.provider)}, who charges you for them. The
-                  Assistant cannot see your boards, games or databases yet.
+                  Assistant knows this version of Zobrist and can look up your
+                  setup: your settings and the names of your databases, files
+                  and engines. It cannot see your boards or games yet.
                 </p>
               )
             )}
