@@ -192,6 +192,8 @@ function Workspace({
     };
   }, [activity]);
   useEffect(() => api.watchErrors(window), [api]);
+  // The open games outlast the session, so its end needs no warning.
+  useEffect(() => api.watchSession(() => {}), [api]);
   useEffect(
     () =>
       api.watchAccess(async () => {
