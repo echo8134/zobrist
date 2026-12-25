@@ -77,14 +77,19 @@ impl Computer {
         };
         // The first start only asks for the name and the settings.
         computer.wait_for("quit")?;
+        computer.wait_until_it_listens()?;
+        Ok(computer)
+    }
+
+    fn wait_until_it_listens(&self) -> Outcome<()> {
         let end = Instant::now() + Duration::from_secs(5);
-        while UnixStream::connect(&computer.socket).is_err() {
+        while UnixStream::connect(&self.socket).is_err() {
             if Instant::now() > end {
                 return Err("the program does not listen".into());
             }
             thread::sleep(Duration::from_millis(10));
         }
-        Ok(computer)
+        Ok(())
     }
 
     fn connect(&self) -> Outcome<Server> {
@@ -239,6 +244,31 @@ fn a_second_connection_waits_until_the_engine_of_the_first_has_ended() {
     assert_eq!(second.next().unwrap()["type"], "started");
     let told = fs::read_to_string(&computer.commands).unwrap();
     assert!(told.ends_with("quit\n"), "{told}");
+}
+
+#[test]
+fn starts_again_after_it_was_killed_but_never_beside_another_program() -> Outcome<()> {
+    let mut computer = Computer::start()?;
+    let engine = computer.socket.with_extension("");
+    let second = program(&engine, "2").output()?;
+    assert!(!second.status.success());
+    assert!(String::from_utf8(second.stderr)?.contains("Address already in use"));
+    assert_eq!(computer.connect()?.next()?["type"], "started");
+
+    computer.program.kill()?;
+    computer.program.wait()?;
+    assert!(computer.socket.exists());
+    computer.program = program(&engine, "2").spawn()?;
+    computer.wait_until_it_listens()?;
+    assert_eq!(computer.connect()?.next()?["type"], "started");
+
+    computer.program.kill()?;
+    computer.program.wait()?;
+    fs::remove_file(&computer.socket)?;
+    fs::write(&computer.socket, "not a socket")?;
+    assert!(!program(&engine, "2").output()?.status.success());
+    assert_eq!(fs::read_to_string(&computer.socket)?, "not a socket");
+    Ok(())
 }
 
 #[test]
