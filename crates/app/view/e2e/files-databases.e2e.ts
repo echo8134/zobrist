@@ -205,7 +205,7 @@ describe("the databases in Files", () => {
     });
   });
 
-  it("brings a removed database back with its use,or says that its file is away", async () => {
+  it("brings a removed database back with its use, or says that its file is away", async () => {
     const games = join(work, "Games.pgn");
     writeFileSync(games, "1. e4 e5 *\n");
     const lines = join(work, "Lines.zobrist");
