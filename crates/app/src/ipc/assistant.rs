@@ -21,6 +21,7 @@ use zobrist_online::{
 
 use self::guide::Guide;
 use self::setup::PlayerSetup;
+pub(super) use self::setup::without_path;
 use super::file_collection::{lock_collection, publish_collection, read_list};
 use super::key_store::{KeyStore, Secret};
 use super::{Response, SharedGames, ZobristAccount};

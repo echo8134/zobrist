@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::ipc::accounts::{self, SitesSetup};
-use crate::ipc::board_appearance::{self, BoardAppearance};
+use crate::ipc::board_appearance::{self, BoardSetup};
 use crate::ipc::database_collection::library::{self, DatabaseSetup};
 use crate::ipc::engines::{self, ComputerSetup, EngineSetup};
 use crate::ipc::file_collection::{self, FileSetup};
@@ -27,10 +27,10 @@ pub(super) struct PlayerSetup {
     endgame_tablebases: TablebaseSetup,
     zobrist_account: &'static str,
     connected_sites: Found<SitesSetup>,
-    board_settings: Found<BoardAppearance>,
+    board_settings: Found<BoardSetup>,
 }
 
-/// A list, or why it cannot be read. The app shows the same reason on its page.
+/// A list, or why it cannot be read.
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Found<T> {
@@ -47,33 +47,38 @@ impl PlayerSetup {
         Self {
             zobrist_version: env!("CARGO_PKG_VERSION"),
             computer: engines::computer_setup(),
-            engines: found(engines::setup(directory), directory),
+            engines: found(engines::setup(directory)),
             engine_failures_on_open_boards: engine_failures
                 .iter()
-                .map(|failure| without_folder(failure, directory))
+                .map(|failure| without_path(failure))
                 .collect(),
-            databases: found(library::setup(directory), directory),
-            pgn_files_and_folders: found(file_collection::setup(directory), directory),
+            databases: found(library::setup(directory)),
+            pgn_files_and_folders: found(file_collection::setup(directory)),
             endgame_tablebases: tablebase_files::setup(directory),
             zobrist_account,
-            connected_sites: found(accounts::sites_setup(directory), directory),
-            board_settings: found(board_appearance::read(directory), directory),
+            connected_sites: found(accounts::sites_setup(directory)),
+            board_settings: found(board_appearance::setup(directory)),
         }
     }
 }
 
-fn found<T>(read: io::Result<T>, directory: &Path) -> Found<T> {
+fn found<T>(read: io::Result<T>) -> Found<T> {
     match read {
         Ok(value) => Found::Read(value),
         Err(error) => Found::Unreadable {
-            problem: without_folder(&error.to_string(), directory),
+            problem: without_path(&error.to_string()),
         },
     }
 }
 
-/// The folder often contains the name of the person.
-fn without_folder(message: &str, directory: &Path) -> String {
-    message.replace(&directory.display().to_string(), "the data folder")
+/// A message can quote a path, which often contains the name of the person. Such a message
+/// stays here as a whole.
+pub(in crate::ipc) fn without_path(message: &str) -> String {
+    if message.contains(['/', '\\']) {
+        "Zobrist shows the reason on its page.".to_owned()
+    } else {
+        message.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -114,8 +119,11 @@ mod tests {
         );
         write("tags.json", json!([]));
 
-        let failure = format!("{} did not answer.", file("engine"));
-        let setup = json!(PlayerSetup::read(directory, "signed out", &[failure]));
+        let failures = [
+            format!("{} did not answer.", file("engine")),
+            "The engine disconnected.".to_owned(),
+        ];
+        let setup = json!(PlayerSetup::read(directory, "signed out", &failures));
         assert_eq!(
             setup,
             json!({
@@ -133,7 +141,9 @@ mod tests {
                         "Password": "changed"
                     }
                 }],
-                "engine_failures_on_open_boards": ["the data folder/engine did not answer."],
+                "engine_failures_on_open_boards": [
+                    "Zobrist shows the reason on its page.", "The engine disconnected."
+                ],
                 "databases": [{
                     "file": "lines.zobrist", "title": "Caro-Kann", "used_as": "BlackRepertoire",
                     "favourite": true, "games": null
@@ -144,21 +154,47 @@ mod tests {
                 },
                 "zobrist_account": "signed out",
                 "connected_sites": {"lichess": true, "chess_com": false},
-                "board_settings": json!(BoardAppearance::default())
+                "board_settings": {
+                    "piece_set": "cburnett", "board_palette": "azure", "show_coordinates": true,
+                    "piece_size": 100, "highlight_repertoire": false, "live_analysis": false
+                }
             })
         );
     }
 
     #[test]
-    fn a_damaged_list_gives_its_reason_without_the_folder() {
+    fn an_engine_setting_stays_here_until_it_is_on_the_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let engine = folder.path().join("engine").display().to_string();
+        let write = |name: &str, contents: serde_json::Value| {
+            fs::write(folder.path().join(name), contents.to_string()).unwrap();
+        };
+        write("engines.json", json!([engine]));
+        write(
+            "engine-settings.json",
+            json!({engine: {"Threads": "4", "Password": "123456", "A New Setting": "true"}}),
+        );
+        let setup = json!(PlayerSetup::read(folder.path(), "signed out", &[]));
+        assert_eq!(
+            setup["engines"][0]["changed_settings"],
+            json!({"Threads": "4", "Password": "changed", "A New Setting": "changed"})
+        );
+    }
+
+    #[test]
+    fn a_damaged_file_gives_neither_its_path_nor_its_contents() {
         let folder = tempfile::tempdir().unwrap();
         fs::write(folder.path().join("engines.json"), "{").unwrap();
+        fs::write(folder.path().join("tablebase-folder.json"), "{").unwrap();
         let setup = json!(PlayerSetup::read(folder.path(), "signed out", &[]));
         assert_eq!(setup["databases"], json!([]));
-        let problem = setup["engines"]["problem"].as_str().unwrap();
-        assert!(
-            problem.starts_with("Could not read the engine list at the data folder"),
-            "{problem}"
+        assert_eq!(
+            setup["engines"],
+            json!({"problem": "Zobrist shows the reason on its page."})
+        );
+        assert_eq!(
+            setup["endgame_tablebases"]["warning"],
+            "Zobrist shows the reason on its page."
         );
     }
 }

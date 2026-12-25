@@ -93,7 +93,7 @@ pub enum AppearanceRequest {
 
 const FILE: &str = "settings.json";
 
-pub(super) fn read(directory: &Path) -> io::Result<BoardAppearance> {
+fn read(directory: &Path) -> io::Result<BoardAppearance> {
     let appearance: BoardAppearance = read_list(
         &directory.join(FILE),
         "the board settings",
@@ -101,6 +101,30 @@ pub(super) fn read(directory: &Path) -> io::Result<BoardAppearance> {
         |bytes| Ok(serde_json::from_slice(bytes)?),
     )?;
     Ok(appearance.with_valid_size())
+}
+
+/// What the Assistant learns about the board settings. A new setting stays here until it gets a
+/// field.
+#[derive(Serialize)]
+pub(super) struct BoardSetup {
+    piece_set: PieceSet,
+    board_palette: BoardPalette,
+    show_coordinates: bool,
+    piece_size: u8,
+    highlight_repertoire: bool,
+    live_analysis: bool,
+}
+
+pub(super) fn setup(directory: &Path) -> io::Result<BoardSetup> {
+    let settings = read(directory)?;
+    Ok(BoardSetup {
+        piece_set: settings.piece_set,
+        board_palette: settings.board_palette,
+        show_coordinates: settings.show_coordinates,
+        piece_size: settings.piece_size,
+        highlight_repertoire: settings.highlight_repertoire,
+        live_analysis: settings.live_analysis,
+    })
 }
 
 impl AppearanceRequest {

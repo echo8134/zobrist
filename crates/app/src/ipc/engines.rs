@@ -14,6 +14,7 @@ use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 use ts_rs::TS;
 use zobrist_engine::{Identity, Share};
 
+use super::assistant::without_path;
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
 use super::{CatalogEngine, EngineVariant, engine_catalog, tablebase_files};
 
@@ -179,6 +180,21 @@ pub(super) fn computer_setup() -> ComputerSetup {
     }
 }
 
+/// The settings whose values the Assistant learns. An engine can name any other setting as it
+/// likes, and its value can be a password, a PIN or a folder.
+const SHOWN_SETTINGS: [&str; 10] = [
+    "Threads",
+    "Hash",
+    "Ponder",
+    "Contempt",
+    "Move Overhead",
+    "Skill Level",
+    "UCI_LimitStrength",
+    "UCI_Elo",
+    "UCI_ShowWDL",
+    "SyzygyProbeDepth",
+];
+
 /// What the Assistant learns about a registered engine.
 #[derive(Serialize)]
 pub(super) struct EngineSetup {
@@ -197,14 +213,16 @@ pub(super) fn setup(directory: &Path) -> io::Result<Vec<EngineSetup>> {
             problem: executable(&entry.path)
                 .and_then(|_| engine_catalog::check_launch(directory, &entry.path))
                 .err()
-                .map(|error| error.to_string()),
+                .map(|error| without_path(&error.to_string())),
             changed_settings: settings
                 .remove(&entry.path)
                 .unwrap_or_default()
                 .into_iter()
                 .map(|(name, value)| {
-                    // Free text can hold a folder or a password for a remote engine.
-                    let shown = value.parse::<i64>().is_ok() || value.parse::<bool>().is_ok();
+                    let shown = SHOWN_SETTINGS
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(&name))
+                        && (value.parse::<i64>().is_ok() || value.parse::<bool>().is_ok());
                     let value = if shown { value } else { "changed".to_owned() };
                     (name, value)
                 })
