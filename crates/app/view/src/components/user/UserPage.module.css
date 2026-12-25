@@ -1,26 +1,9 @@
-.content {
+.page {
   box-sizing: border-box;
   display: grid;
   gap: var(--user-section-gap);
   max-width: calc(2 * var(--user-content-width) + 60px);
   padding: var(--page-content-gap) var(--page-content-inset);
-}
-
-.title {
-  margin: 0 0 var(--user-row-gap);
-  font-size: var(--collection-heading-size);
-  font-weight: var(--top-bar-name-weight);
-}
-
-/* The quiet surface of the cards on Engines. */
-.card {
-  border: 1px solid var(--list-line-color);
-  border-radius: 8px;
-  background: color-mix(
-    in srgb,
-    var(--text-color) 2.5%,
-    var(--background-color)
-  );
 }
 
 .profile {
@@ -52,22 +35,16 @@
   stroke-width: var(--entry-icon-stroke);
 }
 
-.words {
-  display: grid;
-  gap: var(--user-caption-gap);
-  overflow-wrap: anywhere;
+.profile > .about {
+  align-self: center;
 }
-.words h2 {
+.about h2 {
   margin: 0;
   color: var(--version-line-color);
   font-size: inherit;
   font-weight: inherit;
 }
-.words p,
-.account p {
-  margin: 0;
-}
-.words .state {
+.about .state {
   font-size: 21px;
   font-weight: var(--top-bar-name-weight);
   line-height: 1.3;
@@ -100,6 +77,12 @@
 .account > * {
   padding: 0 var(--card-gap);
 }
+.account p {
+  margin: 0;
+}
+.account [role="alert"] {
+  color: var(--refusal-color);
+}
 .account > p {
   display: flex;
   align-items: center;
@@ -110,29 +93,6 @@
   flex: 1 0 auto;
   padding-bottom: var(--card-gap);
   overflow-wrap: anywhere;
-}
-
-.piece {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--user-piece-size);
-  height: var(--user-piece-size);
-  border: 1px solid var(--list-line-color);
-  border-radius: var(--user-icon-radius);
-  background: var(--background-color);
-}
-
-.piece svg,
-.methods svg {
-  flex: none;
-  width: var(--user-glyph-size);
-  height: var(--user-glyph-size);
-  stroke-width: var(--entry-icon-stroke);
-}
-
-.name {
-  font-weight: var(--top-bar-name-weight);
 }
 
 .account > .foot {
@@ -161,29 +121,11 @@
   vertical-align: -2px;
 }
 
-.description {
-  color: var(--version-line-color);
-  max-width: 60ch;
-  line-height: 1.5;
-}
-
-.refusal {
-  color: var(--refusal-color);
-}
-
-.action,
-.methods button {
-  border: 1px solid var(--button-line-color);
-  border-radius: var(--button-corner-radius);
-  background: var(--button-background-color);
-  color: var(--button-color);
-  font: inherit;
-}
-
-.action {
-  min-width: 8em;
-  height: var(--button-height);
-  padding: var(--button-padding);
+.methods svg {
+  flex: none;
+  width: var(--user-glyph-size);
+  height: var(--user-glyph-size);
+  stroke-width: var(--entry-icon-stroke);
 }
 
 .step {
@@ -210,11 +152,6 @@
   font: inherit;
 }
 
-.action:disabled,
-.methods button:disabled {
-  color: var(--dim-icon-button-color);
-}
-
 .methods {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -234,8 +171,16 @@
   max-width: 100%;
   height: 44px;
   padding: 0 var(--user-row-gap);
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--button-corner-radius);
+  background: var(--button-background-color);
+  color: var(--button-color);
+  font: inherit;
   font-size: var(--user-title-size);
   white-space: nowrap;
+}
+.methods button:disabled {
+  color: var(--dim-icon-button-color);
 }
 .methods button:focus-visible {
   outline: 2px solid var(--analysis-accent);
@@ -260,7 +205,7 @@
     gap: var(--user-section-gap);
   }
 }
-/* What the player can do moves below the words. */
+/* What the player can do moves below the words, as in every row of a card. */
 @container page (width < 520px) {
   .group > div {
     grid-auto-flow: row;
@@ -276,18 +221,11 @@
     height: 44px;
     font-size: 20px;
   }
-  .words ~ * {
-    grid-column: 2;
-    justify-self: start;
-  }
 }
 /* Below the width of a sign-in button and its insets, the picture gives up its column. */
 @container page (width < 300px) {
   .profile {
     grid-template-columns: minmax(0, 1fr);
     padding: var(--files-toolbar-gap);
-  }
-  .words ~ * {
-    grid-column: 1;
   }
 }

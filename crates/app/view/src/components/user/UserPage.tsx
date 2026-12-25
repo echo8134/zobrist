@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AccountRevision } from "../../component";
+import cardStyles from "../../controls/Cards.module.css";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
 import type { ZobristAction } from "../../generated/ZobristAction";
@@ -21,24 +22,19 @@ import {
 } from "../../ipc";
 import styles from "./UserPage.module.css";
 
+const { title, card, piece, words, name, description, refusal, action } =
+  cardStyles;
 const {
-  content,
-  title,
-  card,
+  page,
   profile,
   portrait,
-  words,
+  about,
   state: stateLine,
   accounts,
   group,
   account: accountCard,
-  piece,
-  name,
   foot,
   connected,
-  description,
-  refusal,
-  action,
   methods,
   google: googleArtwork,
   step,
@@ -227,7 +223,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
       >
         {initial ?? <User />}
       </span>
-      <div className={words}>
+      <div className={`${words} ${about}`}>
         <h2 id="zobrist-account">Zobrist account</h2>
         <p className={stateLine} role="status">
           {account?.state === "SignedIn" ? (
@@ -393,7 +389,7 @@ export function UserPage({
   );
   const message = error || (account?.state === "Refused" && account.message);
   return (
-    <div className={content}>
+    <div className={page}>
       <ZobristProfile active={active} onAccountChange={onZobristChange} />
       <div className={accounts}>
         <section className={group} aria-labelledby="chess-accounts">
