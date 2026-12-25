@@ -20,7 +20,7 @@ use crate::{Database, OpenError, PgnGameRow, SearchText};
 
 pub(super) const PAGE_SIZE: usize = 100;
 /// Up to this many rows, finding the best ones in one pass is faster than counting first.
-const EARLY_ROWS: usize = 500;
+const EARLY_ROWS: usize = 200;
 
 /// The four-digit year of a PGN date, even if its month or day is unknown.
 #[must_use]
