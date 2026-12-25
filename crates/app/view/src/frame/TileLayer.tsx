@@ -197,6 +197,9 @@ export function useTiles(
   } | null>(null);
   const tileDrag = useRef<AbortController | null>(null);
   const skipClick = useRef(false);
+  // A finger cannot point at the handle, so its first tap only opens the buttons of the tile.
+  const [opened, setOpened] = useState<Tile | null>(null);
+  const tapOpens = useRef(false);
   const requestedTasks = useRef(new WeakSet<Tile>());
   const drag = useRef<AbortController | undefined>(undefined);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
@@ -224,6 +227,17 @@ export function useTiles(
       workspaces.set(identity, workspace);
     } else defaults.set(identity, initial);
   }, [workspace, identity, initial, opening, copySelection, startComparison]);
+
+  useEffect(() => {
+    if (!opened) return;
+    const closeOutside = ({ target }: PointerEvent) => {
+      if (!(target instanceof Element && target.closest("[data-open]")))
+        setOpened(null);
+    };
+    document.addEventListener("pointerdown", closeOutside, true);
+    return () =>
+      document.removeEventListener("pointerdown", closeOutside, true);
+  }, [opened]);
 
   useLayoutEffect(() => () => drag.current?.abort(), []);
   useLayoutEffect(
@@ -587,7 +601,6 @@ export function useTiles(
                     key={tile.name}
                     aria-label={leaves ? undefined : tile.name}
                     hidden={maximized !== null && maximized !== tile}
-                    data-board-tile={tile.kind === "Board" || undefined}
                     data-maximized={maximized === tile || undefined}
                     aria-hidden={leaves || undefined}
                     inert={leaves}
@@ -640,7 +653,23 @@ export function useTiles(
                         </FaceIdentity>
                       </AnalysisTile>
                     </StartFaceTasks>
-                    <div className={controlsClass}>
+                    <div
+                      className={controlsClass}
+                      data-open={opened === tile || undefined}
+                      onPointerDownCapture={({ pointerType }) => {
+                        skipClick.current = false;
+                        tapOpens.current =
+                          pointerType === "touch" &&
+                          opened !== tile &&
+                          maximized !== tile;
+                      }}
+                      onClickCapture={(event) => {
+                        if (!tapOpens.current || skipClick.current) return;
+                        tapOpens.current = false;
+                        event.stopPropagation();
+                        setOpened(tile);
+                      }}
+                    >
                       {movable && (
                         <button
                           type="button"
