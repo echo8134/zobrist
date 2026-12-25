@@ -20,12 +20,30 @@ export type Component = {
   /** The PGN file that takes a game without a file. At most one component answers. */
   saveTarget?: () => string | undefined;
 } & (
-  | { beside: Beside; page?: undefined; home?: undefined; hears?: undefined }
+  | {
+      beside: Beside;
+      page?: undefined;
+      home?: undefined;
+      today?: undefined;
+      startGame?: undefined;
+      hears?: undefined;
+    }
   | {
       beside?: Beside;
       page: Page;
       /** A section on Home, in the order of the list. */
       home?: (props: { app: PageApp }) => ReactNode;
+      /** A line in For you today on Files. It draws nothing while there is nothing to do. */
+      today?: (props: { app: PageApp; active: boolean }) => ReactNode;
+      /**
+       * The game at the top of Files while the player has none to continue. Without a game it
+       * draws `otherwise`. At most one component answers.
+       */
+      startGame?: (props: {
+        app: PageApp;
+        active: boolean;
+        otherwise: ReactNode;
+      }) => ReactNode;
       /** What the component does when a fact is told. It runs also while no face of the component is shown. */
       hears?: {
         [Notice in keyof Notices]?: (
@@ -317,6 +335,8 @@ export type Notices = {
   databaseWritten: { path: string };
   /** The player chose a collection of Files on another page. */
   openDatabase: { path: string; title: string; background: boolean };
+  /** The player wants to train this repertoire. */
+  trainRepertoire: { path: string };
   /** The player needs the accounts in User to go on. */
   connectAccount: { service: "Lichess" };
   /** A game of a file moved in its file or left it. */

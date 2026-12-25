@@ -131,6 +131,41 @@ describe("the training of an opening repertoire", () => {
     });
   }).timeout(60_000);
 
+  it("starts afresh when Files asks for another repertoire during a training", async () => {
+    const other = join(work, "Other.pgn");
+    writeFileSync(other, "1. c4 e5 2. Nc3 *\n");
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, database);
+      await train(app, "White repertoire");
+      await asks(app, "White", start, "2 of 2");
+      await main(app).$("aria/Back to the repertoires").click();
+      await importPgn(app, other, join(work, "Other.zobrist"));
+      await allCollections(app);
+      await app.$("aria/Manage Other.zobrist").click();
+      await app.$('[role="menu"]').$("aria/Use as").click();
+      await app
+        .$('[role="menu"][aria-label="Use as"]')
+        .$("aria/White repertoire")
+        .click();
+      await app.$("nav").$("aria/Opening repertoire").click();
+      await main(app).$("aria/Train Other.zobrist").click();
+      await asks(app, "White", start, "2 of 2");
+      await playExercise(app, "white", "c2", "c4");
+      await asks(app, "White", "1. c4 e5", "1 of 2");
+
+      await allCollections(app);
+      const today = main(app).$('section[aria-label="For you today"]');
+      // The start is known by now, also in the other repertoire.
+      await expect(today.$("small=1 position left in Lines")).toBeDisplayed();
+      await today.$("button=Train").click();
+      await asks(app, "White", "1. e4 e5", "1 of 2");
+      // After 1. c4 e5 the queen could not reach that square.
+      await playExercise(app, "white", "d1", "h5");
+      await says(app, "2. Qh5 is not in your repertoire. Try another move.");
+    });
+  }).timeout(60_000);
+
   it("trains a game only from the color that the player chose for it", async () => {
     const game = (app: WebdriverIO.Browser, number: number) =>
       main(app).$(`aria/Preview game ${number}`);

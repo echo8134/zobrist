@@ -752,7 +752,7 @@ fn collection_file(selected: Option<tauri_plugin_dialog::FilePath>) -> io::Resul
         )
     })?;
     if kind == CollectionFileKind::ChessBase && !cfg!(windows) {
-        return Err(io::Error::other("ChessBase import requires Windows."));
+        return Err(io::Error::other(CHESS_BASE_UNAVAILABLE));
     }
     Ok(Response::PickCollectionFile {
         file: Some(CollectionFile { path, kind }),
@@ -777,6 +777,9 @@ fn collection_kind(file: &Path) -> Option<CollectionFileKind> {
         None
     }
 }
+
+/// What a player reads who picks a `.cbh` or `.2cbh` file in an app without the converter.
+pub(super) const CHESS_BASE_UNAVAILABLE: &str = "This version cannot open ChessBase databases yet. Export them as PGN in ChessBase and open that file.";
 
 pub(super) fn is_chess_base(file: &Path) -> bool {
     let extension = file.extension().unwrap_or_default();
@@ -1063,7 +1066,7 @@ mod tests {
             if kind == "ChessBase" && !cfg!(windows) {
                 assert_eq!(
                     picked.unwrap_err().to_string(),
-                    "ChessBase import requires Windows."
+                    "This version cannot open ChessBase databases yet. Export them as PGN in ChessBase and open that file."
                 );
             } else {
                 assert_eq!(

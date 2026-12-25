@@ -33,7 +33,7 @@ describe("the move menu in the desktop window", () => {
     await expectMove(browser, "e5");
     await expect(menu()).toBeDisplayed();
 
-    await rightClick(browser.$("main cg-board"));
+    await rightClick(browser.$("main[data-game] cg-board"));
     await expect(menu()).not.toExist();
     const squareMenu = browser.$('[role="menu"][aria-label="Board tools"]');
     await expect(squareMenu).toBeFocused();

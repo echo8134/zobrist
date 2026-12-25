@@ -110,9 +110,21 @@ fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io:
             }
             start = settled;
         }
-        trail.borrow_mut().forget_unread_words_before(start);
-        collector.begin(trail.borrow().start_at(start)?);
-        let end = |reader| trail.borrow().end_before(place(reader));
+        let start_in_source = {
+            let mut trail = trail.borrow_mut();
+            trail.forget_unread_words_before(start);
+            trail.take_skipped_before(start);
+            trail.start_at(start)?
+        };
+        collector.begin(start_in_source);
+        let end = |reader| -> io::Result<EntryEnd> {
+            let place = place(reader);
+            let mut trail = trail.borrow_mut();
+            Ok(EntryEnd {
+                source_offset: trail.end_before(place)?,
+                skips_text: trail.take_skipped_before(place),
+            })
+        };
         match reader.read_game(&mut collector) {
             Ok(Some(())) => {
                 if matches!(input, Input::Complete)
@@ -295,6 +307,10 @@ pub enum Entry {
         /// with only tags that another game follows, and for that other game, because
         /// pgn-reader reads the two as one and gives no place between them.
         range: Option<Range<u64>>,
+        /// Whether the range holds text that the reader skipped without a problem: a comment
+        /// behind `;`, a line that starts with `%`, a tag line without quotes, or a word in the
+        /// moves that is not a move. Always `false` for a game without a range.
+        skips_text: bool,
     },
     /// Text between two games that holds no tag, no move, no comment, and no result marker. It
     /// is not a game.
@@ -429,6 +445,12 @@ enum Start {
     Unknown,
 }
 
+/// Where the entry that was read ends in the source, and whether pgn-reader skipped text in it.
+struct EntryEnd {
+    source_offset: u64,
+    skips_text: bool,
+}
+
 enum Phase {
     /// The tags so far and their size.
     Tags(Vec<Tag>, usize),
@@ -500,7 +522,7 @@ impl<'trail, F: FnMut(Entry)> Collector<'trail, F> {
     /// Sorts damage by phase. pgn-reader reports a tag line longer than its buffer, which happens
     /// only in the tags, and a comment open at the end of the source, which happens only in the
     /// move text. After a skipped tag line the next `read_game` continues the same game.
-    fn recover(&mut self, end: u64) {
+    fn recover(&mut self, end: EntryEnd) {
         match &mut self.phase {
             Phase::Tags(..) => self.record_first_problem(Reason::UnreadableTagLine),
             Phase::Moves(_) => {
@@ -527,16 +549,16 @@ impl<'trail, F: FnMut(Entry)> Collector<'trail, F> {
         self.comment.extend_from_slice(bytes);
     }
 
-    fn finish_game_left_open(&mut self, end: u64) {
+    fn finish_game_left_open(&mut self, end: EntryEnd) {
         if self.problem.is_some() {
             self.finish(Some(end));
         }
     }
 
-    fn finish(&mut self, end: Option<u64>) {
-        let range = match (mem::replace(&mut self.start, Start::Unset), end) {
-            (Start::At(start), Some(end)) => Some(start..end),
-            _ => None,
+    fn finish(&mut self, end: Option<EntryEnd>) {
+        let (range, skips_text) = match (mem::replace(&mut self.start, Start::Unset), end) {
+            (Start::At(start), Some(end)) => (Some(start..end.source_offset), end.skips_text),
+            _ => (None, false),
         };
         let builder = match mem::take(&mut self.phase) {
             Phase::Moves(builder) => *builder,
@@ -568,6 +590,7 @@ impl<'trail, F: FnMut(Entry)> Collector<'trail, F> {
                     game: Box::new(game),
                     problem,
                     range,
+                    skips_text,
                 }
             }
         };
@@ -809,6 +832,8 @@ struct Trail {
     turns: Vec<(u64, u64)>,
     /// The words that [`UNREAD`] stands for, each with its place in the bytes handed out.
     unread_words: VecDeque<(u64, String)>,
+    /// Where pgn-reader skips text, as places in the bytes handed out.
+    skipped: VecDeque<u64>,
 }
 
 impl Trail {
@@ -873,6 +898,24 @@ impl Trail {
     fn next_unread_word(&mut self) -> String {
         let word = self.unread_words.pop_front();
         word.map_or_else(|| UNREAD.to_owned(), |(_, word)| word)
+    }
+
+    /// Notes that pgn-reader will skip text this many bytes behind those handed out so far.
+    fn add_skipped(&mut self, ahead: usize) {
+        // pgn-reader never falls further behind than this. The places before belong to the entry
+        // that it reads now, so one of them is enough and memory stays flat.
+        let passed = self.handed().saturating_sub(KEPT_BYTES as u64);
+        while self.skipped.get(1).is_some_and(|place| *place < passed) {
+            self.skipped.pop_front();
+        }
+        self.skipped.push_back(self.handed() + ahead as u64);
+    }
+
+    /// Forgets the skipped text before a place, and returns whether there was any.
+    fn take_skipped_before(&mut self, handed: u64) -> bool {
+        let count = self.skipped.partition_point(|place| *place < handed);
+        self.skipped.drain(..count);
+        count > 0
     }
 
     /// The source offset behind the last of the first kept bytes that is not white space.
@@ -1005,6 +1048,10 @@ impl<'trail, R: Read> PreparedText<'trail, R> {
             }
             match self.scanner.step(text) {
                 Step::Keep(length) => self.kept += length,
+                Step::KeepSkipped(length) => {
+                    self.trail.borrow_mut().add_skipped(self.kept);
+                    self.kept += length;
+                }
                 Step::Replace(replacement) => self.replacement = Some(replacement),
             }
         }

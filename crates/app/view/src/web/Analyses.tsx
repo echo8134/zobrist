@@ -997,33 +997,6 @@ export function Analyses({
             >
               Engine
             </button>
-            {current && !editor.conflict && (
-              <label className="history">
-                <History />
-                <select
-                  aria-label="Version"
-                  disabled={busy || current.version === 1}
-                  value={preview?.version ?? current.version}
-                  onChange={(event) => {
-                    const version = Number(event.target.value);
-                    if (version === current.version) {
-                      setPreview(undefined);
-                      setError("");
-                    } else read(current.id, version);
-                  }}
-                >
-                  {Array.from({ length: current.version }, (_, index) => (
-                    <option
-                      key={current.version - index}
-                      value={current.version - index}
-                    >
-                      Version {current.version - index}
-                      {index === 0 ? " (current)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
             <button
               type="button"
               className="actionButton"
@@ -1087,7 +1060,14 @@ export function Analyses({
                   {editor.pendingComment}
                 </p>
               )}
-              {error && <p role="alert">{error}</p>}
+              {error && (
+                <p role="alert">
+                  {error}
+                  {showsCloud &&
+                    editor.pendingComment !== undefined &&
+                    " Close Cloud to change your comment."}
+                </p>
+              )}
               {editor.conflict && (
                 <p role="alert">
                   A newer version exists. {editor.conflict} Save a copy or
@@ -1167,6 +1147,33 @@ export function Analyses({
               </>
             ) : (
               <>
+                {current && (
+                  <label className="history">
+                    <History />
+                    <select
+                      aria-label="Version"
+                      disabled={busy || current.version === 1}
+                      value={preview?.version ?? current.version}
+                      onChange={(event) => {
+                        const version = Number(event.target.value);
+                        if (version === current.version) {
+                          setPreview(undefined);
+                          setError("");
+                        } else read(current.id, version);
+                      }}
+                    >
+                      {Array.from({ length: current.version }, (_, index) => (
+                        <option
+                          key={current.version - index}
+                          value={current.version - index}
+                        >
+                          v{current.version - index}
+                          {index === 0 ? " (current)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <span role="status">
                   {reading
                     ? "Loading…"

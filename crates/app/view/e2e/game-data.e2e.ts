@@ -29,7 +29,7 @@ const fileText = () => readFileSync(file, "utf8");
 const names = ["White", "Black", "Event", "Site", "Date", "Round"] as const;
 type Name = (typeof names)[number];
 
-const board = () => browser.$("main cg-board");
+const board = () => browser.$("main[data-game] cg-board");
 const form = () => browser.$("dialog:modal form");
 const gameMenu = () => browser.$("main:not([hidden])").$("button=Game");
 const closeButton = () => form().$("button=Close");

@@ -214,7 +214,7 @@ test("only background presses on game rows bypass pane activation and editor blu
   const list = { path: "round.pgn", title: "Round", page: "Files" };
   vi.mocked(useState).mockReturnValueOnce([
     {
-      tabs: [{ game: 1, picture: { tags: [] } }],
+      tabs: [{ game: 1, picture: { tags: [], notation: [] } }],
       shownTab: 1,
       documents: [list],
       pairs: [
@@ -300,8 +300,8 @@ test.each([true, false])(
     ask.mockClear().mockResolvedValueOnce({
       type: "RestoreBoards",
       boards: [
-        { game: 4, picture: { tags: [] } },
-        { game: 7, picture: { tags: [] } },
+        { game: 4, picture: { tags: [], notation: [] } },
+        { game: 7, picture: { tags: [], notation: [] } },
       ],
       selected: 4,
     });

@@ -63,6 +63,7 @@ vi.mock("react", async (original) => {
 
 type Part = ReactElement<{
   children?: ReactNode;
+  className?: string;
   hidden?: boolean;
   name?: string;
   label?: string;
@@ -80,6 +81,7 @@ type Part = ReactElement<{
   run?: () => void;
   entries?: { name?: string; run?: () => void }[];
   picture?: { place: number[] };
+  edit?: (intent: object) => void;
   focused?: boolean;
   panel?: { content: ReactNode };
   active?: boolean;
@@ -329,6 +331,23 @@ test("My analyses refreshes its list and opens a saved analysis on the board", a
   expect(workspace()?.focused).toBe(true);
 });
 
+test("the versions of a saved analysis stand beside Save, so the menus keep one row", async () => {
+  editor = { current: saved, title: saved.title, pgn: saved.pgn };
+  await settle();
+  const versions = parts(page)
+    .filter(({ props }) => ["bar", "actions"].includes(props.className ?? ""))
+    .map((part) => [
+      part.props.className,
+      parts(part)
+        .filter(({ type }) => type === "option")
+        .map(text),
+    ]);
+  expect(versions).toEqual([
+    ["bar", []],
+    ["actions", ["v2 (current)", "v1"]],
+  ]);
+});
+
 test("a refused save says so between the title and the board", async () => {
   editor = { title: "Mine", pgn: "1. d4 *" };
   save.mockRejectedValue(
@@ -348,6 +367,21 @@ test("a refused save says so between the title and the board", async () => {
     "Your storage is full. This version was not saved.",
     "board",
   ]);
+});
+
+test("a refused comment says how to reach its field while Cloud covers it", async () => {
+  editor = { title: "Mine", pgn: "1. d4 *", pendingComment: "Try }" };
+  await settle();
+  editAnalysis.mockRejectedValueOnce(new ApiError(422, "Remove the }."));
+  workspace()?.edit?.({ type: "SetComment", text: "Try }" });
+  await settle();
+  expect(alerts()).toEqual(["Remove the }."]);
+  await clickCloud();
+  expect(alerts()).toEqual([
+    "Remove the }. Close Cloud to change your comment.",
+  ]);
+  await clickCloud();
+  expect(alerts()).toEqual(["Remove the }."]);
 });
 
 test("a saved analysis that cannot open says so in the list and leaves the draft alone", async () => {

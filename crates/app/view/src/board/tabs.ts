@@ -83,6 +83,22 @@ export type DocumentTab = {
   key?: string;
 };
 
+/** The board the player used last, unless nothing was ever done on it. */
+export function lastBoard({ tabs, shownTab, usedBoards = [] }: Shown) {
+  const latest = [
+    shownTab,
+    ...usedBoards,
+    ...tabs.map(({ game }) => game).reverse(),
+  ];
+  const used = tabs.filter(
+    ({ picture }) =>
+      picture.notation.length > 0 || picture.unsaved || picture.file,
+  );
+  return latest
+    .map((game) => used.find((tab) => tab.game === game))
+    .find((tab) => tab !== undefined);
+}
+
 export function documentKey(document: DocumentTab) {
   return document.key ?? document.path;
 }
@@ -123,6 +139,8 @@ export type Shown = {
   shownTab: Tab["game"] | undefined;
   /** Previously focused tabs, most recent first, for returning after a page closes. */
   awayFrom?: readonly TabKey[] | undefined;
+  /** Boards that had the focus before, most recent first. Lists and pages do not count. */
+  usedBoards?: readonly number[];
   /** A tab stands in one pair at most. The pair of the focused tab fills the window. */
   pairs?: readonly Pair[] | undefined;
   /** Splitting fixes the strip order. Lists in Back stay mounted but leave the strip. */
@@ -590,8 +608,21 @@ function withoutCloseAfterSave(shown: Shown): Shown {
   return rest;
 }
 
+/** Remembers the board that lost the focus and forgets boards that are closed. */
+function withUsedBoards(before: Shown, next: Shown): Shown {
+  if (before.tabs === next.tabs && before.shownTab === next.shownTab)
+    return next;
+  const { usedBoards = [], ...rest } = next;
+  const left = before.shownTab === next.shownTab ? undefined : before.shownTab;
+  const used = [
+    ...(left === undefined ? [] : [left]),
+    ...usedBoards.filter((game) => game !== left),
+  ].filter((game) => next.tabs.some((tab) => tab.game === game));
+  return used.length ? { ...rest, usedBoards: used } : rest;
+}
+
 export function apply(shown: Shown, change: Change): Shown {
-  const next = withChange(shown, change);
+  const next = withUsedBoards(shown, withChange(shown, change));
   const tab = next.tabs.find(({ game }) => game === next.closesAfterSave);
   // The save form closes after a save and after a cancel. Only a save leaves no changes.
   const waits = tab && (tab.gameData === "openToSave" || !tab.picture.unsaved);
@@ -1298,6 +1329,8 @@ const refusedSaves: Record<GameFileRefusal, string> = {
   fileChanged:
     "The file changed since this game was opened. Save it as a new game.",
   changeInProgress: "Another change to this file is still running. Try again.",
+  partlyRead:
+    "Only a part of this game could be read, and saving would delete the rest from the file. Save it as a new game.",
   cannotReplace: "The game cannot be replaced in its file.",
   cannotWrite: "The file cannot be written.",
 };

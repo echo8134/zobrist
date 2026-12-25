@@ -83,10 +83,10 @@ describe("the menu on a move in the notation", () => {
     await expect(editor).toBeFocused();
     await editor.setValue("Hold the centre.");
     await browser.$("aria/Maximize Notation").click();
-    await expect(browser.$("main cg-board")).not.toBeDisplayed();
+    await expect(browser.$("main[data-game] cg-board")).not.toBeDisplayed();
     await expect(editor).toHaveValue("Hold the centre.");
     await browser.$("aria/Restore Notation").click();
-    await expect(browser.$("main cg-board")).toBeDisplayed();
+    await expect(browser.$("main[data-game] cg-board")).toBeDisplayed();
     await browser.$("aria/Save comment").click();
     await expect(editor).not.toExist();
     await expectMove(browser, "Nf3");

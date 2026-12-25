@@ -125,7 +125,7 @@ describe("following the board with the Lichess endgame tablebase", () => {
     );
     await release(200);
     await expectResult();
-    await expect(browser.$("main cg-board")).toBeDisplayed();
+    await expect(browser.$("main[data-game] cg-board")).toBeDisplayed();
     await expect(
       browser.$("main section[aria-label=Notation]"),
     ).toBeDisplayed();

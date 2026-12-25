@@ -9,7 +9,7 @@ const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
 
-const board = () => browser.$("main cg-board");
+const board = () => browser.$("main[data-game] cg-board");
 const move = (name: string) =>
   browser.$("main section[aria-label=Notation] ol").$(`button=${name}`);
 
@@ -124,7 +124,9 @@ describe("the tools of the notation", () => {
       notation: "1. [e4]",
       dimTools: ["Promote variation", "Delete variation", "Delete the rest"],
     });
-    expect(await browser.$$("main cg-board piece.black.pawn").length).toBe(8);
+    expect(
+      await browser.$$("main[data-game] cg-board piece.black.pawn").length,
+    ).toBe(8);
 
     await boardAction("Redo").click();
 
@@ -168,7 +170,7 @@ describe("the tools of the notation", () => {
         "Delete the rest",
       ],
     });
-    expect(await browser.$$("main cg-board piece").length).toBe(32);
+    expect(await browser.$$("main[data-game] cg-board piece").length).toBe(32);
 
     await browser.keys(["Control", "y"]);
 
@@ -213,7 +215,7 @@ describe("the tools of the notation", () => {
       dimTools: ["Redo", "Delete the rest"],
     });
     await expect(
-      browser.$$("main cg-board piece.anim"),
+      browser.$$("main[data-game] cg-board piece.anim"),
     ).toBeElementsArrayOfSize(0);
     const picture = await browser.saveScreenshot(
       `${screenshots}/notation-tools.png`,

@@ -164,10 +164,12 @@ type Props = {
   /** Offers the menu of the board also where no tile holds the board. */
   menuWithoutTile?: boolean;
   /**
-   * Lets the player choose the reply before the next picture arrives. The board marks it and
-   * plays it on that picture, or drops the mark if the reply is not legal there.
+   * The moves that the player made and the picture does not have yet, in order. The board shows
+   * them on the picture and takes further moves, although nobody knows yet if they are legal.
+   * When the first one turns out to be a promotion without a piece, the board asks for it and
+   * passes the whole move to `onMove`, or drops the moves when the player cancels.
    */
-  keepsNextMove?: boolean;
+  ahead?: { moves: readonly Move[]; drop: () => void };
   onMove: (move: Move) => void;
   setup?:
     | {
@@ -205,6 +207,23 @@ function shapesOfBoard(drawn: readonly DrawShape[]): Shapes {
   return shapes;
 }
 
+/** Plays the moves on the board and lets the player choose the next one like a premove. */
+function showAhead(api: Api, moves: readonly Move[], turn: Side) {
+  const other = turn === "white" ? "black" : "white";
+  for (const { from, to, promotion } of moves) {
+    const piece = api.state.pieces.get(from as Key);
+    api.move(from as Key, to as Key);
+    if (piece && promotion)
+      api.setPieces(new Map([[to as Key, { ...piece, role: promotion }]]));
+  }
+  const moved = moves.length % 2 ? turn : other;
+  api.set({
+    turnColor: moved,
+    movable: { color: moved === turn ? other : turn },
+    animation: { enabled: true },
+  });
+}
+
 export function Board({
   picture,
   preview,
@@ -217,7 +236,7 @@ export function Board({
   onFlip,
   onAppearance,
   menuWithoutTile = false,
-  keepsNextMove = false,
+  ahead,
   onMove,
   onShapes,
   setup,
@@ -238,10 +257,17 @@ export function Board({
     picture: BoardPicture;
     squares: MoveSquares;
   } | null>(null);
-  const waitingPromotion =
-    setup === undefined && promotionInPicture?.picture === picture
-      ? promotionInPicture.squares
-      : null;
+  const first = ahead?.moves[0];
+  const promotionAhead =
+    first?.promotion === null &&
+    picture.legalMoves.some(
+      ({ from, to, promotion }) =>
+        promotion && from === first.from && to === first.to,
+    );
+  let waitingPromotion: MoveSquares | null = null;
+  if (promotionAhead) waitingPromotion = first;
+  else if (setup === undefined && promotionInPicture?.picture === picture)
+    waitingPromotion = promotionInPicture.squares;
 
   const lit = !!live && !setup && !waitingPromotion;
   const [held, setHeld] = useState<Key>();
@@ -334,6 +360,20 @@ export function Board({
     if (groundApi.current) cancelDrawing(groundApi.current.state);
   }, [picture.revision, bottomSide, groundApi]);
 
+  const playLegal = useCallback(
+    (from: string, to: string) => {
+      const played = picture.legalMoves.find(
+        (legal) => legal.from === from && legal.to === to,
+      );
+      if (played?.promotion) {
+        setPromotionInPicture({ picture, squares: { from, to } });
+      } else {
+        onMove({ from, to, promotion: null });
+      }
+    },
+    [picture, onMove],
+  );
+
   useLayoutEffect(() => {
     if (groundElement.current === null) {
       return;
@@ -365,28 +405,7 @@ export function Board({
           free: false,
           color: picture.turn,
           dests: targets,
-          events: {
-            after: (from, to) => {
-              const played = picture.legalMoves.find(
-                (legal) => legal.from === from && legal.to === to,
-              );
-              if (played?.promotion) {
-                setPromotionInPicture({ picture, squares: { from, to } });
-              } else {
-                if (keepsNextMove) {
-                  // The same side stays to move until the answer, so the board takes a move of
-                  // the other side as one to play later.
-                  groundApi.current?.set({
-                    turnColor: picture.turn,
-                    movable: {
-                      color: picture.turn === "white" ? "black" : "white",
-                    },
-                  });
-                }
-                onMove({ from, to, promotion: null });
-              }
-            },
-          },
+          events: ahead ? {} : { after: playLegal },
         },
         drawable: {
           enabled: true,
@@ -395,6 +414,16 @@ export function Board({
           shapes: drawShapes(picture),
           onChange: (drawnShapes) => onShapes(shapesOfBoard(drawnShapes)),
         },
+        ...(ahead && {
+          // The moves ahead stood on the board before, so they must not glide there again.
+          animation: { enabled: ahead.moves.length === 0 },
+          premovable: {
+            enabled: ahead.moves.length > 0 && waitingPromotion === null,
+            // A click on another piece of the same side chooses that piece.
+            additionalPremoveRequirements: ({ friendlies, dest }) =>
+              !friendlies.has(dest.key),
+          },
+        }),
       };
     } else {
       const { position } = setup.draft;
@@ -443,8 +472,9 @@ export function Board({
       };
     } else {
       groundApi.current.set(drawn);
-      if (keepsNextMove) groundApi.current.playPremove();
     }
+    if (ahead?.moves.length)
+      showAhead(groundApi.current, ahead.moves, picture.turn);
     const tool = setup?.draft.tool;
     if (!setup || !tool) {
       return;
@@ -492,12 +522,38 @@ export function Board({
     picture,
     bottomSide,
     waitingPromotion,
-    keepsNextMove,
-    onMove,
+    ahead,
+    playLegal,
     onShapes,
     setup,
     groundApi,
   ]);
+
+  // Chessground reports a move with a timer, and a busy browser handles the next clicks before it.
+  // They would then meet a board without the move. So this looks for the move right after the
+  // event, and the new picture is drawn before the browser takes the next one.
+  useLayoutEffect(() => {
+    if (!ahead) return;
+    const events = new AbortController();
+    const take = () => {
+      const api = groundApi.current;
+      if (!api) return;
+      const { premovable, movable, lastMove } = api.state;
+      const [played, target] = lastMove ?? [];
+      if (premovable.current) {
+        const [from, to] = premovable.current;
+        api.cancelPremove();
+        onMove({ from, to, promotion: null });
+      } else if (!movable.dests && played && target) {
+        // Only a move of the player leaves the board without targets.
+        api.set({ movable: { dests: new Map() } });
+        playLegal(played, target);
+      }
+    };
+    for (const event of ["mousedown", "mouseup", "touchstart", "touchend"])
+      window.addEventListener(event, take, { signal: events.signal });
+    return () => events.abort();
+  }, [ahead, playLegal, onMove, groundApi]);
 
   // The board component keeps automatic shapes apart from the drawings, so the arrows of the
   // repertoire never reach the game.
@@ -678,7 +734,10 @@ export function Board({
             setPromotionInPicture(null);
             onMove({ ...waitingPromotion, promotion });
           }}
-          onCancel={() => setPromotionInPicture(null)}
+          onCancel={() => {
+            setPromotionInPicture(null);
+            if (promotionAhead) ahead?.drop();
+          }}
         />
       )}
     </div>

@@ -7,8 +7,10 @@ import {
   DatabasesPage,
   databaseWritten,
   openDatabase,
+  trainRepertoire,
 } from "./DatabasesPage";
 import { cloudAt, explorerAt, positionSearch } from "./positionSearch";
+import { TrainingToday } from "./TrainingToday";
 
 export const databases = {
   name: "Databases",
@@ -53,7 +55,9 @@ export const databases = {
         <DatabasesPage app={app} active={active ?? true} {...options} />
       ),
   },
+  today: TrainingToday,
   hears: {
+    trainRepertoire: ({ path }) => trainRepertoire(path),
     convertPgn: ({ path }, app) => convertPgn(path, app),
     databaseWritten: ({ path }) => databaseWritten(path),
     openDatabase: (detail, app) => openDatabase(detail, app),
