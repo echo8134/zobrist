@@ -299,7 +299,7 @@ pub enum Request {
         #[ts(type = "number")]
         number: u64,
     },
-    /// Save an open game into its place in its file.
+    /// Save an open game into its place in its PGN file or its database.
     SaveGame {
         /// The open game's number.
         game: usize,
@@ -1501,6 +1501,10 @@ pub struct GamePicture {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     database: Option<PathBuf>,
+    /// The game's number in that database, where a save writes it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    database_number: Option<NonZeroU64>,
     start_comments: Vec<String>,
     place: Vec<usize>,
     notation: Vec<NotationMove>,
@@ -1819,6 +1823,7 @@ impl GamePicture {
             can_redo: editor.can_redo(),
             can_save_copy: matches!(file, GameSource::Copy(..)).then_some(true),
             database: file.database().map(|source| source.path.clone()),
+            database_number: file.database().and_then(|source| source.number),
             start_comments: match editor.game().main_line() {
                 MainLine::Empty { comments } => {
                     comment_texts(comments, &mut MoveReadings::default())

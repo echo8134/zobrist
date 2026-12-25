@@ -1078,8 +1078,13 @@ impl DatabaseGameTarget {
                 return Err(changed());
             }
         }
-        let source =
-            GameSource::database_copy(editor.game().clone(), self.path.clone(), resolved, identity);
+        let source = GameSource::database_copy(
+            editor.game().clone(),
+            self.path.clone(),
+            resolved,
+            identity,
+            Some(self.number),
+        );
         let open = OpenGame::new(editor, source);
         let picture = Box::new(open.picture());
         Ok((open, picture))

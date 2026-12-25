@@ -56,6 +56,7 @@ import {
   save,
   setTag,
   type Tab,
+  tellSaved,
   toolForKey,
 } from "./tabs";
 
@@ -220,18 +221,10 @@ export function BoardPage({
     picked = false,
   ) => {
     if (await save(tab.game, tool, destination, now, change, fields)) {
-      if (tool === "ConfirmDatabase" && destination) {
-        app.tell("databaseWritten", { path: destination });
+      const saved = now(tab.game)?.picture;
+      if (saved) tellSaved(app, saved, picked ? destination : undefined);
+      if (tool === "ConfirmSave" || tool === "ConfirmDatabase")
         boards.afterSave?.();
-        return;
-      }
-      const path = now(tab.game)?.picture.file?.path;
-      if (path !== undefined)
-        app.tell("gamesWritten", {
-          path,
-          ...(picked && destination && { picked: destination }),
-        });
-      if (tool === "ConfirmSave") boards.afterSave?.();
     }
   };
   const [appearanceOpen, setAppearanceOpen] = useState(false);
