@@ -105,7 +105,7 @@ class Preview(unittest.TestCase):
         repeated = subprocess.run([*server, "--repeat-deletions", newest],
                                   capture_output=True, timeout=20)
         self.assertEqual((repeated.returncode, repeated.stdout),
-                         (0, b'{"accounts":0,"training":0}\n'))
+                         (0, b'{"accounts":0,"messages":0,"training":0}\n'))
 
     def test_move(self):
         temporary = tempfile.TemporaryDirectory()
