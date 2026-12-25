@@ -39,9 +39,10 @@ import {
   openPositionGame,
   useDatabases,
 } from "./DatabasesPage";
-import { ExplorerPane, exampleCount } from "./ExplorerPane";
+import { ExplorerPane } from "./ExplorerPane";
 import { isRepertoireFor } from "./Library";
 import { LineCheck } from "./LineCheck";
+import { MovesAndGames } from "./MovesAndGames";
 import {
   cloudAt,
   cloudDestination,
@@ -57,7 +58,7 @@ import { YearFilter } from "./YearFilter";
 
 const { title } = styles;
 const { panel, heading, tabs, content, message, refusal, paging } = styles;
-const { movesArea, gamesArea } = styles;
+const { gamesArea } = styles;
 type Tab = "Moves" | "Games";
 
 /** The tiles that the Cloud button opened. A tile of a copied layout is not one of them. */
@@ -553,7 +554,7 @@ function Results({
   const { page, san } = query;
   const first = (page - 1) * pageSize + 1;
   const short = tab === "Moves";
-  const rows = short ? answer.rows.slice(0, exampleCount) : answer.rows;
+  const { rows } = answer;
   const failure = openError && (
     <p className={refusal} role="alert">
       {openError}
@@ -628,28 +629,34 @@ function Results({
     <>
       {failure}
       {answer.moves.length ? (
-        <div className={movesArea}>
-          <ContinuationTable
-            moves={answer.moves.map(({ play, ...move }) => ({
-              ...move,
-              play:
-                play &&
-                (() => {
-                  void game
-                    .edit({ type: "PlayMove", ...play })
-                    .catch((error) => setOpenError(errorText(error)));
-                }),
-            }))}
-            showGames={(san) => {
-              if (query.san !== san) select(san);
-              showGames();
-            }}
-          />
-        </div>
+        <MovesAndGames
+          moves={
+            <ContinuationTable
+              moves={answer.moves.map(({ play, ...move }) => ({
+                ...move,
+                play:
+                  play &&
+                  (() => {
+                    void game
+                      .edit({ type: "PlayMove", ...play })
+                      .catch((error) => setOpenError(errorText(error)));
+                  }),
+              }))}
+              showGames={(san) => {
+                if (query.san !== san) select(san);
+                showGames();
+              }}
+            />
+          }
+        >
+          <div className={gamesArea}>{games}</div>
+        </MovesAndGames>
       ) : (
-        <p className={message}>All matching games end here.</p>
+        <>
+          <p className={message}>All matching games end here.</p>
+          <div className={gamesArea}>{games}</div>
+        </>
       )}
-      <div className={gamesArea}>{games}</div>
     </>
   );
 }

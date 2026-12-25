@@ -1,0 +1,260 @@
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
+import { fileURLToPath } from "node:url";
+import { expect } from "@wdio/globals";
+import { visitPage } from "./desktop-session";
+import { nativeKey } from "./native-key";
+import { nativePointer } from "./native-pointer";
+
+const pictures = fileURLToPath(
+  new URL("../../../../target/e2e", import.meta.url),
+);
+const key = "sample-key-from-the-window-test";
+
+/** A provider whose answer arrives one piece at a time, each when the test asks for it. */
+async function startProvider() {
+  const questions: unknown[] = [];
+  let write = (_event: object) => {};
+  const server = createServer(async (request, response) => {
+    if (request.headers["x-api-key"] !== key) {
+      response.writeHead(401).end();
+    } else if (request.url === "/v1/models?limit=1000") {
+      response.end(
+        JSON.stringify({
+          data: [
+            {
+              id: "claude-early",
+              display_name: "Claude Early",
+              created_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: "claude-late",
+              display_name: "Claude Late",
+              created_at: "2026-11-01T00:00:00Z",
+            },
+          ],
+        }),
+      );
+    } else if (request.method === "POST" && request.url === "/v1/messages") {
+      const { model, messages } = JSON.parse(await text(request));
+      write = (event) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+      write({ type: "message_start" });
+      questions.push({ model, messages });
+    } else response.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("Expected a port");
+  return {
+    questions,
+    env: { ZOBRIST_TEST_EXPORT_PORT: String(address.port) },
+    say: (words: string) =>
+      write({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: words },
+      }),
+    finish: () => write({ type: "message_stop" }),
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+describe("the Assistant", () => {
+  let work: string;
+  let provider: Awaited<ReturnType<typeof startProvider>>;
+  beforeEach(async () => {
+    mkdirSync(pictures, { recursive: true });
+    work = mkdtempSync(join(pictures, "assistant-"));
+    provider = await startProvider();
+  });
+  afterEach(() => provider.close());
+
+  const popup = (app: WebdriverIO.Browser) =>
+    app.$('[role="dialog"]:not([hidden])');
+  const answers = (app: WebdriverIO.Browser) =>
+    popup(app)
+      .$$("ol > li")
+      .map((exchange) => exchange.getText());
+
+  async function connect(app: WebdriverIO.Browser, typed: string) {
+    const anthropic = popup(app).$('section[aria-label="Anthropic"]');
+    await anthropic.$("input").setValue(typed);
+    await anthropic.$("button=Connect").click();
+  }
+
+  async function choose(app: WebdriverIO.Browser, name: string) {
+    // WebDriver cannot interact with the platform's native select popup.
+    await app.execute(
+      `const [select, name] = arguments;
+       select.value = [...select.options].find((option) => option.text === name).value;
+       select.dispatchEvent(new Event("change", { bubbles: true }));`,
+      await popup(app).$('select[aria-label="Model"]').getElement(),
+      name,
+    );
+  }
+
+  async function askWithEnter(app: WebdriverIO.Browser, question: string) {
+    const asked = provider.questions.length;
+    await popup(app).$("textarea").setValue(question);
+    await expect(popup(app).$("button=Ask")).toBeEnabled();
+    nativeKey("enter");
+    await app.waitUntil(() => provider.questions.length === asked + 1);
+  }
+
+  it("connects with a key, answers piece by piece and stops, and no file holds the key", async () => {
+    await visitPage(
+      work,
+      "Assistant",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        // The window lies over the page, and Files stays the page.
+        await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
+        await expect(popup(app).$("h2")).toHaveText("Assistant: API keys");
+        await expect(popup(app).$$("section h3")).toBeElementsArrayOfSize(2);
+
+        await connect(app, "another-key");
+        await expect(popup(app).$('[role="alert"]')).toHaveText(
+          "The provider does not accept this API key.",
+        );
+        await app.saveScreenshot(join(pictures, "assistant-keys.png"));
+
+        await connect(app, key);
+        await expect(popup(app).$("h2")).toHaveText("Assistant");
+        await expect(popup(app).$('[role="alert"]')).not.toExist();
+        await expect(popup(app).$("textarea")).toBeFocused();
+        expect(
+          await popup(app)
+            .$$("option")
+            .map((option) => option.getText()),
+        ).toEqual(["Choose a model", "Claude Late", "Claude Early"]);
+        await popup(app).$("textarea").setValue("What is a pin?");
+        await expect(popup(app).$("button=Ask")).toBeDisabled();
+        await choose(app, "Claude Late");
+        await expect(popup(app)).toHaveText(
+          expect.stringContaining(
+            "Your questions and this conversation go to Anthropic, who charges you for them.",
+          ),
+        );
+
+        await askWithEnter(app, "What is a pin?");
+        await expect(popup(app).$("textarea")).toHaveValue("");
+        await app.waitUntil(async () =>
+          (await answers(app))[0]?.endsWith("Thinking…"),
+        );
+        provider.say("A piece that");
+        await app.waitUntil(async () =>
+          (await answers(app))[0]?.endsWith("A piece that"),
+        );
+        provider.say(" cannot move.");
+        provider.finish();
+        await expect(popup(app).$("button=Ask")).toBeDisplayed();
+        expect(await answers(app)).toEqual([
+          "What is a pin?Claude LateA piece that cannot move.",
+        ]);
+
+        await askWithEnter(app, "And a skewer?");
+        provider.say("The reverse");
+        await app.waitUntil(async () =>
+          (await answers(app))[1]?.endsWith("The reverse"),
+        );
+        await popup(app).$("button=Stop").click();
+        await expect(popup(app).$("button=Ask")).toBeDisplayed();
+        provider.say(" of a pin.");
+        expect((await answers(app))[1]).toBe(
+          "And a skewer?Claude LateThe reverseStopped.",
+        );
+        await app.saveScreenshot(join(pictures, "assistant.png"));
+        expect(provider.questions).toEqual([
+          {
+            model: "claude-late",
+            messages: [{ role: "user", content: "What is a pin?" }],
+          },
+          {
+            model: "claude-late",
+            messages: [
+              { role: "user", content: "What is a pin?" },
+              { role: "assistant", content: "A piece that cannot move." },
+              { role: "user", content: "And a skewer?" },
+            ],
+          },
+        ]);
+
+        await popup(app).$('[aria-label="New conversation"]').click();
+        await expect(popup(app).$("ol")).not.toExist();
+      },
+      provider.env,
+    );
+
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    expect(
+      JSON.parse(readFileSync(join(profile, "assistant.json"), "utf8")),
+    ).toEqual({
+      provider: "Anthropic",
+      id: "claude-late",
+      name: "Claude Late",
+    });
+    for (const file of readdirSync(work, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (file.isFile())
+        expect(
+          readFileSync(join(file.parentPath, file.name)).includes(key),
+        ).toBe(false);
+    }
+  });
+
+  it("closes with Escape over a board and keeps the draft", async () => {
+    await visitPage(
+      work,
+      "Assistant",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await connect(app, key);
+        await expect(popup(app).$("textarea")).toBeFocused();
+        await popup(app).$("textarea").setValue("What is a fork?");
+        nativeKey("escape");
+        await expect(app.$('[role="dialog"]')).not.toBeDisplayed();
+        const entry = app.$("nav").$("aria/Assistant");
+        await expect(entry).toBeFocused();
+        await expect(entry).toHaveAttribute("aria-expanded", "false");
+
+        await app.$("header").$("aria/New board").click();
+        await expect(app.$("main[data-game] cg-board")).toBeDisplayed();
+        await entry.click();
+        await expect(popup(app).$("textarea")).toHaveValue("What is a fork?");
+        // The window leaves the row of menus free and moves off the notation by its title.
+        const drag = async (right: number, down: number) => {
+          const steps = await app.execute(
+            `const { left, top } = document.querySelector('[role="dialog"] h2').getBoundingClientRect();
+             const x = Math.round(screenX + left + 20);
+             const y = Math.round(screenY + top + 8);
+             return ["move", x, y, "press", 1, "move", x + ${right}, y + ${down}, "release", 1].join(" ");`,
+          );
+          nativePointer(...String(steps).split(" "));
+        };
+        const box = async () =>
+          String(
+            await app.execute(
+              `const { left, top, bottom } = document.querySelector('[role="dialog"]').getBoundingClientRect();
+               return [left, top, bottom].join(" ");`,
+            ),
+          );
+        expect(await box()).toBe("892 88 792");
+        await drag(-300, 200);
+        await app.waitUntil(async () => (await box()) === "592 288 792");
+        await drag(500, -250);
+        await app.waitUntil(async () => (await box()) === "892 88 792");
+        await app.saveScreenshot(join(pictures, "assistant-board.png"));
+      },
+      provider.env,
+    );
+  });
+});
