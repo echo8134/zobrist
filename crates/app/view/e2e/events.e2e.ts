@@ -190,6 +190,27 @@ ${moves}
               'main[data-game]:not([hidden]) section[aria-label="Notation"] [aria-current]',
             ),
           ).toHaveText("Qh4#");
+
+          // The games stay on the screen while the board beside them has the focus.
+          await app.$("header").$("button=Spring Open").click();
+          await app.$("header").$("aria/Open in split view").click();
+          await app
+            .$('main[aria-label="Choose a view"]')
+            .$("button=New board")
+            .click();
+          await expect(
+            app.$('main[data-pane="right"][data-game]'),
+          ).toHaveAttribute("data-focused", "true");
+          await expect(tournament).toHaveAttribute("data-pane", "left");
+          await expect(
+            tournament.$('aside[aria-label="Game preview"] cg-board'),
+          ).toBeDisplayed();
+          await tournament.$("button=Boards").click();
+          await expect(tournament).toHaveAttribute("data-focused", "true");
+          await app.$('main[data-pane="right"] cg-board').click();
+          await expect(tournament).not.toHaveAttribute("data-focused");
+          await expect(tournament.$("article cg-board")).toBeDisplayed();
+          await app.saveScreenshot(join(root, "target/e2e/events-split.png"));
         },
         { ZOBRIST_TEST_EXPORT_PORT: String(address.port) },
       );

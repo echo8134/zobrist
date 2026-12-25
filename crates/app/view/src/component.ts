@@ -224,7 +224,10 @@ type Page = {
       app: PageApp;
       documentPath?: string;
       selectBeforeOpen?: boolean;
+      /** Whether the page is shown. A tab with a document also needs the focus for it. */
       active?: boolean;
+      /** Whether the page is shown, also while the other half of a split has the focus. */
+      visible?: boolean;
     },
   ) => ReactNode;
   openPgn?: (path: string, app: PageApp) => void;

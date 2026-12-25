@@ -8,16 +8,16 @@ export const events = {
   name: "Events",
   page: {
     icon: Calendar,
-    view: ({ app, documentPath, active = true, selectBeforeOpen = false }) =>
+    view: ({ app, documentPath, visible = true, selectBeforeOpen = false }) =>
       documentPath ? (
         <BroadcastDocument
           id={documentPath}
           app={app}
-          active={active}
+          visible={visible}
           selectBeforeOpen={selectBeforeOpen}
         />
       ) : (
-        <EventsPage app={app} active={active} />
+        <EventsPage app={app} active={visible} />
       ),
   },
   today: EventsToday,

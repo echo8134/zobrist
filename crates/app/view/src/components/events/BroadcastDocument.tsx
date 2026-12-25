@@ -104,15 +104,15 @@ function ShownGame({
 export function BroadcastDocument({
   id,
   app,
-  active,
+  visible,
   selectBeforeOpen,
 }: {
   id: string;
   app: PageApp;
-  active: boolean;
+  visible: boolean;
   selectBeforeOpen: boolean;
 }) {
-  const running = useVisible() && active;
+  const running = useVisible() && visible;
   const { events, rounds: recent } = useBroadcasts();
   const listed = events?.find((item) => item.id === id);
   // A tournament can leave the list of Lichess while its tab is open.
@@ -328,7 +328,7 @@ export function BroadcastDocument({
         <div className={wall}>
           <RoundBoards
             key={`${round.id} ${search}`}
-            active={active}
+            active={visible}
             games={found}
             open={(game, repertoire, background) =>
               void open(game, repertoire, background)
@@ -346,7 +346,7 @@ export function BroadcastDocument({
           ready
           onClose={() => hidePreview(true)}
           preview={(bottomSide) =>
-            active &&
+            visible &&
             preview && (
               <ShownGame game={preview} bottomSide={bottomSide}>
                 <button
