@@ -1,5 +1,4 @@
 import {
-  ChevronDown,
   ClipboardPaste,
   Database,
   Download,
@@ -10,12 +9,13 @@ import {
   History,
   Link2,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import type { FileListing } from "../component";
-import { Menu, type MenuEntries } from "../controls/Menu";
-import styles from "./FilesToolbar.module.css";
+import type { MenuEntries } from "../controls/Menu";
+import { PageToolbar, ToolbarMenu } from "../controls/PageToolbar";
+import styles from "../controls/PageToolbar.module.css";
 
-const { bar, trigger, primary, popup } = styles;
+const { trigger } = styles;
 export type Panel = "paste" | "link" | "recent";
 
 export function FilesToolbar({
@@ -34,9 +34,7 @@ export function FilesToolbar({
   importing: boolean;
   setImporting: (importing: boolean) => void;
 }) {
-  const titles = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<string>();
   const reveal = (action: () => void) => () => {
     toolbar.current?.closest("main")?.scrollTo(0, 0);
     // What an entry shows stands on Files, not on the Import page.
@@ -96,45 +94,10 @@ export function FilesToolbar({
       run: setup,
     },
   ];
-  function dropdown(label: string, entries: MenuEntries) {
-    const current = label === menu;
-    return (
-      <div className={popup} ref={current ? titles : undefined}>
-        <button
-          type="button"
-          className={label === "Open" ? `${trigger} ${primary}` : trigger}
-          aria-haspopup="menu"
-          aria-expanded={current}
-          onClick={() => setMenu(current ? undefined : label)}
-        >
-          {label === "Open" && <FolderOpen aria-hidden="true" />}
-          {label}
-          <ChevronDown aria-hidden="true" />
-        </button>
-        {current && (
-          <Menu
-            name={label}
-            entries={entries}
-            placement={{ titles }}
-            onClose={(reason) => {
-              if (reason === "dismiss")
-                titles.current
-                  ?.querySelector<HTMLButtonElement>(
-                    'button[aria-expanded="true"][aria-haspopup]',
-                  )
-                  ?.focus();
-              // A click on another trigger opens its menu before this one hears that click.
-              setMenu((open) => (open === label ? undefined : open));
-            }}
-          />
-        )}
-      </div>
-    );
-  }
   return (
-    <div role="toolbar" aria-label="Files" className={bar} ref={toolbar}>
-      {dropdown("Open", open)}
-      {dropdown("New", create)}
+    <PageToolbar name="Files" ref={toolbar}>
+      <ToolbarMenu name="Open" icon={FolderOpen} entries={open} />
+      <ToolbarMenu name="New" entries={create} />
       <button
         type="button"
         className={trigger}
@@ -147,6 +110,6 @@ export function FilesToolbar({
         <Download aria-hidden="true" />
         Import
       </button>
-    </div>
+    </PageToolbar>
   );
 }
