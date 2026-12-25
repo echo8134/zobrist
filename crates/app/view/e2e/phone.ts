@@ -528,6 +528,9 @@ await page.pressText("My games");
 await says("the saved game", own, /Ada/);
 await page.pressText("Ada");
 await says("the saved game on the board", notation, /e4/);
+// A game opens before its first move.
+await page.pressText("e4");
+await says("the board after the move", notation, /King's Pawn/);
 await page.play("c7", "c5");
 await pressSave();
 await until("the game saved in its place", unchanged);
