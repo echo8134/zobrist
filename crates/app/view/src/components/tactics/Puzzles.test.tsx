@@ -1,0 +1,89 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test } from "vitest";
+import type { Puzzle } from "../../generated/Puzzle";
+import type { PuzzleAnswer } from "../../generated/PuzzleAnswer";
+import { LeftOut, PuzzleTask } from "./Puzzles";
+
+const position: Puzzle["position"] = {
+  fen: "6k1/3r1ppp/8/8/8/8/5PPP/RR4K1 w - - 0 30",
+  turn: "white",
+  inCheck: false,
+  legalMoves: [],
+  lastMove: null,
+};
+const puzzle: Puzzle = {
+  number: 1204,
+  name: "Mate in two",
+  task: "White takes the back rank.",
+  position,
+};
+
+function lines(element: React.ReactElement) {
+  return renderToStaticMarkup(element)
+    .replace(/<\/(h2|p)>/g, "\n")
+    .replace(/<[^>]+>/g, "")
+    .trim()
+    .split("\n");
+}
+const task = (verdict?: { answer: PuzzleAnswer; found: boolean }) =>
+  lines(<PuzzleTask puzzle={puzzle} verdict={verdict} />);
+const asked = [
+  "White to move",
+  "White takes the back rank.",
+  "Mate in two · Game 1,204",
+];
+
+test("a puzzle shows its task and no solution", () => {
+  expect(task()).toEqual(asked);
+  expect(
+    lines(
+      <PuzzleTask
+        puzzle={{ ...puzzle, name: null, task: "" }}
+        verdict={undefined}
+      />,
+    ),
+  ).toEqual(["White to move", "Find the solution.", "Game 1,204"]);
+});
+
+test("each move gets its verdict, and only the end shows the solution", () => {
+  expect(
+    task({ answer: { type: "Wrong", notation: "30. h3" }, found: true }),
+  ).toEqual([...asked, "30. h3 is not in the solution. Try another move."]);
+  expect(
+    task({
+      answer: {
+        type: "Reply",
+        notation: "30. Ra8+",
+        after: position,
+        position,
+      },
+      found: true,
+    }),
+  ).toEqual([...asked, "30. Ra8+ is right. Find the next move."]);
+  const answer: PuzzleAnswer = {
+    type: "Solved",
+    notation: "31. Rxd8#",
+    solution: "30. Ra8+ Rd8 31. Rxd8#",
+    position,
+  };
+  expect(task({ answer, found: true })).toEqual([
+    ...asked,
+    "31. Rxd8# is right. You solved it.",
+    "30. Ra8+ Rd8 31. Rxd8#",
+  ]);
+  expect(task({ answer, found: false })).toEqual([
+    ...asked,
+    "31. Rxd8# was the move.",
+    "30. Ra8+ Rd8 31. Rxd8#",
+  ]);
+});
+
+test("games that are no puzzles are counted", () => {
+  expect(renderToStaticMarkup(<LeftOut games={0} />)).toBe("");
+  expect(lines(<LeftOut games={1} />)).toEqual([
+    "1 game is left out, because it has no set position or no solution.",
+  ]);
+  expect(lines(<LeftOut games={1200} />)).toEqual([
+    "1,200 games are left out, because they have no set position or no solution.",
+  ]);
+});
