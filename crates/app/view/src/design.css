@@ -129,6 +129,13 @@
   --board-move-dubious: #f5cb2e;
   --board-move-mistake: #f08228;
   --board-move-blunder: #dc3232;
+  --board-last: #e0c23880;
+  --board-label: #4c463a;
+  --board-drawing-green: #1d7d34;
+  --board-drawing-red: #ab2424;
+  --board-drawing-blue: #1a469c;
+  --board-drawing-yellow: #dd8a00;
+  --board-drawing-edge: #ffffffb3;
   --board-azure-light: #fbfcff;
   --board-azure-dark: #4678b9;
   --board-azure-last: #ffda70bf;
