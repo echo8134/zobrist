@@ -9,8 +9,8 @@ use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use sha2::{Digest, Sha256};
 use shakmaty::Outcome;
 use zip::ZipArchive;
-use zobrist_core::game::Move;
-use zobrist_core::pgn::{self, Entry};
+use zobrist_core::game::{Game, Move};
+use zobrist_core::pgn::{self, Entry, Problem, Reason};
 
 use crate::{DatabaseWriter, PendingWrite};
 
@@ -31,7 +31,7 @@ pub struct PgnReport {
     pub variations: usize,
     /// Comments across all games.
     pub comments: usize,
-    /// Damaged games and runs of stray text.
+    /// Damaged games, games left out and runs of stray text.
     pub problems: usize,
 }
 
@@ -234,49 +234,73 @@ pub fn import_pgn_for_task<T>(
     import.finish(before_publication)
 }
 
-/// Import an in-memory PGN export. Require at least one complete, tagged game and
-/// reject the whole export if a game is damaged or uses unsupported rules.
+/// Imports an in-memory PGN export. Leaves out a complete game whose start position is not legal
+/// or whose variant is not supported, and tells `diagnostics` like [`import_pgn`]. Refuses the
+/// whole export if a game is damaged or cut off, or if no game remains.
 pub fn import_pgn_export_for_task<T>(
     bytes: &[u8],
     destination: &Path,
     task: &PendingWrite,
+    diagnostics: impl FnMut(Option<String>) -> io::Result<()>,
     before_publication: impl FnOnce() -> T,
 ) -> Result<(PgnReport, T), ImportError> {
-    let invalid = |number: u64| {
-        ImportError::Read(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Game {number} is missing, incomplete or unsupported."),
+    let refused = |reason| ImportError::Read(io::Error::new(io::ErrorKind::InvalidData, reason));
+    let damaged = |number: u64| {
+        refused(format!(
+            "Game {number} is missing, incomplete or unsupported. Check it and try again."
         ))
     };
-    let mut import = StagedPgn::new(destination, task, |_| Ok(()))?;
+    let mut import = StagedPgn::new(destination, task, diagnostics)?;
+    let mut number = 0;
     let mut result = Ok(());
     let read = pgn::read_complete_games(bytes, |entry| {
-        if result.is_ok() {
-            result = match &entry {
-                Entry::Game {
-                    game,
-                    problem: None,
-                    range: Some(_),
-                    ..
-                } if !game.tags().is_empty()
-                    && matches!(
-                        game.tag("Variant"),
-                        None | Some("Standard" | "From Position" | "Chess960")
-                    ) =>
-                {
-                    import.push(&entry)
-                }
-                Entry::Game { .. } | Entry::StrayText { .. } => {
-                    Err(invalid(import.report.games + 1))
-                }
-            };
+        if result.is_err() {
+            return;
         }
+        number += 1;
+        result = match &entry {
+            Entry::Game {
+                game,
+                problem,
+                range: Some(_),
+                ..
+            } if !game.tags().is_empty() => match (unsupported(game, problem.as_ref()), problem) {
+                (Some(reason), _) => import.leave_out(left_out_line(number, game, &reason)),
+                (None, None) => import.push(&entry),
+                (None, Some(_)) => Err(damaged(number)),
+            },
+            Entry::Game { .. } | Entry::StrayText { .. } => Err(damaged(number)),
+        };
     });
     result?;
-    if read.is_err() || import.report.games == 0 {
-        return Err(invalid(import.report.games + 1));
+    if read.is_err() || number == 0 {
+        return Err(damaged(number + 1));
+    }
+    if import.report.games == 0
+        && let Some(line) = task.pgn_progress().2
+    {
+        return Err(refused(format!("{line} No game remains.")));
     }
     import.finish(before_publication)
+}
+
+/// Why zobrist cannot hold a game of an export, although the game itself is not damaged.
+fn unsupported(game: &Game, problem: Option<&Problem>) -> Option<String> {
+    match game.tag("Variant") {
+        None | Some("Standard" | "From Position" | "Chess960") => problem
+            .is_some_and(|problem| problem.reason == Reason::InvalidFen)
+            .then(|| "its start position is not legal".to_owned()),
+        Some(variant) => Some(format!("the variant {variant} is not supported")),
+    }
+}
+
+/// Names a game of an export by its chapter on Lichess, or else by its event.
+fn left_out_line(number: u64, game: &Game, reason: &str) -> String {
+    let name = game
+        .tag("ChapterName")
+        .or_else(|| game.tag("Event"))
+        .map_or_else(String::new, |name| format!(" “{name}”"));
+    format!("Game {number}{name} was left out: {reason}.")
 }
 
 struct StagedPgn<'a, F> {
@@ -315,6 +339,13 @@ impl<'a, F: FnMut(Option<String>) -> io::Result<()>> StagedPgn<'a, F> {
             self.writer.push(game).map_err(ImportError::Create)?;
         }
         Ok(())
+    }
+
+    fn leave_out(&mut self, line: String) -> Result<(), ImportError> {
+        self.task.check().map_err(ImportError::Create)?;
+        self.report.problems += 1;
+        self.task.record_pgn_progress(&self.report, Some(&line));
+        (self.diagnostics)(Some(line)).map_err(ImportError::Create)
     }
 
     fn finish<T>(
