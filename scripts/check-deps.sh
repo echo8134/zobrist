@@ -21,6 +21,7 @@ zobrist-server
 # Allowed edges, one per line: a crate, then a workspace crate that it may depend on.
 internal_edges="
 zobrist-board zobrist-core
+zobrist-board zobrist-engine
 zobrist-store zobrist-core
 zobrist-online zobrist-core
 zobrist-online zobrist-store

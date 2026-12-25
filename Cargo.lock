@@ -6115,6 +6115,7 @@ dependencies = [
  "shakmaty",
  "ts-rs",
  "zobrist-core",
+ "zobrist-engine",
 ]
 
 [[package]]
