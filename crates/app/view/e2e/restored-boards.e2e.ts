@@ -263,6 +263,11 @@ describe("boards after quitting and starting zobrist", function () {
       chmodSync(program, 0o700);
       return program;
     });
+    const commands = () =>
+      programs.map((program) => {
+        const log = `${program}.commands`;
+        return existsSync(log) ? readFileSync(log, "utf8") : "";
+      });
     mkdirSync(profile);
     writeFileSync(`${profile}/engines.json`, JSON.stringify(programs));
     const browse = `${work}/Browse.zobrist`;
@@ -309,8 +314,9 @@ describe("boards after quitting and starting zobrist", function () {
         app.$('main:not([hidden]) section[aria-label="Database comparison"]'),
       ).toBeDisplayed();
     });
-    const asked = readFileSync(`${programs[1]}.commands`, "utf8");
-    expect(asked).toContain("go infinite");
+    // The default engine may already have rated the moves of the piece that was played.
+    const asked = commands();
+    expect(asked[1]).toContain("go infinite");
 
     await withDesktopApp(work, async (app) => {
       await expect(tabs(app)).toBeElementsArrayOfSize(2);
@@ -326,8 +332,7 @@ describe("boards after quitting and starting zobrist", function () {
       const engine = tile("Engine", app);
       await expect(engine.$("h2")).toHaveText("single-line");
       await expect(engine.$("aria/Start engine")).toBeEnabled();
-      expect(readFileSync(`${programs[1]}.commands`, "utf8")).toBe(asked);
-      expect(existsSync(`${programs[0]}.commands`)).toBe(false);
+      expect(commands()).toEqual(asked);
       await engine.$("aria/Start engine").click();
       await expect(engine.$("aria/Stop engine")).toBeDisplayed();
     });
