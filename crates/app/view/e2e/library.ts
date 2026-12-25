@@ -39,9 +39,28 @@ export async function showImport(
     await button.click();
   const places = app.$('main:not([hidden]) ul[aria-label="Import from"]');
   await places.$(`button*=${place}`).click();
+  if (place === "Lichess")
+    await app.$("main:not([hidden])").$("button=Studies").click();
   await expect(places.$('[aria-current="true"]')).toHaveText(
     expect.stringContaining(place),
   );
+}
+
+/** Opens the import of the player's own games the way My games leads to it. */
+export async function showGamesImport(
+  app: WebdriverIO.Browser,
+  place: "Lichess" | "Chess.com",
+) {
+  await app.$("nav").$("aria/My games").click();
+  const main = app.$("main:not([hidden])");
+  const toolbar = main.$('[role="toolbar"][aria-label="My games"]');
+  await toolbar.$("button=Import").click();
+  await toolbar
+    .$(`[role="menuitem"][aria-label="Import from ${place}"]`)
+    .click();
+  const panel = main.$(`section[aria-label="Import from ${place}"]`);
+  await expect(panel).toBeDisplayed();
+  return panel;
 }
 
 export async function showRecent(app: WebdriverIO.Browser) {
@@ -61,6 +80,8 @@ export async function showFiles(app: WebdriverIO.Browser) {
   else await app.$("nav").$("aria/Files").click();
   await expect(files).toHaveAttribute("aria-selected", "true");
   await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
+  const importing = filesToolbar(app).$('button[aria-pressed="true"]');
+  if (await importing.isExisting()) await importing.click();
 }
 
 /** Only the list has a heading with a number for each use. */

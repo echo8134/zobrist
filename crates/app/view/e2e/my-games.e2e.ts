@@ -18,7 +18,7 @@ import {
   replyWithPlayerGames,
   signInAs,
 } from "./game-export";
-import { allCollections, documentTab } from "./library";
+import { allCollections, documentTab, showGamesImport } from "./library";
 import { removeFolder } from "./remove-folder";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -510,14 +510,7 @@ describe("My games", () => {
       await replyWithPlayerGames("games");
       await visitPage(work, "My games", async (app) => {
         await app.setWindowSize(1280, 800);
-        const lichess = async () => {
-          const menu = await importMenu(app);
-          await menu
-            .$('[role="menuitem"][aria-label="Import from Lichess"]')
-            .click();
-          return main(app).$('section[aria-label="Import from Lichess"]');
-        };
-        const panel = await lichess();
+        const panel = await showGamesImport(app, "Lichess");
         await expect(panel.$('p[role="status"]')).toHaveText(
           "No Lichess account is connected. Connect it in User, then return here.",
         );
@@ -545,8 +538,7 @@ describe("My games", () => {
           expect.stringContaining("Connected as RookExample"),
         );
 
-        await showMyGames(app);
-        const linked = await lichess();
+        const linked = await showGamesImport(app, "Lichess");
         await expect(linked.$('p[role="status"]')).toHaveText(
           "Connected as RookExample",
         );
@@ -596,12 +588,7 @@ describe("My games", () => {
       try {
         await replyWithPlayerGames("games");
         await visitPage(work, "My games", async (app) => {
-          await (await importMenu(app))
-            .$('button[aria-label="Import from Lichess"]')
-            .click();
-          const panel = main(app).$(
-            'section[aria-label="Import from Lichess"]',
-          );
+          const panel = await showGamesImport(app, "Lichess");
           await panel.$("aria/From").setValue("2026-03-01");
           await panel.$("aria/To").setValue("2026-03-03");
           await panel.$("button=Import games").click();
@@ -616,6 +603,7 @@ describe("My games", () => {
           );
           expect(saved("databases.json")).toEqual([file]);
           expect(saved("library.json")[file].role).toBe("MyGames");
+          await showMyGames(app);
           await expect(rows(app)).toBeElementsArrayOfSize(1);
           expect(readFileSync(file)).toEqual(published);
         });
@@ -643,13 +631,7 @@ describe("My games", () => {
     const panel = (app: WebdriverIO.Browser) =>
       main(app).$('section[aria-label="Import from Lichess"]');
     const openPanel = async (app: WebdriverIO.Browser, name: string) => {
-      await showMyGames(app);
-      if (!(await panel(app).isExisting())) {
-        const menu = await importMenu(app);
-        await menu
-          .$('[role="menuitem"][aria-label="Import from Lichess"]')
-          .click();
-      }
+      await showGamesImport(app, "Lichess");
       await expect(panel(app).$('p[role="status"]')).toHaveText(
         `Connected as ${name}`,
       );
@@ -703,7 +685,9 @@ describe("My games", () => {
         await panel(app).$("button=Import games").click();
         await expect(panel(app).$("output")).toHaveText("No new games.");
         expect(existsSync(rook)).toBe(false);
+        await showMyGames(app);
         await expect(rows(app)).toBeElementsArrayOfSize(0);
+        await showGamesImport(app, "Lichess");
 
         // Nothing counts as imported before the collection is published.
         await replyWithPlayerGames("hold");
@@ -713,13 +697,16 @@ describe("My games", () => {
         await expect(panel(app).$("aria/From")).toBeDisabled();
         await app.waitUntil(async () => (await exportPaths()).length > 0);
         expect(existsSync(rook)).toBe(false);
+        await showMyGames(app);
         await expect(rows(app)).toBeElementsArrayOfSize(0);
+        await showGamesImport(app, "Lichess");
         await replyWithPlayerGames("games");
         // The batch holds one game twice, one ID that differs only in case, and one variant.
         await expect(panel(app).$("output")).toHaveText(
           "Added 2 games to Lichess RookExample. Skipped 1 game already in the database. Left out 1 game that Zobrist could not read, such as a chess variant.",
         );
         expect(await exportPaths()).toEqual([march]);
+        await showMyGames(app);
         await expect(rows(app)).toBeElementsArrayOfSize(1);
         await expect(row(app, 1).$("button")).toHaveText("Lichess RookExample");
         await app.saveScreenshot(join(screenshots, "my-games-imported.png"));
@@ -752,6 +739,7 @@ describe("My games", () => {
         await expect(panel(app).$("output")).toHaveText(
           "Added 1 game to Lichess RookExample. Skipped 1 game already in the database.",
         );
+        await showMyGames(app);
         await expect(rows(app)).toBeElementsArrayOfSize(1);
         await documentTab(app, rook).click();
         await expect(details.$("span=3 games")).toBeDisplayed();
@@ -785,6 +773,7 @@ describe("My games", () => {
         await expect(panel(app).$("output")).toHaveText(
           "Added 1 game to Lichess KnightSample.",
         );
+        await showMyGames(app);
         await expect(rows(app)).toBeElementsArrayOfSize(2);
         await expect(row(app, 1).$("button")).toHaveText(
           "Lichess KnightSample",
@@ -801,13 +790,16 @@ describe("My games", () => {
         const menu = await manage(app, knight);
         await menu.$("button=Remove from Files").click();
         await expect(fileRow(app, knight)).not.toExist();
-        await openPanel(app, "KnightSample");
+        await showMyGames(app);
         await expect(rows(app)).toBeElementsArrayOfSize(1);
+        await openPanel(app, "KnightSample");
         await start(app, "2026-03-01", "2026-03-03");
         await expect(panel(app).$("output")).toHaveText(
           "Added 1 game to Lichess KnightSample 2.",
         );
+        await showMyGames(app);
         await expect(rows(app)).toBeElementsArrayOfSize(2);
+        await showGamesImport(app, "Lichess");
         expect(readFileSync(knight)).toEqual(removed);
         expect(saved("databases.json")).toEqual([secondKnight, rook].sort());
         expect(saved("lichess-collections.json")).toEqual({
