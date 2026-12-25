@@ -1,5 +1,5 @@
 import { type Change, openTab, type Shown } from "../board/tabs";
-import { hasDraft } from "../controls/Notation";
+import { commentEdit, hasDraft } from "../controls/Notation";
 import type { GamePicture } from "../generated/GamePicture";
 import { ask, errorText } from "../ipc";
 
@@ -29,7 +29,10 @@ export function phoneGames(
   function watch(game: number) {
     const state = () => {
       const open = now().tabs.find((other) => other.game === game);
-      return `${open?.picture.editRevision} ${hasDraft(identityOf(game), true)}`;
+      return JSON.stringify([
+        open?.picture.editRevision,
+        commentEdit(identityOf(game)),
+      ]);
     };
     const before = state();
     return () => state() !== before;
