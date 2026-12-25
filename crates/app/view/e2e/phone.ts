@@ -192,10 +192,12 @@ async function open() {
       const { x, y } = await until(`${text} on the page`, () =>
         read<{ x: number; y: number } | undefined>(`(() => {
           const text = ${JSON.stringify(text)};
-          const buttons = [...document.querySelectorAll("button:enabled")];
+          const buttons = [...document.querySelectorAll("button:enabled")]
+            .filter((button) => button.checkVisibility());
           const found =
             buttons.find(({ innerText }) => innerText.trim().split("\\n")[0].trim() === text) ??
             buttons.find(({ innerText }) => innerText.includes(text));
+          found?.scrollIntoView({ block: "nearest" });
           const box = found?.getBoundingClientRect();
           return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
         })()`),
@@ -398,10 +400,7 @@ await page.press("Back");
 
 const search = 'section[aria-label="Position search"]';
 await page.press("New game");
-await until(
-  "the start position",
-  async () => (await page.text(notation)).trim() === "",
-);
+await says("the start position", notation, /Play a move/);
 await page.press("Start engine");
 await until("a depth before the search", depth);
 await page.pressText("Position search");
