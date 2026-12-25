@@ -97,9 +97,14 @@ export function runEngine(
     clearTimeout(loading);
     clearTimeout(drawing);
     worker?.terminate();
-    engine?.free();
+    const last = engine;
     worker = undefined;
     engine = undefined;
+    try {
+      last?.free();
+    } catch {
+      // Rust does not let go of an engine that it was using when it crashed.
+    }
   }
 
   function fail(message: string) {
