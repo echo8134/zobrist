@@ -5,12 +5,12 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{delete, get, put};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use tokio::task::spawn_blocking;
 
-use crate::storage::{Refusal, Register, Standing, Storage, Tier};
+use crate::storage::{Invited, Refusal, Register, Standing, Storage, Tier};
 use crate::{ApiError, User};
 
 const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Account not found.");
@@ -21,7 +21,8 @@ const FAILED: ApiError = ApiError(
 
 pub(super) fn routes(storage: Storage) -> Router {
     Router::new()
-        .route("/admin/accounts", get(list))
+        .route("/admin/accounts", get(list).post(invite))
+        .route("/admin/accounts/invited/{email}", delete(uninvite))
         .route("/admin/accounts/{id}", put(decide))
         .route("/admin/accounts/{id}/tier", put(set_tier))
         .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
@@ -81,6 +82,36 @@ async fn set_tier(
     .await
 }
 
+async fn invite(
+    State(storage): State<Storage>,
+    Extension(user): Extension<User>,
+    invited: Result<Json<Invited>, JsonRejection>,
+) -> Result<Json<Register>, ApiError> {
+    let Json(invited) = invited.map_err(|error| ApiError(error.status(), "Invalid account."))?;
+    if !is_address(&invited.email) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Enter an email address."));
+    }
+    change(storage, move |storage| storage.invite(&user.id, &invited)).await
+}
+
+async fn uninvite(
+    State(storage): State<Storage>,
+    Extension(user): Extension<User>,
+    email: Result<Path<String>, PathRejection>,
+) -> Result<Json<Register>, ApiError> {
+    let Path(email) = email.map_err(|_| NOT_FOUND)?;
+    change(storage, move |storage| storage.uninvite(&user.id, &email)).await
+}
+
+/// The sign-in service decides which addresses exist. This only catches a slip.
+fn is_address(email: &str) -> bool {
+    email.len() <= 254
+        && !email.contains(|character: char| character.is_whitespace() || character.is_control())
+        && email.split_once('@').is_some_and(|(name, domain)| {
+            !name.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
+}
+
 async fn change(
     storage: Storage,
     change: impl FnOnce(&Storage) -> Result<(), Refusal> + Send + 'static,
@@ -93,6 +124,10 @@ async fn change(
     .map_err(|_| FAILED)?
     .map_err(|refusal| match refusal {
         Refusal::Unknown => NOT_FOUND,
+        Refusal::Taken => ApiError(
+            StatusCode::CONFLICT,
+            "This address already has an account or is already on the list.",
+        ),
         Refusal::Administrator => ApiError(
             StatusCode::CONFLICT,
             "An administrator cannot be blocked here.",
