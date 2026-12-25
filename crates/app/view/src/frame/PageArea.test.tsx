@@ -12,6 +12,7 @@ import {
   BoardSettingsForm,
   BoardSettingsProvider,
 } from "../board/BoardSettings";
+import { Answered } from "../component";
 import { components } from "../components/list";
 import type { FileCollection } from "../generated/FileCollection";
 import { IconBar, pageEntry } from "./IconBar";
@@ -29,7 +30,7 @@ const ask = vi.hoisted(() =>
           showCoordinates: true,
           pieceSize: 100,
           highlightRepertoire: false,
-          liveAnalysis: false,
+          ratedMoves: "none",
         },
       };
     return {};
@@ -212,16 +213,18 @@ test("Opening repertoire lists assigned databases by color and uses their saved 
     return render();
   };
   expect(await load({})).toContain("Use as");
-  expect(await load({ "/London": { role: "WhiteRepertoire" } })).toContain(
+  expect(await load({ "/London": { uses: ["WhiteRepertoire"] } })).toContain(
     "Use as → Black repertoire",
   );
-  const both = await load({ "/London": { role: "BothRepertoire" } });
+  const both = await load({
+    "/London": { uses: ["WhiteRepertoire", "BlackRepertoire"] },
+  });
   expect(both).toMatch(/Repertoire for both colors.*London/);
   expect(both).not.toContain("Use as");
   const page = await load({
-    "/Club": { role: "MyGames" },
-    "/London": { role: "WhiteRepertoire", title: "Queen pawn" },
-    "/French": { role: "BlackRepertoire" },
+    "/Club": { uses: ["MyGames"] },
+    "/London": { uses: ["WhiteRepertoire"], title: "Queen pawn" },
+    "/French": { uses: ["BlackRepertoire"] },
   });
   expect(page).toMatch(
     /White repertoire.*Queen pawn.*Black repertoire.*French/,
@@ -435,6 +438,24 @@ test("a window without move hints leaves out their switches", () => {
     expect(form(false)).not.toContain(name);
   }
   expect(form(false)).toContain("Show coordinates");
+});
+
+test("board settings show only the move hints that have an answer", () => {
+  const form = (answers: string[]) =>
+    renderToStaticMarkup(
+      <Answered value={(type) => answers.includes(type)}>
+        <BoardSettingsProvider>
+          <BoardSettingsForm />
+        </BoardSettingsProvider>
+      </Answered>,
+    );
+  expect(form([])).not.toMatch(/(Opening repertoire|Live analysis)<\/legend>/);
+  const repertoire = form(["RepertoireMoves"]);
+  expect(repertoire).toContain("Opening repertoire</legend>");
+  expect(repertoire).not.toContain("Live analysis</legend>");
+  const live = form(["LiveAnalysis"]);
+  expect(live).toContain("Live analysis</legend>");
+  expect(live).not.toContain("Opening repertoire</legend>");
 });
 
 function savedProfile(saved: Record<string, string>) {

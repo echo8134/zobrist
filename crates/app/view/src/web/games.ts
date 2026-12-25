@@ -122,8 +122,13 @@ export async function openGames(tell: (reason: string) => void) {
   }
 
   function close(game: number) {
-    games.get(game)?.rust.free();
+    const open = games.get(game);
     games.delete(game);
+    try {
+      open?.rust.free();
+    } catch {
+      // Rust does not let go of a game that it was changing when it crashed.
+    }
   }
 
   const answers = {

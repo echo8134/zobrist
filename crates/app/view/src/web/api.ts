@@ -15,13 +15,22 @@ export type Account = {
   tier: Tier;
   usedBytes: number;
   administrator: boolean;
+  /** Only in the register, and only for accounts that signed up since the server notes it. */
+  signedUp?: {
+    /** Seconds since 1970. */
+    time: number;
+    method: "google" | "email";
+  };
 } & ({ state: "waiting" } | AccountDecision);
 export type Register = {
   totalBytes: number;
   assignedBytes: number;
   accountBytes: number;
   accounts: Account[];
+  invited: Invited[];
 };
+/** The account is active as soon as somebody signs up with this address. */
+export type Invited = { email: string; storageBytes: number };
 export type Feedback = {
   id: string;
   account: { id: string; name: string; email?: string };
@@ -48,6 +57,8 @@ export type LogEntry = {
     }
   | { kind: "blocked"; account: string }
   | { kind: "tierChanged"; account: string; tier: Tier }
+  | { kind: "invited"; email: string; storageBytes: number }
+  | { kind: "uninvited"; email: string }
   | { kind: "emailsOn"; to: string }
 );
 export type LogPage = {
@@ -273,6 +284,15 @@ export function client(
       request<Register>(`admin/accounts/${encodeURIComponent(id)}/tier`, {
         method: "PUT",
         body: JSON.stringify({ tier }),
+      }),
+    invite: (invited: Invited) =>
+      request<Register>("admin/accounts", {
+        method: "POST",
+        body: JSON.stringify(invited),
+      }),
+    uninvite: (email: string) =>
+      request<Register>(`admin/accounts/invited/${encodeURIComponent(email)}`, {
+        method: "DELETE",
       }),
     sendFeedback: (text: string) =>
       request<null>("feedback", {

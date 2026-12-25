@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { AccountList, StorageBar, size } from "./Accounts";
+import { AccountList, NewAccounts, StorageBar, size } from "./Accounts";
 import { type Account, client, type Register } from "./api";
 import { NoAccess } from "./Login";
 
@@ -37,6 +37,7 @@ const register: Register = {
   assignedBytes: 1.5 * GB,
   accountBytes: 2 * GB,
   accounts: [ada, cleo, bob],
+  invited: [{ email: "new+1@example.test", storageBytes: 0.5 * GB }],
 };
 
 test("sizes use the largest unit that keeps the number readable", () => {
@@ -47,26 +48,22 @@ test("sizes use the largest unit that keeps the number readable", () => {
   expect(size(2048 * GB)).toBe("2,048 GB");
 });
 
-test("a waiting account stands first and offers the usual limit", () => {
+test("the accounts show their storage and plan, and nobody who still waits", () => {
   const page = renderToStaticMarkup(
     <AccountList register={register} busy={false} decide={vi.fn()} />,
   );
   expect(page).toContain("1.5 GB of 10 GB given to accounts");
-  const [first, second, third] = page.split("<li>").slice(1);
-  expect(first).toContain("bob@example.test");
-  expect(first).toContain(">Waiting<");
-  expect(first).toContain('value="2"');
-  expect(first).toContain(">Approve</button>");
-  expect(first).toContain(">Block</button>");
-  expect(first).toContain('<select aria-label="Plan of Bob">');
-  expect(first).toContain('<option value="plus" selected="">Plus</option>');
-  expect(second).toContain('<option value="free" selected="">Free</option>');
-  expect(second).toContain(">Administrator<");
-  expect(second).toContain("4 KB of 1 GB used");
-  expect(second).toContain(">Save limit</button>");
-  expect(second).not.toContain(">Block</button>");
-  expect(third).toContain(">Blocked<");
-  expect(third).toContain(">Unblock</button>");
+  const [first, second, ...others] = page.split("<li>").slice(1);
+  expect(others).toEqual([]);
+  expect(first).toContain('<select aria-label="Plan of Ada">');
+  expect(first).toContain('<option value="free" selected="">Free</option>');
+  expect(first).toContain(">Administrator<");
+  expect(first).toContain("4 KB of 1 GB used");
+  expect(first).toContain(">Save limit</button>");
+  expect(first).not.toContain(">Block</button>");
+  expect(second).toContain('<option value="plus" selected="">Plus</option>');
+  expect(second).toContain(">Blocked<");
+  expect(second).toContain(">Unblock</button>");
 });
 
 test("a saved limit shows the number that was entered", () => {
@@ -103,7 +100,7 @@ test("a long list shows 100 accounts and offers a search for the others", () => 
         register={{
           ...register,
           accounts: Array.from({ length: count }, (_, index) => ({
-            ...bob,
+            ...cleo,
             id: `workos:${index}`,
           })),
         }}
@@ -179,4 +176,62 @@ test("an account without access sees why and can check again or sign out", () =>
   const blocked = card(cleo, null);
   expect(blocked).toContain("Your account is blocked.");
   expect(blocked).not.toContain('name="nonce"');
+});
+
+test("a created account waits for its first sign-in with an email to its owner", () => {
+  const page = renderToStaticMarkup(
+    <NewAccounts
+      register={register}
+      site="https://chess.example"
+      busy={false}
+      invite={vi.fn()}
+      uninvite={vi.fn()}
+    />,
+  );
+  const [form, row] = page.split("<li>");
+  expect(form).toContain('value="2"');
+  expect(form).toContain(">Create account</button>");
+  expect(row).toContain(">new+1@example.test<");
+  expect(row).toContain(">Not signed up yet<");
+  expect(row).toContain(">512 MB<");
+  expect(row).toContain(">Remove</button>");
+  const link = new URL(
+    (row?.match(/href="([^"]*)"/)?.[1] ?? "").replaceAll("&amp;", "&"),
+  );
+  expect(link.pathname).toBe("new%2B1@example.test");
+  expect(link.searchParams.get("subject")).toBe("Your Zobrist account");
+  expect(link.searchParams.get("body")).toContain(
+    "Open https://chess.example and sign up with the address new+1@example.test",
+  );
+});
+
+test("an address is sent as it is and removed by its own path", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => Response.json(register));
+  try {
+    const api = client("code", vi.fn());
+    await api.invite({ email: "new+1@example.test", storageBytes: 5 });
+    await api.uninvite("new+1@example.test");
+    expect(
+      request.mock.calls.map(([url, options]) => [
+        url,
+        options?.method,
+        options?.body,
+      ]),
+    ).toEqual([
+      [
+        "/api/admin/accounts",
+        "POST",
+        '{"email":"new+1@example.test","storageBytes":5}',
+      ],
+      [
+        "/api/admin/accounts/invited/new%2B1%40example.test",
+        "DELETE",
+        undefined,
+      ],
+    ]);
+  } finally {
+    request.mockRestore();
+  }
 });

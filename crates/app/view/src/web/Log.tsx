@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
 import { searchText } from "../controls/searchText";
-import { size, tiers } from "./Accounts";
+import { clock, size, tiers } from "./Accounts";
 import { type Client, type LogEntry, type LogPage, message } from "./api";
-
-const clock = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 const kinds = {
   "Sign-ins": ["signedUp", "signedIn"],
-  Accounts: ["activated", "blocked", "storageChanged", "tierChanged"],
+  Accounts: [
+    "invited",
+    "uninvited",
+    "activated",
+    "blocked",
+    "storageChanged",
+    "tierChanged",
+  ],
   Email: ["emailsOn", "emailsOff"],
 } satisfies Record<string, LogEntry["kind"][]>;
 
@@ -20,6 +22,10 @@ function described(entry: LogEntry, name: (id: string) => string) {
       return "signed up";
     case "signedIn":
       return "signed in";
+    case "invited":
+      return `created an account for ${entry.email} with ${size(entry.storageBytes)}`;
+    case "uninvited":
+      return `removed the account for ${entry.email} before its first sign-in`;
     case "activated":
       return `gave ${name(entry.account)} access with ${size(entry.storageBytes)}`;
     case "blocked":
