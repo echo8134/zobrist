@@ -54,6 +54,16 @@ export async function allCollections(app: WebdriverIO.Browser) {
   await expect(
     main.$('section[aria-label="Selected collection"]'),
   ).not.toExist();
+  await expectCollectionsReady(app);
+}
+
+/** The page reads its list again each time it comes up, and until then its buttons take no click. */
+export async function expectCollectionsReady(app: WebdriverIO.Browser) {
+  const collections = app.$(
+    'main:not([hidden]) section[aria-label="Collections"]',
+  );
+  await expect(collections).toBeDisplayed();
+  await expect(collections.$("button:disabled")).not.toExist();
 }
 
 export async function expectSelectedCollection(
