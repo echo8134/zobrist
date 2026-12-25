@@ -65,7 +65,7 @@ export function RepertoireTraining({
                 play(value === "white" || value === "black" ? value : null)
               }
             >
-              <option value="">Both colors</option>
+              <option value="">Both colours</option>
               <option value="white">White</option>
               <option value="black">Black</option>
             </select>

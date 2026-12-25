@@ -33,6 +33,30 @@
   gap: var(--files-toolbar-gap);
 }
 
+.step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--files-toolbar-gap);
+  margin-block: var(--files-toolbar-gap);
+}
+
+.codeField {
+  display: grid;
+  gap: var(--user-caption-gap);
+}
+.codeField input {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--field-height);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+  font: inherit;
+}
+
 .methods {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

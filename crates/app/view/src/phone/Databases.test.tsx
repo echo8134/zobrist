@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { changeEditor } from "../controls/Notation";
 import { DatabaseList, exportReport, importReport } from "./Databases";
-import { wouldLose } from "./games";
+import { isUntouched, wouldLose } from "./games";
 
 vi.mock("../ipc", () => ({
   ask: vi.fn(() => new Promise(() => {})),
@@ -125,14 +125,16 @@ test("only entered moves need a question before another game opens", () => {
       variations: [],
     },
   ];
-  expect(wouldLose({ unsaved: true, notation }, {})).toBe(true);
-  expect(wouldLose({ unsaved: false, notation }, {})).toBe(false);
-  expect(wouldLose({ unsaved: true, notation: [] }, {})).toBe(false);
+  expect(wouldLose({ file: null, unsaved: true, notation }, {})).toBe(true);
+  expect(wouldLose({ file: null, unsaved: false, notation }, {})).toBe(false);
+  expect(wouldLose({ file: null, unsaved: true, notation: [] }, {})).toBe(
+    false,
+  );
 });
 
 test("a comment that is not saved yet needs the same question", () => {
   const board = {};
-  const picture = { unsaved: false, notation: [] };
+  const picture = { file: null, unsaved: false, notation: [] };
   expect(wouldLose(picture, board)).toBe(false);
   const comments = {
     place: [0],
@@ -147,4 +149,16 @@ test("a comment that is not saved yet needs the same question", () => {
   expect(wouldLose(picture, board)).toBe(true);
   changeEditor(board, null);
   expect(wouldLose(picture, board)).toBe(false);
+});
+
+test("a game in a database stays a game without its moves", () => {
+  const picture = { file: null, notation: [] };
+  expect(isUntouched(picture)).toBe(true);
+  expect(isUntouched({ ...picture, databaseNumber: 1 })).toBe(false);
+});
+
+test("a saved game that lost its last move needs the same question", () => {
+  const picture = { file: null, notation: [], unsaved: true };
+  expect(wouldLose(picture, {})).toBe(false);
+  expect(wouldLose({ ...picture, databaseNumber: 1 }, {})).toBe(true);
 });

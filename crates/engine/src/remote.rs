@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::num::NonZeroU32;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -12,11 +11,6 @@ use shakmaty::{CastlingMode, Chess, FromSetup as _, Position as _, fen::Fen, uci
 use zobrist_core::game::Move;
 
 use super::{History, Line, LineCount, Options, Position, Snapshot, handshake, validate_options};
-
-/// Stockfish ends itself when one of the two counters of a FEN is very large. A game is a draw after
-/// 150 of these halfmoves.
-const MOST_HALFMOVES: u32 = 150;
-const MOST_FULLMOVES: NonZeroU32 = NonZeroU32::new(5000).unwrap();
 
 /// What an app asks for.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -74,12 +68,10 @@ impl Follow {
     #[must_use]
     pub fn position(&self) -> Option<Position> {
         let mode = CastlingMode::from_chess960(self.chess960);
-        let mut start = match &self.start {
+        let start = match &self.start {
             Some(fen) => fen.parse::<Fen>().ok()?.into_setup(),
             None => Fen::default().into_setup(),
         };
-        start.halfmoves = start.halfmoves.min(MOST_HALFMOVES);
-        start.fullmoves = start.fullmoves.min(MOST_FULLMOVES);
         let start = Chess::from_setup(start, mode).ok()?;
         let mut position = start.clone();
         let mut moves = Vec::with_capacity(self.moves.len());

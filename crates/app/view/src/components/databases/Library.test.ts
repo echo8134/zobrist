@@ -60,13 +60,13 @@ test("a database with several uses stands in the group of each and counts once",
     "Black repertoire": [league],
     Training: [league],
     "My games": [lines],
-    "Repertoire for both colors": [lines],
+    "Repertoire for both colours": [lines],
   });
   const repertoire = groupCollections(entries, both, true);
   expect(repertoire.count).toBe(2);
   expect(Object.fromEntries(repertoire.groups)).toEqual({
     "Black repertoire": [league],
-    "Repertoire for both colors": [lines],
+    "Repertoire for both colours": [lines],
   });
 });
 
@@ -83,12 +83,12 @@ test("each entry of Use as is ticked for itself, both colors stand for each and 
     "My games",
     "White repertoire",
     "Black repertoire",
-    "Repertoire for both colors",
+    "Repertoire for both colours",
   ];
-  expect(click("Repertoire for both colors")).toEqual(both);
+  expect(click("Repertoire for both colours")).toEqual(both);
   expect(click("White repertoire")).toEqual(["My games", "Black repertoire"]);
   expect(click("White repertoire")).toEqual(both);
-  expect(click("Repertoire for both colors")).toEqual(["My games"]);
+  expect(click("Repertoire for both colours")).toEqual(["My games"]);
   expect(click("My games")).toEqual(["General"]);
   expect(click("General")).toEqual(["General"]);
   click("Reference");

@@ -2,6 +2,7 @@
 
 mod exchange;
 mod game_analysis;
+mod game_walk;
 mod move_grades;
 mod opponent;
 #[cfg_attr(any(target_os = "android", target_os = "ios"), path = "built_in.rs")]
@@ -10,11 +11,13 @@ pub mod remote;
 
 pub use exchange::Conversation;
 pub use game_analysis::{AnalysedGame, Comparison, GameAnalyser, Mistake, Standing};
+pub use game_walk::GameConversation;
 pub use move_grades::{MoveGrade, grade_moves};
 pub use opponent::{Candidate, set_rating};
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -23,7 +26,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    CastlingMode, Chess, Color, EnPassantMode, Position as _, fen::Fen, san::SanPlus, uci::UciMove,
+    CastlingMode, Chess, Color, EnPassantMode, Position as _,
+    fen::{Fen, LossyFenError},
+    san::SanPlus,
+    uci::UciMove,
 };
 use zobrist_core::game::{Move, move_number};
 
@@ -228,6 +234,11 @@ impl Position {
     }
 }
 
+/// Stockfish ends itself when one of the two counters of a FEN is very large. A game is a draw after
+/// 150 of these halfmoves.
+const MOST_HALFMOVES: u32 = 150;
+const MOST_FULLMOVES: NonZeroU32 = NonZeroU32::new(5000).unwrap();
+
 /// How a game reached a position, in the notation of UCI.
 struct History {
     /// The FEN of the start, unless the game began at the usual one.
@@ -239,8 +250,12 @@ struct History {
 impl History {
     fn of(start: &Chess, moves: &[Move], position: &Chess) -> Self {
         let mode = start.castles().mode();
-        let fen = |position| {
-            let fen = Fen::from_position(position, EnPassantMode::Always);
+        let fen = |position: &Chess| {
+            let mut setup = position.to_setup(EnPassantMode::Always);
+            setup.halfmoves = setup.halfmoves.min(MOST_HALFMOVES);
+            setup.fullmoves = setup.fullmoves.min(MOST_FULLMOVES);
+            // A FEN can hold every position of standard chess and Chess960.
+            let fen = Fen::try_from_setup(setup).unwrap_or_else(LossyFenError::ignore);
             (fen != Fen::default()).then(|| fen.to_string())
         };
         let legal = moves.iter().map(|played| match *played {

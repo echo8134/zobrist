@@ -51,10 +51,9 @@ pub use database_collection::library::prepare_demo;
 pub use database_collection::training_account::{TrainingAccount, TrainingDelay};
 pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
-    DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
-    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, NewPositions, Puzzle,
-    PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer, TrainingMove, TrainingQuery,
-    TrainingStep,
+    DatabaseImport, DatabaseMember, DatabaseRequest, Exercise, ExerciseAnswer, ExerciseQuery,
+    ExerciseQuestion, GameAnalysis, GamesToAnalyse, NewPositions, Puzzle, PuzzleQuery,
+    PuzzleQuestion, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
