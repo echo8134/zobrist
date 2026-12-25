@@ -56,6 +56,15 @@
   flex: none;
 }
 
+.engine[data-book] :is(ol, p:not([role="alert"])) {
+  display: none;
+}
+
+/* The book stands at the end of the row, away from the controls of the engine. */
+.engine header > button:last-child {
+  margin-left: auto;
+}
+
 .choice {
   flex: none;
   display: flex;

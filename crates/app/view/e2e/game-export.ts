@@ -367,7 +367,8 @@ export async function startGameExports() {
       );
     } else if (
       request.method === "GET" &&
-      request.url === "/game/export/Ab12Cd34" &&
+      (request.url === "/game/export/Ab12Cd34" ||
+        request.url === "/pub/player/rookexample/games/2026/02/pgn") &&
       request.headers.accept === "application/x-chess-pgn"
     ) {
       response

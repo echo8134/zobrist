@@ -1,263 +1,338 @@
-.page {
-  --inset: clamp(16px, 3.8cqw, 56px);
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-  color: var(--analysis-muted);
-}
-.page strong,
-.page h2,
-.dialog h2 {
-  color: var(--text-color);
+.name {
+  margin: 0 auto 0 calc(var(--page-content-inset) - var(--page-row-inset));
+  font-size: var(--text-size);
   font-weight: var(--top-bar-name-weight);
 }
-.page button:enabled {
+.searchField {
+  display: flex;
+  flex: 0 1 220px;
+  align-items: center;
+  gap: var(--tab-dot-gap);
+  box-sizing: border-box;
+  min-width: 100px;
+  height: 26px;
+  margin-right: var(--tab-strip-gap);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: var(--analysis-muted);
+}
+.searchField:focus-within {
+  outline: 2px solid var(--analysis-accent);
+}
+.searchField svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  stroke-width: var(--icon-button-icon-stroke);
+}
+.searchField input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-color);
+  font: inherit;
+  font-weight: var(--list-head-weight);
+}
+.searchField input::placeholder {
+  color: var(--analysis-muted);
+}
+
+/* The overview keeps the widths and the gaps of Files. */
+.body {
+  max-width: calc(2 * var(--user-content-width) + 60px);
+  padding: var(--page-content-gap) var(--page-content-inset);
+}
+.body > p {
+  margin: 0 0 var(--list-gap-above);
+  color: var(--analysis-muted);
+}
+.topRow {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+  gap: 22px;
+  margin-bottom: 22px;
+}
+.topRow > :only-child {
+  grid-column: 1 / -1;
+}
+.topRow .small {
+  display: block;
+  flex: none;
+  overflow: hidden;
+  width: 48px;
+  border-radius: var(--board-frame-radius);
+}
+.small :global(:is(.ranks, .files)) {
+  display: none;
+}
+.heading {
+  margin: 0 0 var(--files-toolbar-gap);
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+.heading span {
+  margin-left: var(--tab-strip-gap);
+  color: var(--file-line-color);
+  font-size: 11px;
+  font-weight: var(--list-head-weight);
+  font-variant-numeric: tabular-nums;
+}
+.tournaments {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+}
+.tournaments button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px;
+  border: 1px solid var(--list-line-color);
+  border-radius: 10px;
+  background: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+  font-weight: var(--top-bar-name-weight);
+  text-align: left;
   cursor: pointer;
 }
-.toolbar,
-.scope,
-.searchField,
-.tournaments,
-.eventHeader,
-.controls,
-.player,
-.tools,
-.pager,
-.footer,
-.summary,
-.eventLink,
-.results [data-game-line],
-.actions,
+.tournaments button:hover {
+  border-color: var(--analysis-accent);
+}
+.tournaments svg {
+  grid-row: span 2;
+  width: 20px;
+  height: 20px;
+  color: var(--analysis-accent);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+.tournaments :is(span, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.body small {
+  color: var(--file-line-color);
+  font-size: var(--analysis-subtitle-size);
+  font-weight: var(--list-head-weight);
+}
+.past {
+  columns: 2;
+  column-gap: 22px;
+  font-size: 12.5px;
+}
+.past li {
+  break-inside: avoid;
+  border-bottom: 1px solid var(--list-line-color);
+}
+.past svg {
+  color: var(--analysis-accent);
+}
+.past small {
+  flex: none;
+  max-width: 45%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container page (width < 720px) {
+  .topRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container page (width < 576px) {
+  .past {
+    columns: 1;
+  }
+}
+
+.licence {
+  flex: none;
+  margin-block: var(--files-toolbar-gap) 0;
+  color: var(--analysis-muted);
+  font-size: 11px;
+}
 .feedError {
   display: flex;
   align-items: center;
   gap: var(--analysis-label-gap);
+  margin-block: var(--collection-inset);
+  color: var(--refusal-color);
+  overflow-wrap: anywhere;
 }
-.footer,
-.tournaments {
-  border-bottom: 1px solid var(--analysis-line);
-  background: var(--top-bar-background-color);
+.body .notice {
+  color: var(--analysis-accent);
+  overflow-wrap: anywhere;
 }
-/* The row follows the Files toolbar. */
-.toolbar {
-  min-height: var(--page-row-height);
-  padding: var(--page-row-padding) var(--page-row-inset);
-  border-bottom: 1px solid var(--list-line-color);
-  gap: 2px;
+
+.summary,
+.results [data-game-line] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--analysis-label-gap);
 }
-.book,
-.tools button:hover,
-.controls button:hover,
-.footer button:hover,
-.pager button:enabled:hover {
+.summary {
+  flex-wrap: wrap;
+  margin-bottom: var(--collection-inset);
+  color: var(--analysis-muted);
+  font-size: var(--analysis-subtitle-size);
+}
+.eventLink,
+.results [data-game-line] {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.eventLink {
+  display: flex;
+  align-items: center;
+  gap: var(--analysis-label-gap);
+  padding: 14px 0;
+  font-weight: var(--analysis-heading-weight);
+}
+.eventLink:hover {
   color: var(--analysis-accent);
 }
-.searchField svg,
-.eventLink svg,
-.book svg {
+.eventLink svg {
   flex: none;
   width: var(--icon-button-icon-size);
   height: var(--icon-button-icon-size);
   stroke-width: var(--icon-button-icon-stroke);
 }
-.scope,
-.tournaments button,
-.boards [data-game-line],
-.book,
-.eventLink,
 .results [data-game-line] {
-  border: none;
-  padding: 0;
-  background: none;
-  font: inherit;
-  text-align: left;
-  color: inherit;
+  width: 100%;
+  padding: var(--collection-inset) 6px;
+  border-bottom: 1px solid var(--list-line-color);
+  overflow-wrap: anywhere;
 }
-.scope {
-  height: 26px;
-  border: 1px solid transparent;
-  border-radius: var(--button-corner-radius);
-  font-weight: var(--analysis-main-weight);
-  /* With its line, the name starts where the name of a Files control does. */
-  padding: 0 calc(var(--page-row-control-inset) - 1px);
-  gap: 6px;
+.results [data-game-line]:hover {
+  background: var(--top-bar-background-color);
 }
-.scope[aria-label="Live"]::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--refusal-color);
+.results strong,
+.score {
+  font-weight: var(--top-bar-name-weight);
 }
-.scope[aria-pressed="true"],
-.scope:hover {
-  border-color: var(--analysis-line);
-  background: var(--button-background-color);
-  color: var(--text-color);
+.results small {
+  display: block;
+  margin-top: 3px;
 }
-.searchField {
-  width: min(38%, 290px);
-  height: 26px;
-  margin-left: auto;
-  padding: var(--field-padding);
-  border: 1px solid var(--analysis-line);
-  border-radius: var(--field-corner-radius);
-  background: var(--background-color);
+.score {
+  flex: none;
 }
-.searchField:focus-within {
-  outline: 2px solid var(--analysis-accent);
+
+/* The list of an open tournament. */
+th.rating {
+  width: 3.5rem;
 }
-.searchField input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  padding: 0;
-  background: none;
-  font: inherit;
-  color: var(--text-color);
-  outline: none;
+th.clocks {
+  width: 8rem;
 }
-.searchField input::placeholder {
+.inBook {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.inBook svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--analysis-accent);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+/* The names, the opening and the buttons need as much room as the preview has beside the board. */
+.shownGame {
+  width: min(100%, max(150px, 100cqh - 200px));
+  margin: var(--files-toolbar-gap) auto 0;
+}
+.shownGame p {
+  margin: var(--files-toolbar-gap) 0 0;
   color: var(--analysis-muted);
 }
-.tournaments {
-  margin: 0;
-  min-width: 0;
-  padding: 0 var(--inset);
-  border: 0;
-  border-bottom: 1px solid var(--analysis-line);
-  background: var(--tab-pair-background-color);
-  gap: var(--collection-gap);
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.tournaments button {
-  max-width: min(42cqw, 320px);
-  flex: none;
-  padding: 0 2px;
-  height: 48px;
-  border-bottom: 2px solid transparent;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.tournaments button[aria-pressed="true"] {
-  font-weight: var(--top-bar-name-weight);
-  color: var(--text-color);
-  border-color: var(--analysis-accent);
-}
-.tournaments button:hover,
-.eventLink:hover,
-.book:hover {
-  color: var(--analysis-accent);
-}
-.tournaments button:focus-visible {
-  outline-offset: -3px;
-}
-.compact {
-  display: none;
-}
-.body {
-  flex: 1;
-  width: 100%;
-  max-width: 1300px;
-  margin: 0 auto;
-  padding: var(--collection-gap) var(--inset);
-}
-.feedError,
-.notice {
-  margin-bottom: var(--collection-inset);
-  overflow-wrap: anywhere;
-}
-.feedError,
-.dialog [role="alert"] {
-  color: var(--refusal-color);
-}
-.notice {
-  color: var(--analysis-accent);
-}
-.body p button {
-  margin-left: var(--analysis-label-gap);
-}
-.eventHeader {
+.choices {
+  display: flex;
   flex-wrap: wrap;
-  margin-bottom: var(--collection-gap);
-  font-size: var(--analysis-subtitle-size);
+  gap: var(--files-toolbar-gap);
+  margin-top: var(--collection-inset);
 }
-.eventHeader > div:first-child {
-  flex: 1 1 270px;
-  overflow-wrap: anywhere;
-}
-.eventHeader h2 {
-  margin: 0 0 4px;
-  font-size: 20px;
-  line-height: 1.3;
-  letter-spacing: -0.035em;
-}
-.dialog h2 {
-  margin: 0;
-  font-size: var(--collection-heading-size);
-}
-.controls {
-  margin-left: auto;
-  max-width: 100%;
-  font-size: var(--text-size);
-}
-.controls select,
-.compact,
-.dialog select {
-  min-width: 0;
-  max-width: 100%;
-  height: 32px;
-  border: 1px solid var(--analysis-line);
-  border-radius: var(--button-corner-radius);
-  padding: var(--field-padding);
-  background: var(--button-background-color);
-  color: var(--text-color);
-  font: inherit;
-}
-.controls select {
-  width: fit-content;
-  max-width: min(60cqw, 280px);
+.wall {
+  flex: 1;
+  min-height: 0;
+  padding-top: var(--page-content-gap);
+  overflow: auto;
+  scrollbar-color: var(--tile-scrollbar-color) transparent;
+  scrollbar-width: thin;
 }
 .boards {
   display: grid;
-  gap: clamp(24px, 5cqw, 60px);
+  gap: 12px;
 }
+/* The squares keep whole pixels inside the frame of the card. */
 .boards article {
+  --inset: 9px;
+  position: relative;
+  box-sizing: border-box;
   min-width: 0;
-  width: round(down, min(100%, 400px), 8px);
-  justify-self: center;
+  width: calc(
+    round(down, min(100%, 340px) - 2 * var(--inset), 8px) +
+    2 *
+    var(--inset)
+  );
 }
 .boards [data-game-line] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--tab-strip-gap);
   width: 100%;
-  gap: 5px;
+  padding: var(--tab-strip-gap) calc(var(--inset) - 1px);
+  border: 1px solid var(--list-line-color);
+  border-radius: 8px;
+  background: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-.boards [data-game-line] > div {
-  border-radius: var(--tab-corner-radius);
-  overflow: hidden;
-}
-.boards article:is(:hover, :focus-within) [data-game-line] > div {
-  outline: 2px solid var(--analysis-accent);
+.boards article:is(:hover, :focus-within) [data-game-line] {
+  border-color: var(--analysis-accent);
 }
 .player {
+  display: flex;
+  align-items: center;
   gap: 6px;
-  line-height: 22px;
+  color: var(--analysis-muted);
   font-size: var(--analysis-subtitle-size);
+  line-height: 22px;
 }
 .player strong {
-  font-size: var(--text-size);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-color);
+  font-weight: var(--top-bar-name-weight);
   text-overflow: ellipsis;
   white-space: nowrap;
-  overflow: hidden;
 }
 .player::before {
   content: "";
   flex: none;
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border: 1px solid var(--player-stone-edge);
   border-radius: 50%;
   background: var(--player-stone-light);
@@ -268,7 +343,6 @@
 .clock {
   margin-left: auto;
   padding: 0 6px;
-  background: var(--top-bar-background-color);
   border-radius: var(--move-corner-radius);
   color: var(--text-color);
   font-weight: var(--top-bar-name-weight);
@@ -279,9 +353,21 @@
   color: var(--analysis-accent);
 }
 .tools {
-  margin-top: 4px;
-  justify-content: flex-end;
+  position: absolute;
+  right: var(--inset);
+  bottom: 34px;
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 2 * var(--inset));
+  border-radius: var(--button-corner-radius) 0 0 0;
+  background: var(--background-color);
   font-size: var(--analysis-subtitle-size);
+}
+.tools button {
+  cursor: pointer;
+}
+.tools button:hover {
+  color: var(--analysis-accent);
 }
 @media (hover: hover) {
   .boards article:not(:hover, :focus-within) .tools {
@@ -290,95 +376,71 @@
   }
 }
 .book {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  color: var(--analysis-accent);
   gap: 5px;
-  margin-inline: auto;
+  min-width: 0;
   min-height: var(--button-height);
+  padding: 0 6px;
+  border: none;
+  background: none;
+  color: var(--analysis-accent);
+  font: inherit;
 }
-.book:hover {
-  text-decoration: underline;
+.book svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  stroke-width: var(--icon-button-icon-stroke);
 }
 .pager {
+  display: flex;
+  align-items: center;
   justify-content: center;
+  gap: var(--analysis-label-gap);
   margin-top: var(--collection-inset);
+  color: var(--analysis-muted);
   font-size: var(--analysis-subtitle-size);
 }
-.footer {
-  border-top: 1px solid var(--analysis-line);
-  border-bottom: 0;
-  padding: 4px var(--inset);
-  font-size: 11px;
-  justify-content: space-between;
-}
-.summary {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  margin-bottom: var(--collection-inset);
-  font-size: var(--analysis-subtitle-size);
-}
-.eventLink {
-  padding: 14px 0;
-  color: var(--text-color);
-  font-weight: var(--analysis-heading-weight);
-}
-.results [data-game-line] {
-  width: 100%;
-  justify-content: space-between;
-  padding: var(--collection-inset) 6px;
-  border-bottom: 1px solid var(--analysis-line);
-  overflow-wrap: anywhere;
-}
-.results [data-game-line]:hover {
-  background: var(--current-tab-pair-background-color);
-}
-.results small {
-  display: block;
-  margin-top: 3px;
-  font-size: var(--analysis-subtitle-size);
-}
-.score {
-  flex: none;
-  font-weight: var(--top-bar-name-weight);
-  color: var(--text-color);
-}
+
 .dialog {
   max-width: min(90vw, var(--dialog-width));
   padding: var(--collection-gap);
   color: var(--analysis-muted);
   overflow-wrap: anywhere;
 }
+.dialog h2 {
+  margin: 0;
+  color: var(--text-color);
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+.dialog [role="alert"] {
+  color: var(--refusal-color);
+}
 .dialog select {
   display: block;
   width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: var(--field-padding);
+  border: 1px solid var(--analysis-line);
+  border-radius: var(--button-corner-radius);
+  background: var(--button-background-color);
+  color: var(--text-color);
+  font: inherit;
+}
+.dialog button:enabled {
+  cursor: pointer;
 }
 .dialog button:disabled {
   opacity: 0.6;
   cursor: default;
 }
 .actions {
+  display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: var(--analysis-label-gap);
   margin-top: var(--collection-gap);
-}
-@container page (width < 660px) {
-  .toolbar {
-    flex-wrap: wrap;
-  }
-  /* The search stays beside Live and Past week while it has room, and takes a row of its own below that. */
-  .searchField {
-    flex: 1 1 120px;
-    width: auto;
-  }
-  .tournaments,
-  .eventHeader h2 {
-    display: none;
-  }
-  .compact {
-    display: block;
-    margin: var(--collection-inset) var(--inset) 0;
-  }
-  .body {
-    padding-top: var(--collection-inset);
-  }
 }

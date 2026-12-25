@@ -9,6 +9,7 @@ import {
 import {
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   use,
   useEffect,
   useLayoutEffect,
@@ -18,6 +19,7 @@ import {
 import { PreviewBoard } from "../component";
 import type { DatabaseGame } from "../generated/DatabaseGame";
 import type { PreviewPosition } from "../generated/PreviewPosition";
+import type { Side } from "../generated/Side";
 import { ask, errorText } from "../ipc";
 import { Divider } from "./Divider";
 import styles from "./GamePreview.module.css";
@@ -26,7 +28,7 @@ import { moveLabel, NotationLines } from "./Notation";
 import { currentMove } from "./notationView";
 
 const {
-  area,
+  area: browser,
   split,
   panel,
   heading,
@@ -46,6 +48,104 @@ type Preview = {
   positions: ReadonlyMap<string, PreviewPosition>;
 };
 const start: number[] = [];
+
+/** A list of games with the game that is chosen in it beside or below it. */
+export function GameBrowser({
+  children,
+  game,
+  ready,
+  pane,
+  onKeyDown,
+  onClose,
+  preview,
+}: {
+  children: ReactNode;
+  game: { number: number; title: string } | undefined;
+  ready: boolean;
+  pane?: Ref<HTMLElement>;
+  onKeyDown?: (event: KeyboardEvent<HTMLFieldSetElement>) => void;
+  onClose: () => void;
+  preview: (bottomSide: Side) => ReactNode;
+}) {
+  const area = useRef<HTMLFieldSetElement>(null);
+  const [width, setWidth] = useState(38);
+  const [height, setHeight] = useState(56);
+  const [flipped, flip] = useState(false);
+
+  function close() {
+    onClose();
+    area.current
+      ?.querySelector<HTMLButtonElement>('tbody button[tabindex="0"]')
+      ?.focus({ preventScroll: true });
+  }
+
+  return (
+    <div className={browser}>
+      <fieldset
+        ref={area}
+        className={split}
+        aria-label="Game browser"
+        onKeyDown={(event) => {
+          if (
+            !(
+              event.target instanceof Node &&
+              event.currentTarget.contains(event.target)
+            )
+          )
+            return;
+          if (event.key === "Escape" && game) {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          } else onKeyDown?.(event);
+        }}
+        style={
+          {
+            "--preview-width": `${width}%`,
+            "--preview-height": `${height}%`,
+          } as React.CSSProperties
+        }
+      >
+        {children}
+        {game && (
+          <>
+            <Divider
+              label="Resize game preview"
+              pane="last"
+              range={[30, 65]}
+              onResize={(arrangement, size) =>
+                (arrangement === "beside" ? setWidth : setHeight)(size)
+              }
+              onReset={() => {
+                setWidth(38);
+                setHeight(56);
+              }}
+            />
+            <aside aria-label="Game preview" className={panel} ref={pane}>
+              <header className={heading}>
+                <div>
+                  <div className={caption}>
+                    Game preview · {game.number.toLocaleString("en")}
+                  </div>
+                  <h2 title={game.title}>{game.title}</h2>
+                </div>
+                <IconButton
+                  name="Flip preview board"
+                  icon={ArrowDownUp}
+                  pressed={flipped}
+                  disabled={!ready}
+                  onClick={() => flip(!flipped)}
+                />
+                <IconButton name="Close preview" icon={X} onClick={close} />
+              </header>
+              {preview(flipped ? "black" : "white")}
+            </aside>
+          </>
+        )}
+      </fieldset>
+    </div>
+  );
+}
 
 export function GamePreview({
   children,
@@ -69,9 +169,6 @@ export function GamePreview({
   onClose: () => void;
 }) {
   const Board = use(PreviewBoard);
-  const previewArea = useRef<HTMLFieldSetElement>(null);
-  const [width, setWidth] = useState(38);
-  const [height, setHeight] = useState(56);
   const pane = useRef<HTMLElement>(null);
   const text = useRef<HTMLElement>(null);
   const pending = useRef(Promise.resolve());
@@ -80,7 +177,6 @@ export function GamePreview({
     number: number;
     answer: Preview | string;
   }>();
-  const [flipped, flip] = useState(false);
   const [place, setPlace] = useState(start);
   const { path, number, initialPly = 0, pgnVersion } = game ?? {};
   const answer =
@@ -148,12 +244,6 @@ export function GamePreview({
     return () => watch.disconnect();
   }, [preview, place]);
 
-  function close() {
-    onClose();
-    previewArea.current
-      ?.querySelector<HTMLButtonElement>('tbody button[tabindex="0"]')
-      ?.focus({ preventScroll: true });
-  }
   function goTo(target: number[]) {
     // The clicked move is no longer the current one after the next key, and an active
     // navigation button becomes disabled at either end.
@@ -186,19 +276,7 @@ export function GamePreview({
   }
 
   function navigate(event: KeyboardEvent<HTMLFieldSetElement>) {
-    if (
-      !(
-        event.target instanceof Node &&
-        event.currentTarget.contains(event.target)
-      )
-    )
-      return;
-    if (event.key === "Escape" && game) {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
+    if (!(event.target instanceof Node)) return;
     const inPreview = pane.current?.contains(event.target);
     let target: number[];
     switch (event.key) {
@@ -231,130 +309,93 @@ export function GamePreview({
   }
 
   return (
-    <div className={area}>
-      <fieldset
-        ref={previewArea}
-        className={split}
-        aria-label="Game browser"
-        onKeyDown={navigate}
-        style={
-          {
-            "--preview-width": `${width}%`,
-            "--preview-height": `${height}%`,
-          } as React.CSSProperties
-        }
-      >
-        {children}
-        {game && (
-          <>
-            <Divider
-              label="Resize game preview"
-              pane="last"
-              range={[30, 65]}
-              onResize={(arrangement, size) =>
-                (arrangement === "beside" ? setWidth : setHeight)(size)
-              }
-              onReset={() => {
-                setWidth(38);
-                setHeight(56);
-              }}
-            />
-            <aside aria-label="Game preview" className={panel} ref={pane}>
-              <header className={heading}>
-                <div>
-                  <div className={caption}>
-                    Game preview · {game.number.toLocaleString("en")}
-                  </div>
-                  <h2 title={game.title}>{game.title}</h2>
+    <GameBrowser
+      game={game}
+      ready={!!preview}
+      pane={pane}
+      onKeyDown={navigate}
+      onClose={onClose}
+      preview={(bottomSide) => (
+        <>
+          {answer === undefined && <p role="status">Loading game…</p>}
+          {typeof answer === "string" && <p role="alert">{answer}</p>}
+          {preview && position && Board && (
+            <>
+              <div className={content}>
+                <div className={diagram} tabIndex={-1}>
+                  <Board
+                    fen={position.fen}
+                    lastMove={position.lastMove}
+                    framed={position}
+                    bottomSide={bottomSide}
+                  />
                 </div>
-                <IconButton
-                  name="Flip preview board"
-                  icon={ArrowDownUp}
-                  pressed={flipped}
-                  disabled={!preview}
-                  onClick={() => flip(!flipped)}
-                />
-                <IconButton name="Close preview" icon={X} onClick={close} />
-              </header>
-              {answer === undefined && <p role="status">Loading game…</p>}
-              {typeof answer === "string" && <p role="alert">{answer}</p>}
-              {preview && position && Board && (
-                <>
-                  <div className={content}>
-                    <div className={diagram} tabIndex={-1}>
-                      <Board
-                        fen={position.fen}
-                        lastMove={position.lastMove}
-                        framed={position}
-                        bottomSide={flipped ? "black" : "white"}
-                      />
-                    </div>
-                    <nav
-                      ref={text}
-                      aria-label="Game notation"
-                      className={moves}
-                      // biome-ignore lint/a11y/noNoninteractiveTabindex: The arrow keys step through the moves from here.
-                      tabIndex={0}
-                    >
-                      <NotationLines
-                        startComments={preview.game.startComments}
-                        moves={preview.game.notation}
-                        result={preview.game.result}
-                        currentPlace={place.join()}
-                        onGoTo={goTo}
-                      />
-                    </nav>
-                  </div>
-                  {outcome && outcome.position === position && (
-                    <p role="status" className={notice}>
-                      {outcome.text}
-                    </p>
-                  )}
-                  <footer className={actions}>
-                    <IconButton
-                      name="Start position (Home)"
-                      icon={ChevronsLeft}
-                      disabled={!place.length}
-                      onClick={() => goTo(start)}
-                    />
-                    <IconButton
-                      name="Previous move (←)"
-                      icon={ChevronLeft}
-                      disabled={!place.length}
-                      onClick={() => goTo(previous())}
-                    />
-                    <span className={step} aria-live="polite">
-                      {move && moveLabel(move)}
-                    </span>
-                    <IconButton
-                      name="Next move (→)"
-                      icon={ChevronRight}
-                      disabled={atEnd}
-                      onClick={() => goTo(next())}
-                    />
-                    <IconButton
-                      name="End of line (End)"
-                      icon={ChevronsRight}
-                      disabled={atEnd}
-                      onClick={() => goTo(lineEnd())}
-                    />
-                    {onInsert && (
-                      <button
-                        type="button"
-                        className={insert}
-                        disabled={!insertable || inserting}
-                        onClick={() => void insertMoves(preview, position)}
-                      >
-                        Insert
-                      </button>
-                    )}
-                  </footer>
-                </>
+                <nav
+                  ref={text}
+                  aria-label="Game notation"
+                  className={moves}
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: The arrow keys step through the moves from here.
+                  tabIndex={0}
+                >
+                  <NotationLines
+                    startComments={preview.game.startComments}
+                    moves={preview.game.notation}
+                    result={preview.game.result}
+                    currentPlace={place.join()}
+                    onGoTo={goTo}
+                  />
+                </nav>
+              </div>
+              {outcome && outcome.position === position && (
+                <p role="status" className={notice}>
+                  {outcome.text}
+                </p>
               )}
-            </aside>
-          </>
-        )}
-      </fieldset>
-    </div>
+              <footer className={actions}>
+                <IconButton
+                  name="Start position (Home)"
+                  icon={ChevronsLeft}
+                  disabled={!place.length}
+                  onClick={() => goTo(start)}
+                />
+                <IconButton
+                  name="Previous move (←)"
+                  icon={ChevronLeft}
+                  disabled={!place.length}
+                  onClick={() => goTo(previous())}
+                />
+                <span className={step} aria-live="polite">
+                  {move && moveLabel(move)}
+                </span>
+                <IconButton
+                  name="Next move (→)"
+                  icon={ChevronRight}
+                  disabled={atEnd}
+                  onClick={() => goTo(next())}
+                />
+                <IconButton
+                  name="End of line (End)"
+                  icon={ChevronsRight}
+                  disabled={atEnd}
+                  onClick={() => goTo(lineEnd())}
+                />
+                {onInsert && (
+                  <button
+                    type="button"
+                    className={insert}
+                    disabled={!insertable || inserting}
+                    onClick={() => void insertMoves(preview, position)}
+                  >
+                    Insert
+                  </button>
+                )}
+              </footer>
+            </>
+          )}
+        </>
+      )}
+    >
+      {children}
+    </GameBrowser>
   );
 }
