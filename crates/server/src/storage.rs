@@ -192,8 +192,10 @@ struct Shared {
     sign_up: SignUp,
     administrators: HashSet<String>,
     log: Log,
+    /// Held from the check of the limits until a change is stored, so that accounts and invitations
+    /// together never exceed the total. Whoever changes neither never waits for the disk.
+    writing: Mutex<()>,
     accounts: Mutex<BTreeMap<String, Account>>,
-    /// Changes only while the accounts are locked, so that both together never exceed the total.
     invited: Mutex<Vec<Invited>>,
 }
 
@@ -213,6 +215,7 @@ impl Storage {
             limits,
             sign_up,
             administrators,
+            writing: Mutex::default(),
             accounts: Mutex::default(),
             invited: Mutex::default(),
         }));
@@ -252,6 +255,13 @@ impl Storage {
         self.invited()
             .retain(|invited| !has_address(&accounts, &invited.email));
         Ok(())
+    }
+
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.0
+            .writing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn accounts(&self) -> MutexGuard<'_, BTreeMap<String, Account>> {
@@ -316,7 +326,8 @@ impl Storage {
         now: SignedUp,
     ) -> io::Result<()> {
         let counted = used(&self.folder(id))?;
-        let mut accounts = self.accounts();
+        let _writing = self.writing();
+        let accounts = self.accounts();
         let free = self.free(&accounts);
         let email_key = email.to_ascii_lowercase();
         let invited = self
@@ -365,13 +376,16 @@ impl Storage {
         } else {
             Event::SignedUp
         };
+        drop(accounts);
         self.log().add(id, event)?;
         self.write(&record)?;
+        let mut accounts = self.accounts();
         // Another session of a known account can save meanwhile, so its own count stays.
         let used_bytes = accounts
             .get(id)
             .map_or(counted, |account| account.used_bytes);
         accounts.insert(id.to_owned(), Account { record, used_bytes });
+        drop(accounts);
         if invited.is_some() {
             // Should this fail, nobody is signed in, and the next attempt does the same again.
             self.keep_invited(|invited| invited.email != email_key)?;
@@ -479,18 +493,18 @@ impl Storage {
     }
 
     pub(super) fn invite(&self, by: &str, invited: &Invited) -> Result<(), Refusal> {
-        let accounts = self.accounts();
+        let _writing = self.writing();
         let invited = Invited {
             email: invited.email.to_ascii_lowercase(),
             storage_bytes: invited.storage_bytes,
         };
         let mut all = self.invited().clone();
-        if has_address(&accounts, &invited.email)
+        if has_address(&self.accounts(), &invited.email)
             || all.iter().any(|known| known.email == invited.email)
         {
             return Err(Refusal::Taken);
         }
-        if invited.storage_bytes > self.free(&accounts) {
+        if invited.storage_bytes > self.free(&self.accounts()) {
             return Err(Refusal::Total);
         }
         let event = Event::Invited {
@@ -503,7 +517,7 @@ impl Storage {
     }
 
     pub(super) fn uninvite(&self, by: &str, email: &str) -> Result<(), Refusal> {
-        let _accounts = self.accounts();
+        let _writing = self.writing();
         if !self.invited().iter().any(|invited| invited.email == email) {
             return Err(Refusal::Unknown);
         }
@@ -532,9 +546,8 @@ impl Storage {
     }
 
     pub(super) fn decide(&self, by: &str, id: &str, standing: Standing) -> Result<(), Refusal> {
-        let mut accounts = self.accounts();
-        let free = self.free(&accounts);
-        let account = accounts.get_mut(id).ok_or(Refusal::Unknown)?;
+        let _writing = self.writing();
+        let known = self.record(id)?;
         match standing {
             Standing::Waiting => return Err(Refusal::Decided),
             Standing::Blocked { .. } if self.is_administrator(id) => {
@@ -545,39 +558,43 @@ impl Storage {
         // Lowering a limit is always possible, even after the total itself was lowered.
         let more = standing
             .storage_bytes()
-            .saturating_sub(account.record.standing.storage_bytes());
-        if more > free {
+            .saturating_sub(known.standing.storage_bytes());
+        if more > self.free(&self.accounts()) {
             return Err(Refusal::Total);
         }
-        let record = Record {
-            standing,
-            ..account.record.clone()
-        };
-        if let Some(event) = decision(&account.record, standing) {
+        if let Some(event) = decision(&known, standing) {
             self.log().add(by, event).map_err(|_| Refusal::Failed)?;
         }
-        self.write(&record).map_err(|_| Refusal::Failed)?;
-        account.record = record;
-        Ok(())
+        self.replace(Record { standing, ..known })
     }
 
     pub(super) fn set_tier(&self, by: &str, id: &str, tier: Tier) -> Result<(), Refusal> {
-        let mut accounts = self.accounts();
-        let account = accounts.get_mut(id).ok_or(Refusal::Unknown)?;
-        if account.record.tier == tier {
+        let _writing = self.writing();
+        let known = self.record(id)?;
+        if known.tier == tier {
             return Ok(());
         }
-        let record = Record {
-            tier,
-            ..account.record.clone()
-        };
         let event = Event::TierChanged {
             account: id.to_owned(),
             tier,
         };
         self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        self.replace(Record { tier, ..known })
+    }
+
+    fn record(&self, id: &str) -> Result<Record, Refusal> {
+        self.accounts()
+            .get(id)
+            .map(|account| account.record.clone())
+            .ok_or(Refusal::Unknown)
+    }
+
+    /// Saves go on meanwhile, so the count of the account stays.
+    fn replace(&self, record: Record) -> Result<(), Refusal> {
         self.write(&record).map_err(|_| Refusal::Failed)?;
-        account.record = record;
+        if let Some(account) = self.accounts().get_mut(&record.id) {
+            account.record = record;
+        }
         Ok(())
     }
 
