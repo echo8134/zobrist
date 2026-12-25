@@ -207,6 +207,9 @@ function press(key: string, more: object = {}) {
   return event;
 }
 
+/** Waits until the workspace has heard the answers that are there. */
+const heard = () => new Promise((done) => setTimeout(done));
+
 function answer(next: GamePicture) {
   edit.mockImplementationOnce(async () => {
     picture = next;
@@ -239,6 +242,7 @@ test("a new reply gets a comment and an arrow beside the main line", async () =>
 
   answer({ ...afterKnight, revision: 5, notation: bothLines });
   press("ArrowLeft");
+  await heard();
   expect(render()).toContain('aria-label="Choose continuation"');
   expect(
     given(NotationFace).game.picture.notation[3]?.variations[0]?.[0]?.text,
@@ -252,6 +256,7 @@ test("a new reply gets a comment and an arrow beside the main line", async () =>
     hasNextMove: false,
   });
   press("End");
+  await heard();
   render();
   expect(given(Board).picture).toHaveProperty("place", [0, 0, 0, 0]);
 
@@ -351,7 +356,7 @@ function hold() {
   );
   return async (next: GamePicture | null) => {
     settle(next);
-    await new Promise((done) => setTimeout(done));
+    await heard();
     // The browser can run the effects of the last drawing after an answer has arrived.
     runEffects();
     if (next) picture = next;
@@ -492,6 +497,74 @@ test.each([
   render();
   expect(press(key).preventDefault).toHaveBeenCalledOnce();
   expect(edit.mock.calls).toEqual([[{ type: "GoTo", place }]]);
+});
+
+const atStart: GamePicture = { ...afterKnight, place: [] };
+const steps = () =>
+  edit.mock.calls.map(([intent]) =>
+    intent.type === "GoTo" ? intent.place : intent.type,
+  );
+const isOffered = (markup: string, button: string) =>
+  !markup
+    .match(new RegExp(`<button[^>]*aria-label="${button}"[^>]*>`))?.[0]
+    .includes("disabled");
+
+test("steps before the answer go on from the last step", async () => {
+  picture = atStart;
+  expect(isOffered(render(), "Previous move")).toBe(false);
+  const first = hold();
+  press("ArrowRight");
+  expect(isOffered(render(), "Previous move")).toBe(true);
+  for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft"]) {
+    press(key);
+    render();
+  }
+  expect(steps()).toEqual([[0]]);
+
+  const second = hold();
+  await first({ ...afterKnight, place: [0] });
+  expect(steps()).toEqual([[0], [0, 0, 0]]);
+  press("ArrowRight");
+  expect(isOffered(render(), "Next move")).toBe(false);
+  expect(press("ArrowRight").preventDefault).not.toHaveBeenCalled();
+
+  const third = hold();
+  await second(afterKnight);
+  await third({ ...afterKnight, place: [0, 0, 0, 0], hasNextMove: false });
+  expect(steps()).toEqual([[0], [0, 0, 0], [0, 0, 0, 0]]);
+  edit.mockResolvedValueOnce(null);
+  press("ArrowLeft");
+  expect(steps().slice(3)).toEqual([[0, 0, 0]]);
+});
+
+test("a click in the notation replaces the steps that wait", async () => {
+  picture = atStart;
+  render();
+  const first = hold();
+  press("ArrowRight");
+  render();
+  press("ArrowRight");
+  render();
+  given(NotationFace).game.edit({ type: "GoTo", place: [0, 0, 0, 0] });
+  render();
+  hold();
+  await first({ ...afterKnight, place: [0] });
+  expect(steps()).toEqual([[0], [0, 0, 0, 0]]);
+});
+
+test("a refused step takes the steps after it with it", async () => {
+  picture = atStart;
+  render();
+  const first = hold();
+  press("ArrowRight");
+  render();
+  press("ArrowRight");
+  render();
+  await first(null);
+  expect(steps()).toEqual([[0]]);
+  hold();
+  press("ArrowRight");
+  expect(steps()).toEqual([[0], [0]]);
 });
 
 test("a key that is not a step for this board stays with the page", () => {
