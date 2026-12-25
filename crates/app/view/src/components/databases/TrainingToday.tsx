@@ -6,9 +6,14 @@ import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import { ask } from "../../ipc";
 import { useDatabases } from "./DatabasesPage";
 import { blankCard, type Cards, displayName, isRepertoire } from "./Library";
+import { type Daily, newPositions, useDaily } from "./newPositions";
 
 /** The first repertoire that has positions left to train. */
-export async function nextTraining(entries: DatabaseEntry[], cards: Cards) {
+export async function nextTraining(
+  entries: DatabaseEntry[],
+  cards: Cards,
+  daily: Daily,
+) {
   for (const entry of entries) {
     const card = cards[entry.path] ?? blankCard;
     if (!isRepertoire(card.role)) continue;
@@ -17,6 +22,7 @@ export async function nextTraining(entries: DatabaseEntry[], cards: Cards) {
       type: "TrainRepertoire",
       path: entry.path,
       side: null,
+      new: newPositions(daily),
     }).then(
       ({ training }) => training.left,
       () => 0,
@@ -35,18 +41,19 @@ export function TrainingToday({
   active: boolean;
 }) {
   const { entries, cards, cardsLoaded, versions } = useDatabases(false, false);
+  const daily = useDaily();
   const [next, setNext] = useState<Awaited<ReturnType<typeof nextTraining>>>();
   // Every visit reads the list again, so positions trained since then are gone.
   useEffect(() => {
     if (!active || !entries || !cardsLoaded) return;
     let current = true;
-    void nextTraining(entries, cards).then((found) => {
+    void nextTraining(entries, cards, daily).then((found) => {
       if (current) setNext(found);
     });
     return () => {
       current = false;
     };
-  }, [active, entries, cards, cardsLoaded, versions]);
+  }, [active, entries, cards, cardsLoaded, versions, daily]);
   if (!next) return null;
   return (
     <TodayLine

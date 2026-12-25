@@ -1,11 +1,19 @@
-import { ArrowLeft, FilePlus2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { ArrowLeft, FilePlus2, Save, Share2 } from "lucide-react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { firstPage } from "../controls/gameQuery";
 import { IconButton } from "../controls/IconButton";
 import { PgnProgress } from "../controls/PgnProgress";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseImport } from "../generated/DatabaseImport";
 import type { DatabaseMember } from "../generated/DatabaseMember";
+import type { PgnReceiver } from "../generated/PgnReceiver";
 import type { Response } from "../generated/Response";
 import { ask, errorText } from "../ipc";
 import { GameRows, PageTurner } from "./GameRows";
@@ -38,12 +46,23 @@ export function importReport({
   return `${report} ${counted(problems, "problem")}, the first in ${firstProblem}.`;
 }
 
-/** The databases of the phone. An import goes on while the player is back at the board. */
-export function useDatabases() {
+/** What the player reads after an export. An app that got the file shows that by itself. */
+export const exportReport = (receiver: PgnReceiver, games: number | null) =>
+  receiver === "File" && games !== null
+    ? `Saved ${counted(games, "game")} as PGN.`
+    : undefined;
+
+/** The databases of the phone. An import goes on while the player is back at the board. A file that
+    another app sends starts one as well, and `show` brings its page to the player. */
+export function useDatabases(show: () => void) {
   const [databases, setDatabases] = useState<readonly Listed[]>();
   /** Where the player searches positions. It stays while other games come to the board. */
   const [searched, search] = useState<string>();
   const [choosing, setChoosing] = useState(false);
+  const importing = useRef(false);
+  const offering = useRef(false);
+  /** How often the app said that a file came. */
+  const heard = useRef(0);
   const [destination, setDestination] = useState<string>();
   /** A ZIP with several PGNs, until the player chooses one of them. */
   const [archive, setArchive] = useState<{
@@ -69,11 +88,16 @@ export function useDatabases() {
     }
   }, []);
 
-  async function importing(work: () => Promise<void>) {
+  function offer(next: typeof archive) {
+    offering.current = next !== undefined;
+    setArchive(next);
+  }
+  async function runImport(work: () => Promise<void>) {
+    importing.current = true;
     setChoosing(true);
     setReport(undefined);
     setProblem(undefined);
-    setArchive(undefined);
+    offer(undefined);
     try {
       await work();
     } catch (error) {
@@ -81,6 +105,7 @@ export function useDatabases() {
     } finally {
       setChoosing(false);
       setDestination(undefined);
+      importing.current = false;
     }
   }
   async function convert(source: string, member?: DatabaseMember) {
@@ -99,22 +124,63 @@ export function useDatabases() {
     );
     await load();
   }
-  const importPgn = () =>
-    importing(async () => {
-      const { path: source } = await ask({ type: "PickDatabaseSource" });
+  const importFrom = (give: () => Promise<string | null>) =>
+    runImport(async () => {
+      const source = await give();
       if (!source) return;
       if (!/\.zip$/i.test(source)) return convert(source);
       const { members } = await ask({
         type: "ListDatabaseMembers",
         path: source,
       });
-      if (members.length > 1) setArchive({ source, members });
+      if (members.length > 1) offer({ source, members });
       else await convert(source, members[0]);
     });
-  const importMember = (member: DatabaseMember) =>
-    importing(async () => {
-      if (archive) await convert(archive.source, member);
-    });
+  async function importPgn() {
+    if (importing.current) return;
+    await importFrom(
+      async () => (await ask({ type: "PickDatabaseSource" })).path,
+    );
+    await receive();
+  }
+  async function importMember(member: DatabaseMember) {
+    if (!archive) return;
+    await runImport(() => convert(archive.source, member));
+    await receive();
+  }
+  function closeArchive() {
+    offer(undefined);
+    void receive();
+  }
+
+  /** Imports the next file from another app. It waits for the end of an import and for the choice
+      from a ZIP, because the next file replaces the copy that they read. */
+  async function receive() {
+    if (importing.current || offering.current) return;
+    importing.current = true;
+    const before = heard.current;
+    const received = ask({ type: "TakeReceivedFile" });
+    const answer = await received.catch(() => undefined);
+    importing.current = false;
+    if (answer && !answer.path) {
+      // A file can come just after the answer that there is none.
+      if (heard.current !== before) await receive();
+      return;
+    }
+    show();
+    await importFrom(async () => (await received).path);
+    // Several files can wait. After a refusal the player reads the reason first.
+    if (answer) await receive();
+  }
+  const hear = useEffectEvent(() => {
+    heard.current += 1;
+    void receive();
+  });
+  useEffect(() => {
+    hear();
+    addEventListener("filereceived", hear);
+    return () => removeEventListener("filereceived", hear);
+  }, []);
   return {
     databases,
     busy: choosing,
@@ -125,7 +191,7 @@ export function useDatabases() {
     importPgn,
     archive,
     importMember,
-    closeArchive: () => setArchive(undefined),
+    closeArchive,
     searched,
     search,
   };
@@ -294,8 +360,53 @@ export function GameList({
     };
   }, [path, player, number]);
   const found = typeof answer === "string" ? undefined : answer;
+  const [exporting, setExporting] = useState(false);
+  const [report, setReport] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  async function exportTo(receiver: PgnReceiver) {
+    setExporting(true);
+    setReport(undefined);
+    setProblem(undefined);
+    try {
+      const { games } = await ask({ type: "ExportDatabase", path, receiver });
+      setReport(exportReport(receiver, games));
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
-    <Page title={titleOf(database.name)} back={back}>
+    <Page
+      title={titleOf(database.name)}
+      back={back}
+      tools={
+        <>
+          <IconButton
+            name="Save as PGN"
+            icon={Save}
+            disabled={exporting}
+            onClick={() => void exportTo("File")}
+          />
+          <IconButton
+            name="Share"
+            icon={Share2}
+            disabled={exporting}
+            onClick={() => void exportTo("App")}
+          />
+        </>
+      }
+    >
+      {problem && (
+        <p className={`${text} ${refusal}`} role="alert">
+          {problem}
+        </p>
+      )}
+      {(report || exporting) && (
+        <p className={text} role="status">
+          {report ?? "Writing the PGN file…"}
+        </p>
+      )}
       <input
         type="search"
         className={search}

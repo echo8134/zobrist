@@ -159,15 +159,18 @@ pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
                     format!("Could not read {}: {error}", source.display()),
                 )
             })?;
-            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), || ()).map_err(
-                |error| {
+            let complete = |left_out: Option<String>| match left_out {
+                Some(reason) => Err(io::Error::other(reason)),
+                None => Ok(()),
+            };
+            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), complete, || ())
+                .map_err(|error| {
                     let (ImportError::Read(error) | ImportError::Create(error)) = error;
                     io::Error::new(
                         error.kind(),
                         format!("Could not import {}: {error}", source.display()),
                     )
-                },
-            )?;
+                })?;
         }
         registered.insert(path.clone());
         cards.entry(path).or_insert(CollectionCard {
@@ -553,6 +556,38 @@ pub struct CitedGame {
     citation: String,
     #[ts(type = "number")]
     number: NonZeroU64,
+}
+
+/// The Lichess study whose chapters fill this database. Its first and last game tell, so a
+/// collection that merely begins with a chapter is none.
+fn study(path: &Path) -> Option<String> {
+    // Unlike `open_database` this never converts the file of an earlier version.
+    let database = Database::open(path).ok()?;
+    let study = |number| {
+        let game = database.games_starting_at(number).ok()?.next()?.ok()?;
+        zobrist_online::chapter_study(game.tag("ChapterURL")?).map(str::to_owned)
+    };
+    let last = NonZeroU64::new(database.game_count())?;
+    study(NonZeroU64::MIN).filter(|first| study(last).as_ref() == Some(first))
+}
+
+pub(super) fn studies(directory: &Path) -> io::Result<Response> {
+    let mut found: Vec<_> = paths(&directory.join("databases.json"))?
+        .into_iter()
+        .filter_map(|path| {
+            let study = study(&path)?;
+            let saved = fs::metadata(&path).and_then(|file| file.modified()).ok()?;
+            Some((saved, study, path))
+        })
+        .collect();
+    // Of several databases with the same study, the one saved last stays.
+    found.sort();
+    Ok(Response::ListLibraryStudies {
+        studies: found
+            .into_iter()
+            .map(|(_, study, path)| (study, path))
+            .collect(),
+    })
 }
 
 pub(super) fn citations(directory: &Path) -> io::Result<Response> {

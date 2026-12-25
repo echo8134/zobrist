@@ -425,15 +425,74 @@ await page.play("a7", "a6");
 await page.pressText("Position search");
 await says("no games", search, /No game reaches this position/);
 photograph("11-none");
+
+await page.press("Databases");
+await page.pressText("club");
+const exportable = async () =>
+  (await page.count('button[aria-label="Save as PGN"]:enabled')) === 1;
+await page.press("Save as PGN");
+await closePicker();
+await until("the games after the closed picker", exportable);
+assert.doesNotMatch(await page.text(found), /Saved/);
+assert.equal(await page.count('[role="alert"]'), 0);
+// The pushed file has the suggested name, and the picker would choose another one.
+adb("shell", "rm", "/sdcard/Download/club.pgn");
+await page.press("Save as PGN");
+await until(
+  "the button of the picker",
+  async () => tapOutside("Save") || tapOutside("SAVE"),
+);
+await says("the saved file", found, /Saved 3 games as PGN\./);
+photograph("12-saved");
+const saved = adb("shell", "cat", "/sdcard/Download/club.pgn");
+assert.equal(saved.match(/^\[Event "Club"\]$/gm)?.length, 3);
+assert.match(saved, /1\. d4 d5 2\. c4 1-0/);
+await page.press("Share");
+await until("the apps that take a file", async () =>
+  /ChooserActivity/.test(front()),
+);
+photograph("13-share");
+adb("shell", "input", "keyevent", "KEYCODE_BACK");
+await until("the games after the closed list of apps", exportable);
+page.close();
+
+/** Opens a file of the folder Downloads in the file manager, as a player does. */
+const openFromFiles = async (file: string) => {
+  adb("shell", "am", "start", "-a", "android.intent.action.VIEW_DOWNLOADS");
+  await until(`${file} in the file manager`, async () => tapOutside(file));
+  await until("Zobrist in front", async () => front().includes(app));
+};
+adb("shell", "am", "force-stop", app);
+await openFromFiles("club.pgn");
+page = await open();
+await says("a file for the closed app", list, /Imported 3 games into club 3\./);
+photograph("14-received");
+await page.press("Back");
+await openFromFiles("club.pgn");
+await says("a file for the open app", list, /Imported 3 games into club 4\./);
+assert.match(await page.text(notation), /d4.*d5.*c4/s);
+page.close();
+
+adb("shell", "am", "force-stop", app);
+page = await open();
+await until(
+  "a board after the last restart",
+  async () => (await page.count("cg-board piece")) > 0,
+);
+await page.press("Databases");
+await says("four databases", list, /club 4/);
+assert.doesNotMatch(await page.text(list), /Imported|Importing|club 5/);
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(
   kept
     .split("\n")
-    .filter((path) => /\.zobrist$|\/picked\//.test(path))
+    .filter((path) => /\.zobrist$|\.pgn$/.test(path))
     .sort(),
   [
     "./Zobrist/Databases/club 2.zobrist",
+    "./Zobrist/Databases/club 3.zobrist",
+    "./Zobrist/Databases/club 4.zobrist",
     "./Zobrist/Databases/club.zobrist",
     "./Zobrist/Databases/league.zobrist",
   ],

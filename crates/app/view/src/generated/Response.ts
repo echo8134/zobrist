@@ -129,7 +129,11 @@ path: string | null,
 /**
  * Every game with something to cite, in the order of the collection.
  */
-games: Array<CitedGame>, } | { "type": "LibraryCards", 
+games: Array<CitedGame>, } | { "type": "ListLibraryStudies", 
+/**
+ * The database of each study, by the ID of the study.
+ */
+studies: { [key in string]: string }, } | { "type": "LibraryCards", 
 /**
  * Personal collection settings.
  */
@@ -593,6 +597,10 @@ file: CollectionFile | null, } | { "type": "PickDatabasePath",
 /**
  * The absolute path returned by the system.
  */
+path: string | null, } | { "type": "TakeReceivedFile", 
+/**
+ * The copy to import, or none if no app sent one since the last request.
+ */
 path: string | null, } | { "type": "PickDatabaseSource", 
 /**
  * The absolute path returned by the system.
@@ -721,7 +729,11 @@ games: number | null, } | { "type": "CountGames",
 /**
  * In the order of the request, with none for a database that cannot be read as it is.
  */
-games: Array<number | null>, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
+games: Array<number | null>, } | { "type": "RevealDatabase" } | { "type": "ExportDatabase", 
+/**
+ * How many games it holds, or none if the player closed the dialog.
+ */
+games: number | null, } | { "type": "RemoveDatabase", 
 /**
  * Names and locations after removal.
  */

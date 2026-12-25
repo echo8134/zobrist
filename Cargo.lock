@@ -6650,6 +6650,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "constant_time_eq",
+ "futures-util",
  "getrandom 0.4.4",
  "hex",
  "hmac 0.13.0",
@@ -6659,11 +6660,14 @@ dependencies = [
  "sha2 0.11.3",
  "shakmaty",
  "tempfile",
+ "time",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "ureq",
  "url",
  "zobrist-core",
+ "zobrist-engine",
  "zobrist-store",
 ]
 
