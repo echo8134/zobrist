@@ -28,7 +28,7 @@ pub enum SelectionAction {
         /// The path chosen by the player.
         destination: PathBuf,
     },
-    /// Create a native collection and register it with the role Training.
+    /// Create a native collection and register it for training.
     Train {
         /// The path chosen by the player.
         destination: PathBuf,
@@ -203,7 +203,7 @@ fn train(
     save_new(directory, games, destination, card, task)
 }
 
-pub(super) fn check_new_collection(destination: &Path) -> io::Result<()> {
+pub(in crate::ipc) fn check_new_collection(destination: &Path) -> io::Result<()> {
     file_name(destination)?;
     if !has_extension(destination, "zobrist") {
         return Err(invalid("Choose a new file ending in .zobrist."));
@@ -222,24 +222,37 @@ pub(super) fn save_new(
     card: Option<CollectionCard>,
     task: &PendingWrite,
 ) -> io::Result<()> {
+    publish_listed(directory, card, task, || {
+        let refused = |error: io::Error| refusal(&error, destination);
+        let mut writer = DatabaseWriter::create(destination).map_err(refused)?;
+        for game in games {
+            writer.push(game).map_err(refused)?;
+        }
+        writer.finish().map_err(refused)?;
+        Ok(destination.to_owned())
+    })
+}
+
+/// Runs the step that gives a new collection its name, and lists the path from its answer in Files.
+pub(in crate::ipc) fn publish_listed(
+    directory: &Path,
+    card: Option<CollectionCard>,
+    task: &PendingWrite,
+    publish: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<()> {
     // Read both lists first. A damaged one must not leave a collection that Files cannot show.
     let list = directory.join("databases.json");
     let catalog = CatalogEdit::open(directory, &list)?;
     let mut cards = library::read(directory)?;
     // Claimed before staging, as for an export.
     task.begin_publication()?;
-    let refused = |error: io::Error| refusal(&error, destination);
-    let mut writer = DatabaseWriter::create(destination).map_err(refused)?;
-    for game in games {
-        writer.push(game).map_err(refused)?;
-    }
-    writer.finish().map_err(refused)?;
+    let destination = publish()?;
     let labelled = card.map_or(Ok(()), |card| {
-        cards.insert(destination.to_owned(), card);
+        cards.insert(destination.clone(), card);
         library::publish(directory, &cards)
     });
     labelled
-        .and_then(|()| catalog.update(|paths| paths.insert(destination.to_owned())))
+        .and_then(|()| catalog.update(|paths| paths.insert(destination.clone())))
         .map_err(|error| {
             io::Error::new(
                 error.kind(),
@@ -470,8 +483,8 @@ mod tests {
         act(&[5, 2], json!({"type":"Train","destination":training}))?;
         assert_eq!(
             club.ask(json!({"type":"LibraryCards"}))?["cards"][training.to_string_lossy().as_ref()]
-                ["role"],
-            "Training"
+                ["uses"],
+            json!(["Training"])
         );
         assert_eq!(fs::read_to_string(&pgn)?, FIVE_GAMES);
         for (numbers, reason) in [
@@ -529,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn a_training_collection_keeps_its_role_and_the_same_games_after_reopening() -> io::Result<()> {
+    fn a_training_collection_keeps_its_use_and_the_same_games_after_reopening() -> io::Result<()> {
         let club = Club::new()?;
         let training = club.file("Drill.zobrist");
         club.act(&[5, 2], &json!({"type":"Train","destination":training}))?;
@@ -545,7 +558,7 @@ mod tests {
             club.ask(json!({"type":"LibraryCards"}))?["cards"],
             json!({
                 (training.to_string_lossy()): {
-                    "title":"","role":"Training","favorite":false,"searches":[]
+                    "title":"","uses":["Training"],"favorite":false,"searches":[]
                 }
             })
         );

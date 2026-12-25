@@ -21,24 +21,27 @@ const STRAIGHT: [usize; 4] = [0, 1, 4, 5];
 const DIAGONAL: [usize; 4] = [2, 3, 6, 7];
 
 /// The squares from each square to the edge of the board, by direction.
-static LINES: [[u64; 64]; 8] = {
-    let mut lines = [[0; 64]; 8];
-    let mut direction = 0;
-    while direction < 8 {
-        let (files, ranks) = STEPS[direction];
-        let mut from = 0;
-        while from < 64 {
+static LINES: [[u64; 8]; 64] = {
+    let mut lines = [[0; 8]; 64];
+    let mut from = 0;
+    while from < 64 {
+        let mut direction = 0;
+        while direction < 8 {
+            let (files, ranks) = STEPS[direction];
             let mut to = moved(from, files, ranks);
             while let Some(square) = to {
-                lines[direction][from] |= 1 << square;
+                lines[from][direction] |= 1 << square;
                 to = moved(square, files, ranks);
             }
-            from += 1;
+            direction += 1;
         }
-        direction += 1;
+        from += 1;
     }
     lines
 };
+
+/// What a rook and a bishop reach from each square of an empty board.
+static EMPTY: [[u64; 64]; 2] = [whole_lines(STRAIGHT), whole_lines(DIAGONAL)];
 
 static KNIGHT: [u64; 64] = single_steps([
     (1, 2),
@@ -82,24 +85,47 @@ const fn single_steps<const N: usize>(steps: [(i8, i8); N]) -> [u64; 64] {
     reached
 }
 
+const fn whole_lines(directions: [usize; 4]) -> [u64; 64] {
+    let mut reached = [0; 64];
+    let mut from = 0;
+    while from < 64 {
+        let mut line = 0;
+        while line < 4 {
+            reached[from] |= LINES[from][directions[line]];
+            line += 1;
+        }
+        from += 1;
+    }
+    reached
+}
+
+/// The squares that a rook reaches on an empty board.
+pub(super) fn straight_lines(from: Square) -> Squares {
+    Squares::from_bits(EMPTY[0][usize::from(from.index())])
+}
+
+/// The squares that a bishop reaches on an empty board.
+pub(super) fn diagonal_lines(from: Square) -> Squares {
+    Squares::from_bits(EMPTY[1][usize::from(from.index())])
+}
+
 /// Follows the lines up to the first occupied square, which is reached as well.
 fn along(directions: [usize; 4], from: Square, occupied: Squares) -> Squares {
-    let from = usize::from(from.index());
+    let lines = &LINES[usize::from(from.index())];
     let [up, right, down, left] = directions;
-    let mut reached = 0;
-    for direction in [up, right] {
-        let line = LINES[direction][from];
-        // From h8 no line leads up, so a line without an obstacle loses nothing.
-        let obstacle = (line & occupied.bits()) | 1 << 63;
-        reached |= line ^ LINES[direction][obstacle.trailing_zeros() as usize];
-    }
-    for direction in [down, left] {
-        let line = LINES[direction][from];
-        // The same holds for a1 and the lines down.
-        let obstacle = (line & occupied.bits()) | 1;
-        reached |= line ^ LINES[direction][obstacle.ilog2() as usize];
-    }
-    Squares::from_bits(reached)
+    let ahead = |line: u64| {
+        let obstacles = line & occupied.bits();
+        // Taking one away changes the lowest bit that is set and everything below it.
+        line & (obstacles ^ obstacles.wrapping_sub(1))
+    };
+    let back = |line: u64| {
+        // Without an obstacle the line ends on a1 at the latest.
+        let obstacles = line & occupied.bits() | 1;
+        line & (u64::MAX << obstacles.ilog2())
+    };
+    Squares::from_bits(
+        ahead(lines[up]) | ahead(lines[right]) | back(lines[down]) | back(lines[left]),
+    )
 }
 
 pub(super) fn rook(from: Square, occupied: Squares) -> Squares {
@@ -148,11 +174,9 @@ pub(super) fn pawn_steps(color: Color, from: Square, occupied: Squares) -> Squar
 /// The whole line from a square through another one to the edge, without the first square.
 /// Nothing if no rook and no bishop could follow it.
 pub(super) fn line_through(from: Square, through: Square) -> Squares {
-    let lines = LINES
-        .iter()
-        .map(|lines| Squares::from_bits(lines[usize::from(from.index())]));
-    lines
+    LINES[usize::from(from.index())]
         .into_iter()
+        .map(Squares::from_bits)
         .find(|line| line.contains(through))
         .unwrap_or(Squares::NONE)
 }
