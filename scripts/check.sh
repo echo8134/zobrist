@@ -130,6 +130,10 @@ if [ -n "$code" ]; then
   run cargo nextest run --workspace --all-features --locked --no-tests=pass
   # nextest does not run doc tests. The same features as the run above let both share one build.
   run cargo test --workspace --doc --all-features --locked
+  # The Rust tests call the server inside their own process. This one starts the real program. The
+  # same features as above let the builds share their work.
+  run cargo build --workspace --all-features --locked --bin zobrist-server --example operations
+  run python3 -I ops/preview/test_placeholders.py
   run cargo --config net.offline=false update --dry-run
   run cargo deny --locked --all-features check
 fi

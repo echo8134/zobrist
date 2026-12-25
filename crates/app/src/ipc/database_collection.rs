@@ -295,7 +295,11 @@ impl DatabaseRequest {
         answer
     }
 
-    fn apply(self, directory: &Path, write: Option<&RunningWrite>) -> io::Result<Response> {
+    pub(super) fn apply(
+        self,
+        directory: &Path,
+        write: Option<&RunningWrite>,
+    ) -> io::Result<Response> {
         let catalog = directory.join("databases.json");
         match self {
             Self::LibraryCards => library::list(directory),
