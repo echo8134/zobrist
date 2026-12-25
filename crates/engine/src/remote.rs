@@ -174,3 +174,60 @@ impl From<Snapshot> for Progress {
         }
     }
 }
+
+/// What a player gets from the web server.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Answer {
+    /// The engine is ready for the first position.
+    Started {
+        /// The engine that answers.
+        #[serde(flatten)]
+        program: Program,
+        /// How long the account can still use it this month.
+        seconds_left: u64,
+    },
+    /// The lines so far.
+    Snapshot(Progress),
+    /// The position of this search is not legal. The search before it goes on.
+    Refused {
+        /// The number from the refused `Follow`.
+        search: usize,
+    },
+    /// Nothing came from the player for a long time. Any `Request` answers.
+    Asking {
+        /// How long the server waits for the answer.
+        seconds: u64,
+    },
+    /// The analysis is over, and nothing follows.
+    Ended {
+        /// Why it is over.
+        reason: Reason,
+    },
+}
+
+/// Why the web server ended an analysis or did not begin it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reason {
+    /// Another player uses the engine.
+    Busy,
+    /// Nobody answered `Asking`.
+    Idle,
+    /// One analysis has a longest time.
+    TimeLimit,
+    /// The account has no time left this month.
+    Hours,
+    /// All accounts together have no time left this month.
+    SharedHours,
+    /// The player signed out, the session ended or the account was blocked.
+    SignedOut,
+    /// The same account began an analysis elsewhere.
+    Replaced,
+    /// The engine does not run or failed.
+    Unavailable,
+}

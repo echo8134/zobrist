@@ -20,12 +20,16 @@
 //! ```
 
 mod board;
+mod moves;
+mod notation;
 mod position;
 mod reach;
 mod square;
 mod written;
 
 pub use board::{Board, Piece, UnreadableBoard};
+pub use moves::{ChessMove, Wing};
+pub use notation::{Coordinates, MoveMismatch, PieceMove, UnreadableMove, WrittenMove};
 pub use position::{CastlingRules, ChessPosition};
 pub use square::{Color, EachSquare, NoSuchSquare, Square, Squares};
 pub use written::{Fault, UnreadablePosition, WrittenPosition};

@@ -15,6 +15,7 @@ import type { PieceSet } from "../generated/PieceSet";
 import { ask } from "../ipc";
 import board from "./Board.module.css";
 import styles from "./BoardSettings.module.css";
+import { chooseOwnBoard, useOwnBoard } from "./ownBoard";
 
 const { squares } = board;
 const {
@@ -92,9 +93,9 @@ export function useHighlightedRepertoire() {
   return use(BoardSettings)?.selection?.highlightRepertoire ?? false;
 }
 
-/** Whether the squares of a held piece show how good its moves are. */
-export function useLiveAnalysis() {
-  return use(BoardSettings)?.selection?.liveAnalysis ?? false;
+/** The moves of a held piece that show how good they are. */
+export function useRatedMoves() {
+  return use(BoardSettings)?.selection?.ratedMoves ?? "none";
 }
 
 export function BoardSettingsProvider({ children }: { children: ReactNode }) {
@@ -207,6 +208,8 @@ export function BoardSettingsForm({
   const displayLegend = useId();
   const repertoireLegend = useId();
   const liveLegend = useId();
+  const ownLegend = useId();
+  const own = useOwnBoard();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
 
@@ -378,21 +381,55 @@ export function BoardSettingsForm({
                   <label className={checkbox}>
                     <input
                       type="checkbox"
-                      checked={appearance.liveAnalysis}
+                      checked={appearance.ratedMoves !== "none"}
                       onChange={({ currentTarget: { checked } }) =>
-                        save({ ...appearance, liveAnalysis: checked })
+                        save({
+                          ...appearance,
+                          ratedMoves: checked ? "outsideRepertoire" : "none",
+                        })
                       }
                     />
                     Colour the squares of a held piece
                   </label>
+                  <label className={checkbox}>
+                    <input
+                      type="checkbox"
+                      disabled={appearance.ratedMoves === "none"}
+                      checked={appearance.ratedMoves === "all"}
+                      onChange={({ currentTarget: { checked } }) =>
+                        save({
+                          ...appearance,
+                          ratedMoves: checked ? "all" : "outsideRepertoire",
+                        })
+                      }
+                    />
+                    Rate repertoire moves too
+                  </label>
                   <p className={note}>
                     Your default engine rates each move, from dark green for the
-                    best to red for a blunder. Moves of your repertoire are
-                    violet.
+                    best to red for a blunder. Moves of your repertoire have a
+                    violet frame.
                   </p>
                 </fieldset>
               </>
             )}
+            <fieldset aria-labelledby={ownLegend}>
+              <legend id={ownLegend}>Zobrist's own board</legend>
+              <label className={checkbox}>
+                <input
+                  type="checkbox"
+                  checked={own}
+                  onChange={({ currentTarget: { checked } }) =>
+                    chooseOwnBoard(checked)
+                  }
+                />
+                Try the new board
+              </label>
+              <p className={note}>
+                So far it draws the previews of games and lines. The board you
+                play on follows. You can switch back at any time.
+              </p>
+            </fieldset>
             <details className={drawingGuide}>
               <summary>Arrows and circles</summary>
               <p>

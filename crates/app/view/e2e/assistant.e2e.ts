@@ -487,29 +487,55 @@ describe("the Assistant", () => {
         await expect(app.$("main[data-game] cg-board")).toBeDisplayed();
         await entry.click();
         await expect(popup(app).$("textarea")).toHaveValue("What is a fork?");
-        // The window leaves the row of menus free and moves off the notation by its title.
-        const drag = async (right: number, down: number) => {
+        // The window starts small and moves by its title.
+        const drag = async (grip: string, right: number, down: number) => {
           const steps = await app.execute(
-            `const { left, top } = document.querySelector('[role="dialog"] h2').getBoundingClientRect();
-             const x = Math.round(screenX + left + 20);
+            `const { left, top } = document.querySelector(arguments[0]).getBoundingClientRect();
+             const x = Math.round(screenX + left + 8);
              const y = Math.round(screenY + top + 8);
              return ["move", x, y, "press", 1, "move", x + ${right}, y + ${down}, "release", 1].join(" ");`,
+            grip,
           );
           nativePointer(...String(steps).split(" "));
         };
-        const box = async () =>
-          String(
-            await app.execute(
-              `const { left, top, bottom } = document.querySelector('[role="dialog"]').getBoundingClientRect();
-               return [left, top, bottom].join(" ");`,
-            ),
+        const title = '[role="dialog"] h2';
+        const corner = '[aria-label="Resize Assistant"]';
+        const covers = (box: string) =>
+          app.waitUntil(
+            async () =>
+              box ===
+              String(
+                await app.execute(
+                  `const { left, top, right, bottom } = document.querySelector('[role="dialog"]').getBoundingClientRect();
+                   return [left, top, right, bottom].join(" ");`,
+                ),
+              ),
+            { timeoutMsg: `The window never covered ${box}` },
           );
-        expect(await box()).toBe("892 88 792");
-        await drag(-300, 200);
-        await app.waitUntil(async () => (await box()) === "592 288 792");
-        await drag(500, -250);
-        await app.waitUntil(async () => (await box()) === "892 88 792");
+        await covers("952 392 1272 792");
         await app.saveScreenshot(join(pictures, "assistant-board.png"));
+        await drag(title, -300, -200);
+        await covers("652 192 972 592");
+        await drag(title, 500, -250);
+        await covers("952 88 1272 488");
+
+        // Its upper left corner resizes it and leaves the opposite one in place.
+        await drag(title, -100, 200);
+        await covers("852 288 1172 688");
+        await drag(corner, -150, -100);
+        await covers("702 188 1172 688");
+        await drag(corner, -900, -500);
+        await covers("8 88 1172 688");
+        await drag(corner, 700, 200);
+        await covers("708 288 1172 688");
+        await app.execute(`document.querySelector('${corner}').focus()`);
+        nativeKey("right");
+        await covers("728 288 1172 688");
+        nativeKey("down");
+        await covers("728 308 1172 688");
+        await drag(corner, 400, 300);
+        await covers("892 408 1172 688");
+        await expect(popup(app).$("textarea")).toBeDisplayed();
       },
       provider.env,
     );

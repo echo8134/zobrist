@@ -48,6 +48,7 @@ pub(super) fn router(host: Host) -> Router {
 async fn connect(State(host): State<Arc<Host>>, upgrade: WebSocketUpgrade) -> Response {
     upgrade
         .max_message_size(MESSAGE_BYTES)
+        .max_frame_size(MESSAGE_BYTES)
         .on_upgrade(async move |socket| host.serve(socket).await)
 }
 

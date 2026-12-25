@@ -13,7 +13,10 @@ test("only the player's own games offer mistakes, and written games are read aga
       };
     if (type === "LibraryCards")
       return {
-        cards: { "/gone": { role: "MyGames" }, "/mine": { role: "MyGames" } },
+        cards: {
+          "/gone": { uses: ["MyGames"] },
+          "/mine": { uses: ["MyGames"] },
+        },
       };
     if (path !== "/mine") throw new Error(`Cannot read ${path}`);
     if (type === "ListExercisePlayers") return { players: [], owner: "Ada" };
@@ -34,7 +37,7 @@ test("a first mistake far into the database is still found", async () => {
   ask.mockImplementation(async ({ type, from }) => {
     if (type === "ListDatabases") return { entries: [{ path: "/long" }] };
     if (type === "LibraryCards")
-      return { cards: { "/long": { role: "MyGames" } } };
+      return { cards: { "/long": { uses: ["MyGames"] } } };
     if (type === "ListExercisePlayers") return { players: [], owner: "Ada" };
     return from === 1
       ? { exercises: [], next: 10_001 }

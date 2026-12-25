@@ -596,13 +596,11 @@ describe("the window", () => {
     await entry("User").click();
     await expectSoon(
       () => browser.$$("main:not([hidden]) h2").map((title) => title.getText()),
-      ["Local profile", "Zobrist account", "Connected accounts"],
+      ["Zobrist account", "Connected accounts", "On this device"],
     );
-    expect(
-      await browser
-        .$$("main:not([hidden]) h2 + p")
-        .map((line) => line.getText()),
-    ).toEqual(["On this device"]);
+    await expect(
+      browser.$('section[aria-labelledby="this-device"]'),
+    ).toHaveText(expect.stringContaining("Local profile"));
     const zobrist = browser.$('section[aria-labelledby="zobrist-account"]');
     await expectSoon(
       () =>
@@ -622,17 +620,16 @@ describe("the window", () => {
     await expect(accounts.$("button=Connect")).toBeEnabled();
     await expect(accounts.$("span=Chess.com")).toBeDisplayed();
     await expect(accounts.$("svg.lucide-globe")).toBeDisplayed();
-    await expect(accounts.$("span=Under construction")).toBeDisplayed();
+    await expect(accounts.$("small=Under construction")).toBeDisplayed();
     await expect(accounts.$$("form, input")).toBeElementsArrayOfSize(0);
     expect(
       await accounts.$$("button").map((button) => button.getText()),
     ).toEqual(["Connect"]);
-    await expect(accounts.$$("details")).toBeElementsArrayOfSize(0);
     expect(await screenshot("user")).toEqual({ width: 1280, height: 800 });
     await expect(heading()).toHaveText("User");
   });
 
-  it("opens and closes the connected Lichess description with the keyboard", async () => {
+  it("says what a connected Lichess account is for and reaches Disconnect with the keyboard", async () => {
     const { ZOBRIST_TEST_DATA: data } = process.env;
     if (!data) throw new Error("The window test needs its own data directory.");
     const accounts = join(
@@ -654,35 +651,22 @@ describe("the window", () => {
     );
     try {
       await entry("User").click();
-      const lichess = browser.$("main:not([hidden]) details");
-      const summary = lichess.$("summary");
-      const description = lichess.$("p");
+      const lichess = browser.$('section[aria-labelledby="chess-accounts"]');
       const disconnect = lichess.$("button=Disconnect");
-      await expect(summary).toHaveText(
+      await expect(lichess).toHaveText(
         expect.stringContaining("Connected as RookExample"),
       );
-      await expect(lichess).not.toHaveAttribute("open");
-      await expect(disconnect).not.toBeDisplayed();
+      await expect(lichess).toHaveText(
+        expect.stringContaining(
+          "Import your studies in Files. In My games, import your public games or download them as a PGN.",
+        ),
+      );
+      await expect(lichess.$("form")).not.toExist();
       await browser.execute(
         `document.querySelector('nav [aria-label="Settings"]').focus()`,
       );
       nativeKey("tab");
-      await expect(summary).toBeFocused();
-      nativeKey("enter");
-      await expect(lichess).toHaveAttribute("open");
-      await expect(description).toBeDisplayed();
-      await expect(description).toHaveText(
-        "In My games, import your public games or download them as a PGN. In Files, open My Lichess Studies to import a study.",
-      );
-      await expect(lichess.$("form")).not.toExist();
-      nativeKey("tab");
       await expect(disconnect).toBeFocused();
-      nativeKey("shift-tab");
-      await expect(summary).toBeFocused();
-      nativeKey("enter");
-      await expect(lichess).not.toHaveAttribute("open");
-      await expect(description).not.toBeDisplayed();
-      await expect(disconnect).not.toBeDisplayed();
     } finally {
       rmSync(accounts);
     }

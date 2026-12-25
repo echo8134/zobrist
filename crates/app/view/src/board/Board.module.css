@@ -13,21 +13,6 @@
   isolation: isolate;
 }
 
-/* The arrows of the repertoire take this colour. Drawings of the player bring their own. */
-.ground :global(.cg-shapes) {
-  color: var(--board-repertoire);
-}
-
-.repertoireHint {
-  position: absolute;
-  width: 12.5%;
-  height: 12.5%;
-  pointer-events: none;
-  box-shadow:
-    inset 0 0 0 2px var(--board-hint),
-    inset 0 0 10px 2px var(--board-hint-glow);
-}
-
 /* The ring tells the position of a line from the position of the game. */
 .linePreview {
   position: absolute;
@@ -137,40 +122,9 @@
   background-size: 25% 25%;
 }
 
-/* The squares of a held piece. They come after the palettes, whose marks of a target they replace. */
-.ground:global(.cg-wrap) :global(.live-move) {
-  --fill: var(--grade);
-  background: color-mix(in srgb, var(--fill) 45%, transparent);
-  box-shadow: inset 0 0 0 0.6cqw var(--grade, var(--fill));
-
-  &:global(.live-best) {
-    --grade: var(--board-move-best);
-  }
-
-  &:global(.live-good) {
-    --grade: var(--board-move-good);
-  }
-
-  &:global(.live-dubious) {
-    --grade: var(--board-move-dubious);
-  }
-
-  &:global(.live-mistake) {
-    --grade: var(--board-move-mistake);
-  }
-
-  &:global(.live-blunder) {
-    --grade: var(--board-move-blunder);
-  }
-
-  &:global(.live-repertoire) {
-    --fill: var(--board-repertoire);
-    background: color-mix(in srgb, var(--fill) 65%, transparent);
-  }
-
-  &:global(.live-over) {
-    background: color-mix(in srgb, var(--fill) 85%, transparent);
-  }
+/* The frames say more than the dots, so they take their place. */
+.rated .ground:global(.cg-wrap) :global(.move-dest:not(:hover, .hover)) {
+  background: none;
 }
 
 [data-show-coordinates="false"] .ground :global(.ranks),
@@ -231,11 +185,11 @@
   aspect-ratio: 1;
 }
 
-.framedBoard cg-container {
+.framedBoard :is(cg-container, [data-chessboard]) {
   box-shadow: 0 0 0 1px rgb(0 0 0 / 35%);
 }
 
-.framedBoard .ground cg-board {
+.framedBoard .ground :is(cg-board, [data-chessboard]) {
   --soft-light: color-mix(in oklab, var(--light-square) 88%, #8d8a86);
   --soft-dark: color-mix(in oklab, var(--dark-square) 78%, #c3c6cc);
   background-image:

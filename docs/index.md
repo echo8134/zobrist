@@ -39,7 +39,7 @@ titleTemplate: false
       <li style="--topic: var(--topic-train)">
         <p class="sample">Find a better move</p>
         <h3><a href="./my-games.html">Train</a></h3>
-        <p>Solve the mistakes from your own analysed games or a database of puzzles, and practise the moves of your repertoire.</p>
+        <p>Solve the mistakes from your own analysed games or a database of puzzles, and practise the moves of <a href="./repertoire.html">your repertoire</a>.</p>
       </li>
     </ul>
   </section>
@@ -61,7 +61,7 @@ titleTemplate: false
       <p class="lede">Your own games, your databases and an installed engine also work without an internet connection.</p>
     </div>
     <ul class="facts">
-      <li>Zobrist goes online where a function needs it, such as live tournaments, imports from Lichess and Chess.com, the Lichess opening explorer, and downloads of engines and endgame tablebases.</li>
+      <li>Zobrist goes online where a function needs it, such as live tournaments, imports from Lichess and Chess.com, the Lichess opening explorer, and downloads of engines and <a href="./settings.html#get-perfect-endgames-without-a-connection">endgame tablebases</a>.</li>
       <li>It can also ask Lichess or ChessDB for a stored analysis. Then it sends the position on the board, not your game.</li>
     </ul>
   </section>

@@ -13,6 +13,7 @@ use tempfile::NamedTempFile;
 use crate::log::{Event, Log};
 
 const RECORD: &str = "account.json";
+const INVITED: &str = "invited.json";
 const MAX_WAITING: usize = 10_000;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
 const BLOCK: u64 = 4096;
@@ -78,6 +79,22 @@ pub(super) enum Tier {
     Plus,
 }
 
+/// How a person proved who they are.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SignUpMethod {
+    Google,
+    Email,
+}
+
+/// The first sign-in of an account.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub(super) struct SignedUp {
+    /// Seconds since 1970.
+    pub(super) time: u64,
+    pub(super) method: SignUpMethod,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Record {
     id: String,
@@ -86,8 +103,21 @@ struct Record {
     email: Option<String>,
     #[serde(default)]
     tier: Tier,
+    /// Only administrators see this. Accounts with an access code never signed up, and accounts
+    /// from before this member do not have it.
+    #[serde(rename = "signedUp", skip_serializing_if = "Option::is_none")]
+    signed_up: Option<SignedUp>,
     #[serde(flatten)]
     standing: Standing,
+}
+
+/// Whoever signs up with this address gets an active account at once. The address is in small
+/// letters.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Invited {
+    pub(super) email: String,
+    pub(super) storage_bytes: u64,
 }
 
 struct Account {
@@ -114,7 +144,7 @@ impl From<&Account> for Person {
     }
 }
 
-/// What an account may know about itself, and an administrator about every account.
+/// What an administrator may know about every account.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Overview {
@@ -137,12 +167,15 @@ pub(super) struct Register {
     assigned_bytes: u64,
     account_bytes: u64,
     accounts: Vec<Overview>,
+    invited: Vec<Invited>,
 }
 
 pub(super) enum Refusal {
     Unknown,
     /// Only the configuration decides about administrators.
     Administrator,
+    /// The address has an account already or is invited already.
+    Taken,
     /// An account that was decided on cannot wait again.
     Decided,
     /// The limits of all accounts would exceed the total.
@@ -160,6 +193,8 @@ struct Shared {
     administrators: HashSet<String>,
     log: Log,
     accounts: Mutex<BTreeMap<String, Account>>,
+    /// Changes only while the accounts are locked, so that both together never exceed the total.
+    invited: Mutex<Vec<Invited>>,
 }
 
 impl Storage {
@@ -179,6 +214,7 @@ impl Storage {
             sign_up,
             administrators,
             accounts: Mutex::default(),
+            invited: Mutex::default(),
         }));
         storage
             .read_records()
@@ -190,6 +226,11 @@ impl Storage {
         let folders = match fs::read_dir(&self.0.root) {
             Ok(folders) => folders,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        *self.invited() = match fs::read(self.shared_file(INVITED)) {
+            Ok(invited) => serde_json::from_slice(&invited)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error),
         };
         let mut accounts = self.accounts();
@@ -207,6 +248,9 @@ impl Storage {
             let used_bytes = used(&folder)?;
             accounts.insert(record.id.clone(), Account { record, used_bytes });
         }
+        // The server can stop between the two writes of a first sign-in.
+        self.invited()
+            .retain(|invited| !has_address(&accounts, &invited.email));
         Ok(())
     }
 
@@ -214,6 +258,13 @@ impl Storage {
         // Every change is one assignment, so a panic elsewhere leaves nothing half done.
         self.0
             .accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn invited(&self) -> MutexGuard<'_, Vec<Invited>> {
+        self.0
+            .invited
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -249,6 +300,7 @@ impl Storage {
             name: name.to_owned(),
             email: None,
             tier: tier(&accounts, id),
+            signed_up: None,
             standing,
         };
         accounts.insert(id.to_owned(), Account { record, used_bytes });
@@ -256,21 +308,37 @@ impl Storage {
     }
 
     /// Registers whoever a sign-in service has identified, or updates their name and address.
-    pub(super) fn sign_in(&self, id: &str, name: &str, email: &str) -> io::Result<()> {
+    pub(super) fn sign_in(
+        &self,
+        id: &str,
+        name: &str,
+        email: &str,
+        now: SignedUp,
+    ) -> io::Result<()> {
         let counted = used(&self.folder(id))?;
         let mut accounts = self.accounts();
         let free = self.free(&accounts);
-        let standing = match self.known(&accounts, id) {
-            Standing::Waiting
+        let email_key = email.to_ascii_lowercase();
+        let invited = self
+            .invited()
+            .iter()
+            .find(|invited| invited.email == email_key)
+            .cloned();
+        let standing = match (self.known(&accounts, id), &invited) {
+            (Standing::Waiting, &Some(Invited { storage_bytes, .. })) => {
+                Standing::Active { storage_bytes }
+            }
+            (Standing::Waiting, None)
                 if self.is_administrator(id)
                     || matches!(self.0.sign_up, SignUp::Open)
                         && free >= self.0.limits.account_bytes =>
             {
                 self.first_limit(free)
             }
-            known @ (Standing::Waiting | Standing::Active { .. } | Standing::Blocked { .. }) => {
-                known
-            }
+            (
+                known @ (Standing::Waiting | Standing::Active { .. } | Standing::Blocked { .. }),
+                _,
+            ) => known,
         };
         let waiting = accounts
             .values()
@@ -287,6 +355,9 @@ impl Storage {
             name: name.to_owned(),
             email: Some(email.to_owned()),
             tier: tier(&accounts, id),
+            signed_up: accounts
+                .get(id)
+                .map_or(Some(now), |account| account.record.signed_up),
             standing,
         };
         let event = if accounts.contains_key(id) {
@@ -301,6 +372,10 @@ impl Storage {
             .get(id)
             .map_or(counted, |account| account.used_bytes);
         accounts.insert(id.to_owned(), Account { record, used_bytes });
+        if invited.is_some() {
+            // Should this fail, nobody is signed in, and the next attempt does the same again.
+            self.keep_invited(|invited| invited.email != email_key)?;
+        }
         Ok(())
     }
 
@@ -316,7 +391,19 @@ impl Storage {
     }
 
     fn free(&self, accounts: &BTreeMap<String, Account>) -> u64 {
-        self.0.limits.total_bytes.saturating_sub(assigned(accounts))
+        self.0
+            .limits
+            .total_bytes
+            .saturating_sub(self.given(accounts))
+    }
+
+    /// The limits of all accounts and of everybody who is invited.
+    fn given(&self, accounts: &BTreeMap<String, Account>) -> u64 {
+        self.invited()
+            .iter()
+            .fold(assigned(accounts), |sum, invited| {
+                sum.saturating_add(invited.storage_bytes)
+            })
     }
 
     fn first_limit(&self, free: u64) -> Standing {
@@ -350,10 +437,14 @@ impl Storage {
             .is_some_and(|account| matches!(account.record.standing, Standing::Active { .. }))
     }
 
+    /// What an account sees of itself.
     pub(super) fn account(&self, id: &str) -> Option<Overview> {
-        self.accounts()
+        let mut own = self
+            .accounts()
             .get(id)
-            .map(|account| self.overview(account))
+            .map(|account| self.overview(account))?;
+        own.record.signed_up = None;
+        Some(own)
     }
 
     pub(super) fn person(&self, id: &str) -> Option<Person> {
@@ -377,13 +468,67 @@ impl Storage {
         let accounts = self.accounts();
         Register {
             total_bytes: self.0.limits.total_bytes,
-            assigned_bytes: assigned(&accounts),
+            assigned_bytes: self.given(&accounts),
             account_bytes: self.0.limits.account_bytes,
             accounts: accounts
                 .values()
                 .map(|account| self.overview(account))
                 .collect(),
+            invited: self.invited().clone(),
         }
+    }
+
+    pub(super) fn invite(&self, by: &str, invited: &Invited) -> Result<(), Refusal> {
+        let accounts = self.accounts();
+        let invited = Invited {
+            email: invited.email.to_ascii_lowercase(),
+            storage_bytes: invited.storage_bytes,
+        };
+        let mut all = self.invited().clone();
+        if has_address(&accounts, &invited.email)
+            || all.iter().any(|known| known.email == invited.email)
+        {
+            return Err(Refusal::Taken);
+        }
+        if invited.storage_bytes > self.free(&accounts) {
+            return Err(Refusal::Total);
+        }
+        let event = Event::Invited {
+            email: invited.email.clone(),
+            storage_bytes: invited.storage_bytes,
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        all.push(invited);
+        self.write_invited(all).map_err(|_| Refusal::Failed)
+    }
+
+    pub(super) fn uninvite(&self, by: &str, email: &str) -> Result<(), Refusal> {
+        let _accounts = self.accounts();
+        if !self.invited().iter().any(|invited| invited.email == email) {
+            return Err(Refusal::Unknown);
+        }
+        let event = Event::Uninvited {
+            email: email.to_owned(),
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        self.keep_invited(|invited| invited.email != email)
+            .map_err(|_| Refusal::Failed)
+    }
+
+    fn keep_invited(&self, keep: impl FnMut(&Invited) -> bool) -> io::Result<()> {
+        let mut all = self.invited().clone();
+        all.retain(keep);
+        self.write_invited(all)
+    }
+
+    fn write_invited(&self, all: Vec<Invited>) -> io::Result<()> {
+        fs::create_dir_all(&self.0.root)?;
+        let mut staged = NamedTempFile::new_in(&self.0.root)?;
+        serde_json::to_writer(&mut staged, &all)?;
+        staged.as_file().sync_all()?;
+        staged.persist(self.shared_file(INVITED))?;
+        *self.invited() = all;
+        Ok(())
     }
 
     pub(super) fn decide(&self, by: &str, id: &str, standing: Standing) -> Result<(), Refusal> {
@@ -515,6 +660,14 @@ fn decision(Record { id, standing, .. }: &Record, decided: Standing) -> Option<E
         (_, Standing::Blocked { .. }) => Some(Event::Blocked { account }),
         (_, Standing::Waiting) => None,
     }
+}
+
+/// `address` is in lower case.
+fn has_address(accounts: &BTreeMap<String, Account>, address: &str) -> bool {
+    accounts
+        .values()
+        .filter_map(|account| account.record.email.as_ref())
+        .any(|email| email.to_ascii_lowercase() == address)
 }
 
 fn assigned(accounts: &BTreeMap<String, Account>) -> u64 {

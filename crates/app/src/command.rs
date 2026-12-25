@@ -100,6 +100,14 @@ pub(crate) async fn answer(
                 },
             )
         }),
+        DesktopRequest::CloudCopies(request) => spawn_blocking(move || {
+            request.answer(
+                &window.state::<CloudState>(),
+                &window.state::<SharedGames>(),
+                &data_directory(&window)?,
+                write.as_ref(),
+            )
+        }),
     };
     task.await
         .map_err(|error| error.to_string())?

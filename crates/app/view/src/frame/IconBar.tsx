@@ -8,7 +8,8 @@ import {
   Settings,
   UserRoundCheck,
 } from "lucide-react";
-import type { PointerEvent } from "react";
+import { type PointerEvent, use } from "react";
+import { Answered } from "../component";
 import { components, type PageName } from "../components/list";
 import styles from "./IconBar.module.css";
 import { useTabDrag } from "./tabDrag";
@@ -52,6 +53,18 @@ const lowerGroup: ReadonlySet<PageName> = new Set([
   "Settings",
 ]);
 
+/** Whether the page can show something. Every page of the desktop app can. */
+function hasPage(
+  page: PageName,
+  answered: (type: "TrainRepertoire") => boolean,
+) {
+  if (page === "Opening repertoire") return answered("TrainRepertoire");
+  return (
+    (page !== "My games" && page !== "Tactics") ||
+    components.some((component) => component.name === page)
+  );
+}
+
 type Props = {
   open: boolean;
   /** Marks Feedback while the window records feedback steps. */
@@ -79,6 +92,7 @@ export function IconBar({
   onDrop,
   onCancelDrag,
 }: Props) {
+  const answered = use(Answered);
   const drag = useTabDrag(onDrag, onDrop, onCancelDrag);
   const assistant = (
     <button
@@ -98,7 +112,10 @@ export function IconBar({
   const entries = (lower: boolean) => (
     <div className={group}>
       {pages
-        .filter(({ page }) => lowerGroup.has(page) === lower)
+        .filter(
+          ({ page }) =>
+            lowerGroup.has(page) === lower && hasPage(page, answered),
+        )
         .flatMap(({ page, icon: Icon }) => [
           <button
             key={page}
@@ -126,7 +143,7 @@ export function IconBar({
             <span className={name}>{label(page)}</span>
           </button>,
           // The Assistant is a window over the page, not a page.
-          ...(page === "Feedback" ? [assistant] : []),
+          ...(page === "Feedback" && answered("Assistant") ? [assistant] : []),
         ])}
     </div>
   );

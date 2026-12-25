@@ -16,13 +16,14 @@ export async function nextTraining(
 ) {
   for (const entry of entries) {
     const card = cards[entry.path] ?? blankCard;
-    if (!isRepertoire(card.role)) continue;
+    if (!isRepertoire(card)) continue;
     // A database that cannot be read says so where it is opened.
     const left = await ask({
       type: "TrainRepertoire",
       path: entry.path,
       side: null,
       new: newPositions(daily),
+      games: [],
     }).then(
       ({ training }) => training.left,
       () => 0,
@@ -62,7 +63,7 @@ export function TrainingToday({
       title="Train your repertoire"
       detail={`${next.left.toLocaleString("en")} ${next.left === 1 ? "position" : "positions"} left in ${next.name}`}
       action="Train"
-      run={() => app.tell("trainRepertoire", { path: next.path })}
+      run={() => app.tell("trainRepertoire", { path: next.path, games: [] })}
     />
   );
 }

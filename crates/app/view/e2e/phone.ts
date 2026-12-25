@@ -94,10 +94,12 @@ async function closePicker() {
   const open = () => /documentsui/i.test(front());
   await until("the picker", async () => open());
   await until("the app after the picker", async () => {
+    if (!open()) return true;
     // The first press can close no more than the keyboard.
-    if (open()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
-    else return true;
-    return false;
+    adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    // A picker that closes slowly is still in front, and another press would reach the app.
+    for (let wait = 0; wait < 10 && open(); wait += 1) await sleep(500);
+    return !open();
   });
 }
 
@@ -454,10 +456,23 @@ await until("the apps that take a file", async () =>
 photograph("13-share");
 adb("shell", "input", "keyevent", "KEYCODE_BACK");
 await until("the games after the closed list of apps", exportable);
+page.close();
+
+/** Opens a file of the folder Downloads in the file manager, as a player does. */
+const openFromFiles = async (file: string) => {
+  adb("shell", "am", "start", "-a", "android.intent.action.VIEW_DOWNLOADS");
+  await until(`${file} in the file manager`, async () => tapOutside(file));
+  await until("Zobrist in front", async () => front().includes(app));
+};
+adb("shell", "am", "force-stop", app);
+await openFromFiles("club.pgn");
+page = await open();
+await says("a file for the closed app", list, /Imported 3 games into club 3\./);
+photograph("14-received");
 await page.press("Back");
-await page.press("Import PGN");
-await choose("club.pgn");
-await says("the import of the export", list, /Imported 3 games into club 3\./);
+await openFromFiles("club.pgn");
+await says("a file for the open app", list, /Imported 3 games into club 4\./);
+assert.match(await page.text(notation), /d4.*d5.*c4/s);
 page.close();
 
 adb("shell", "am", "force-stop", app);
@@ -466,6 +481,9 @@ await until(
   "a board after the last restart",
   async () => (await page.count("cg-board piece")) > 0,
 );
+await page.press("Databases");
+await says("four databases", list, /club 4/);
+assert.doesNotMatch(await page.text(list), /Imported|Importing|club 5/);
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(
@@ -476,6 +494,7 @@ assert.deepEqual(
   [
     "./Zobrist/Databases/club 2.zobrist",
     "./Zobrist/Databases/club 3.zobrist",
+    "./Zobrist/Databases/club 4.zobrist",
     "./Zobrist/Databases/club.zobrist",
     "./Zobrist/Databases/league.zobrist",
   ],

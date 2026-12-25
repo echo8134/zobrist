@@ -1,4 +1,6 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, use, useLayoutEffect, useRef, useState } from "react";
+import { Answered } from "../component";
+import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { GameRow } from "../generated/GameRow";
 import {
   Menu,
@@ -84,23 +86,36 @@ export async function copyRows(
   return rows.length === 1 ? "Copied row" : `Copied ${rows.length} rows`;
 }
 
+/** Each action with a request that no other action sends. */
 const gameActions = [
-  ["Copy", "Copy game", "Copy selected games"],
-  ["Export", "Export game…", "Export selected games…"],
-  ["Print", "Print game…", "Print selected games…"],
-  ["Train", "Train with game…", "Train with selected games…"],
-  ["Analyse", "Analyse game…", "Analyse selected games…"],
-] as const;
+  ["Copy", "Copy game", "Copy selected games", "UseDatabaseGames"],
+  ["Export", "Export game…", "Export selected games…", "PickPgnPath"],
+  ["Print", "Print game…", "Print selected games…", "ReadDatabaseGames"],
+  [
+    "Train",
+    "Train with game…",
+    "Train with selected games…",
+    "PickNewDatabasePath",
+  ],
+  [
+    "Analyse",
+    "Analyse game…",
+    "Analyse selected games…",
+    "AnalyseDatabaseGames",
+  ],
+] as const satisfies [string, string, string, DesktopRequest["type"]][];
 export type GameAction = (typeof gameActions)[number][0];
 
 /** What a menu offers for the selected games, or for a single game outside the selection. */
 export function gameEntries({
   selected,
+  answered,
   boards = [],
   act,
   copy,
 }: {
   selected: boolean;
+  answered: (type: DesktopRequest["type"]) => boolean;
   boards?: (MenuAction | Submenu)[] | undefined;
   act?: (action: GameAction) => void;
   copy?: () => void;
@@ -108,11 +123,13 @@ export function gameEntries({
   return [
     ...boards,
     ...(act
-      ? gameActions.map(([action, one, several]) => ({
-          name: selected ? several : one,
-          disabled: false,
-          run: () => act(action),
-        }))
+      ? gameActions
+          .filter(([, , , needed]) => answered(needed))
+          .map(([action, one, several]) => ({
+            name: selected ? several : one,
+            disabled: false,
+            run: () => act(action),
+          }))
       : []),
     ...(copy
       ? [
@@ -153,7 +170,7 @@ type Props = {
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
         act?: (number: number, action: GameAction) => void;
-        /** The entries that insert or cite a game on an open board. */
+        /** The first entries for a game, like those that insert or cite it on an open board. */
         boards?: (number: number) => (MenuAction | Submenu)[];
         /** More entries for the menu of a game. */
         group?: ((number: number) => MenuGroup) | undefined;
@@ -184,6 +201,7 @@ export function GameLine({
   children: ReactNode;
   open: (background: boolean) => void;
 }) {
+  const answered = use(Answered);
   const [menu, setMenu] = useState<{
     point: MenuPoint;
     trigger: HTMLElement;
@@ -253,7 +271,7 @@ export function GameLine({
               disabled: false,
               run: () => open(true),
             },
-            ...(row ? gameEntries(row) : []),
+            ...(row ? gameEntries({ ...row, answered }) : []),
             ...(row?.group ? [row.group] : []),
           ]}
           onClose={(reason) => {
