@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +11,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Json, Router};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use constant_time_eq::constant_time_eq;
+use hmac::{Hmac, KeyInit as _, Mac as _};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -24,22 +27,30 @@ use crate::storage::Storage;
 const COOKIE: &str = "zobrist_session";
 pub(super) const NONCE: &str = "x-zobrist-session";
 
+const ATTEMPT_SECONDS: u64 = 600;
+const USED_ATTEMPT_LIMIT: usize = 1024;
+const ACTIVE_SESSION_LIMIT: usize = 128;
+const ACCOUNT_SESSION_LIMIT: usize = 4;
+
 pub(super) struct WorkOs {
     client_id: String,
     collections: Vec<Collection>,
     origin: Origin,
     storage: Storage,
+    attempts: Hmac<Sha256>,
     browsers: Mutex<Browsers>,
+    opened: AtomicU64,
 }
 
 #[derive(Default)]
 struct Browsers {
-    pending: HashMap<String, Attempt>,
+    /// The states of the attempts that came back last, so that each works once.
+    used_attempts: VecDeque<String>,
     sessions: HashMap<String, Session>,
 }
 
 #[derive(Clone, Copy)]
-enum Method {
+pub(super) enum Method {
     Google,
     /// The page of `WorkOS` that asks for an email address. It can offer Google too.
     Email,
@@ -63,11 +74,25 @@ impl Method {
     }
 }
 
-struct Attempt {
-    method: Method,
-    state: String,
-    verifier: String,
-    expires: u64,
+impl Browsers {
+    fn count(&self, matches: impl Fn(&Session) -> bool) -> usize {
+        self.sessions
+            .values()
+            .filter(|session| matches(session))
+            .count()
+    }
+
+    fn end_oldest(&mut self, matches: impl Fn(&Session) -> bool) {
+        let oldest = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| matches(session))
+            .min_by_key(|(_, session)| session.opened)
+            .map(|(id, _)| id.clone());
+        if let Some(oldest) = oldest {
+            self.sessions.remove(&oldest);
+        }
+    }
 }
 
 struct Session {
@@ -75,6 +100,7 @@ struct Session {
     nonce: String,
     sid: String,
     expires: u64,
+    opened: u64,
 }
 
 impl WorkOs {
@@ -83,20 +109,23 @@ impl WorkOs {
         collections: Vec<Collection>,
         origin: Origin,
         storage: Storage,
-    ) -> Self {
-        Self {
+    ) -> Option<Self> {
+        let mut key = [0; 32];
+        getrandom::fill(&mut key).ok()?;
+        Some(Self {
             client_id,
             collections,
             origin,
             storage,
+            attempts: Hmac::new_from_slice(&key).ok()?,
             browsers: Mutex::default(),
-        }
+            opened: AtomicU64::new(0),
+        })
     }
 
     fn browsers(&self) -> Result<MutexGuard<'_, Browsers>, Failure> {
         let mut browsers = self.browsers.lock().map_err(|_| Failure::Failed)?;
         let now = now();
-        browsers.pending.retain(|_, attempt| attempt.expires > now);
         browsers.sessions.retain(|_, session| session.expires > now);
         Ok(browsers)
     }
@@ -108,6 +137,46 @@ impl WorkOs {
         let browsers = self.browsers().ok()?;
         let session = browsers.sessions.get(cookie(headers)?)?;
         (single(headers, NONCE)? == session.nonce).then(|| session.user.clone())
+    }
+
+    /// The browser alone carries a sign-in under way, as a random number, the time it ends
+    /// and its provider. Everything secret about it derives from those and a key that only this
+    /// process knows.
+    fn attempt_secret(&self, purpose: &str, attempt: &str) -> String {
+        let mut code = self.attempts.clone();
+        code.update(format!("{purpose}.{attempt}").as_bytes());
+        URL_SAFE_NO_PAD.encode(code.finalize().into_bytes())
+    }
+
+    /// Accepts each attempt once. The state that comes back proves that it began here.
+    pub(super) fn use_attempt(&self, attempt: &str, now: u64) -> Result<(Method, String), Failure> {
+        let mut parts = attempt.split('.');
+        let (Some(_), Some(expires), Some(provider), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(Failure::Failed);
+        };
+        let method = [Method::Google, Method::Email]
+            .into_iter()
+            .find(|method| method.provider() == provider)
+            .ok_or(Failure::Failed)?;
+        if expires.parse::<u64>().map_err(|_| Failure::Failed)? <= now {
+            return Err(Failure::Failed);
+        }
+        let state = self.attempt_secret("state", attempt);
+        let mut browsers = self.browsers()?;
+        if browsers.used_attempts.contains(&state) {
+            return Err(Failure::Failed);
+        }
+        if browsers.used_attempts.len() >= USED_ATTEMPT_LIMIT {
+            browsers.used_attempts.pop_front();
+        }
+        browsers.used_attempts.push_back(state.clone());
+        Ok((method, state))
+    }
+
+    fn next_opened(&self) -> u64 {
+        self.opened.fetch_add(1, Ordering::Relaxed)
     }
 }
 
@@ -225,10 +294,19 @@ async fn start(
     Extension(method): Extension<Method>,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    const LIFETIME: u64 = 600;
-    let id = random()?;
-    let state = random()?;
-    let verifier = random()?;
+    if let Some(previous) = cookie(&headers)
+        && workos.browsers()?.sessions.contains_key(previous)
+    {
+        return Err(Failure::Failed);
+    }
+    let attempt = format!(
+        "{}.{}.{}",
+        random()?,
+        now() + ATTEMPT_SECONDS,
+        method.provider()
+    );
+    let state = workos.attempt_secret("state", &attempt);
+    let verifier = workos.attempt_secret("verifier", &attempt);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let mut url = Url::parse("https://api.workos.com/user_management/authorize")
         .map_err(|_| Failure::Failed)?;
@@ -244,26 +322,7 @@ async fn start(
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
     ]);
-    let mut browsers = workos.browsers()?;
-    if let Some(previous) = cookie(&headers) {
-        if browsers.sessions.contains_key(previous) {
-            return Err(Failure::Failed);
-        }
-        browsers.pending.remove(previous);
-    }
-    if browsers.pending.len() >= 128 {
-        return Err(Failure::Failed);
-    }
-    browsers.pending.insert(
-        id.clone(),
-        Attempt {
-            method,
-            state,
-            verifier,
-            expires: now() + LIFETIME,
-        },
-    );
-    Ok(workos.redirect(url.as_str(), &id, LIFETIME))
+    Ok(workos.redirect(url.as_str(), &attempt, ATTEMPT_SECONDS))
 }
 
 #[derive(Deserialize)]
@@ -279,14 +338,10 @@ async fn callback(
     headers: HeaderMap,
     query: Result<Query<Callback>, QueryRejection>,
 ) -> Result<Response, Failure> {
-    let id = cookie(&headers).ok_or(Failure::Failed)?;
-    let attempt = workos
-        .browsers()?
-        .pending
-        .remove(id)
-        .ok_or(Failure::Failed)?;
+    let attempt = cookie(&headers).ok_or(Failure::Failed)?;
+    let (method, state) = workos.use_attempt(attempt, now())?;
     let Query(query) = query.map_err(|_| Failure::Failed)?;
-    if query.state != attempt.state {
+    if !constant_time_eq(query.state.as_bytes(), state.as_bytes()) {
         return Err(Failure::Failed);
     }
     let code = match (query.code, query.error.as_deref()) {
@@ -299,17 +354,26 @@ async fn callback(
         "client_id":workos.client_id,
         "grant_type":"authorization_code",
         "code":code,
-        "code_verifier":attempt.verifier,
+        "code_verifier":workos.attempt_secret("verifier", attempt),
     });
     let service = workos.clone();
     let session =
-        spawn_blocking(move || service.session_from_exchange(attempt.method, &exchange(&request)?))
+        spawn_blocking(move || service.session_from_exchange(method, &exchange(&request)?))
             .await
             .map_err(|_| Failure::Failed)??;
     let lifetime = session.expires.saturating_sub(now());
     let id = random()?;
     let mut browsers = workos.browsers()?;
-    if lifetime == 0 || browsers.sessions.len() >= 128 {
+    if lifetime == 0 {
+        return Err(Failure::Failed);
+    }
+    let own = |open: &Session| open.user.id == session.user.id;
+    if browsers.count(own) >= ACCOUNT_SESSION_LIMIT {
+        browsers.end_oldest(own);
+    }
+    let active = |open: &Session| workos.storage.is_active(&open.user.id);
+    // The number of accounts that may wait limits the sessions of waiting accounts.
+    if active(&session) && browsers.count(active) >= ACTIVE_SESSION_LIMIT {
         return Err(Failure::Failed);
     }
     browsers.sessions.insert(id.clone(), session);
@@ -415,6 +479,7 @@ impl WorkOs {
             nonce: random()?,
             sid: claims.sid,
             expires: claims.exp,
+            opened: self.next_opened(),
         })
     }
 }
