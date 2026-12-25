@@ -144,7 +144,7 @@ pub enum CollectionRequest {
         /// Absolute path returned by the desktop picker.
         path: PathBuf,
     },
-    /// Open one PGN dropped on the window and keep it in the collection.
+    /// Open one PGN or folder dropped on the window and keep it in the collection.
     DropPgnPaths {
         /// Absolute paths, with a missing value when an OS path cannot be represented as text.
         paths: Vec<Option<PathBuf>>,
@@ -485,7 +485,9 @@ fn drop_paths(
 ) -> io::Result<AddedPgnPath> {
     let (reason, system) = match paths {
         [Some(path)] => match path.metadata() {
-            Ok(metadata) if metadata.is_dir() => (RefusalReason::DroppedFolder, None),
+            Ok(metadata) if metadata.is_dir() => {
+                return add(&directory?, PickerChoice::Folder, path, None);
+            }
             _ if !is_pgn(path) => (RefusalReason::NotPgn, None),
             Ok(metadata) if metadata.is_file() => {
                 return add(&directory?, PickerChoice::File, path, None);
@@ -1187,6 +1189,29 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_folder_opens_like_one_from_the_picker() -> io::Result<()> {
+        let work = tempfile::tempdir()?;
+        let folder = work.path().join("Tournaments");
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("Final.pgn"), "1. e4 *\n")?;
+        let entry = json!({"kind":"Folder","name":"Tournaments","path":folder});
+        assert_eq!(
+            json!(drop_paths(
+                Ok(work.path().join("data")),
+                &[Some(folder.clone())]
+            )?),
+            json!({"type":"Folder","entry":entry,"entries":[entry],"children":[
+                {"kind":"File","name":"Final.pgn","path":folder.join("Final.pgn")}
+            ]})
+        );
+        assert_eq!(
+            json!(collection(&work.path().join("data"))?),
+            json!([entry])
+        );
+        Ok(())
+    }
+
+    #[test]
     fn refused_drops_leave_the_collection_and_recent_files_alone() -> io::Result<()> {
         let work = env::temp_dir().join(format!("zobrist-refused-drop-{}", process::id()));
         let data = work.join("data");
@@ -1202,7 +1227,6 @@ mod tests {
         for (paths, reason) in [
             (vec![Some(game.clone()), Some(second)], "oneFileAtATime"),
             (vec![Some(game), Some(notes.clone())], "oneFileAtATime"),
-            (vec![Some(folder)], "droppedFolder"),
             (vec![Some(notes)], "notPgn"),
         ] {
             assert_eq!(
