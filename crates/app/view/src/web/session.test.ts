@@ -201,6 +201,16 @@ test("a path names an analysis by its ID, whatever its title contains", () => {
   expect(analysisId(newAnalysisPath)).toBeUndefined();
 });
 
+test("the frame learns that no link waits when it asks for a sent game", async () => {
+  const { page } = browser();
+  const { keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  expect(await ask({ type: "TakeGameLink" })).toEqual({
+    type: "TakeGameLink",
+    link: null,
+  });
+});
+
 test("a reload brings back every open game in its order, without asking the server", async () => {
   const { page } = browser();
   const first = await page("one");
