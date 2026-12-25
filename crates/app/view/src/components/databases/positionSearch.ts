@@ -165,23 +165,34 @@ function permit(collection: string) {
     (!granted || listed());
 }
 
+function reconnect() {
+  grants += 1;
+  const epoch = grants;
+  publish({ type: "Connecting" });
+  void ask({ type: "ConnectCloud" })
+    .then(
+      (response) => response.answer,
+      () => failed,
+    )
+    .then((answer) => {
+      // Another account can sign in while the answer for the last one is on its way.
+      if (epoch === grants) publish(answer);
+    });
+}
+
 export const cloudSession = {
   current: () => session,
   epoch: () => grants,
   connect() {
-    if (session.type === "Connecting") return;
-    grants += 1;
-    publish({ type: "Connecting" });
-    void ask({ type: "ConnectCloud" })
-      .then(
-        (response) => response.answer,
-        () => failed,
-      )
-      .then(publish);
+    if (session.type !== "Connecting") reconnect();
   },
   /** A sign-in can lift a refusal, while an open session keeps its choices. */
   accountsChanged() {
     if (session.type === "Refused") cloudSession.connect();
+  },
+  /** Another account has other collections, and nobody signed in has none. */
+  accountChanged() {
+    if (session.type !== "Idle") reconnect();
   },
   subscribe(notify: () => void) {
     followers.add(notify);

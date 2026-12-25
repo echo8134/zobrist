@@ -106,7 +106,7 @@ pub use annotations::{AnnotationKind, AnnotationQuery};
 pub use game_set::GameSet;
 pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
-    import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
+    import_pgn_for_task, import_pgn_text_for_task, problem_line, read_pgn_entries, zip_pgns,
 };
 pub use material::{BishopSquares, MaterialQuery, SideMaterial};
 pub use names::{NameColumn, NameKind, NameList, NameQuery, NameRow};
@@ -138,7 +138,7 @@ pub use reference::ReferenceCount;
 pub use search_text::{PlayerSearch, SearchText};
 
 pub use upgrade::upgrade_database;
-pub use writer::DatabaseWriter;
+pub use writer::{DatabaseWriter, publish_new};
 
 use std::error::Error;
 use std::fmt;
@@ -157,6 +157,8 @@ use zobrist_core::game::Game;
 
 const MAGIC: &[u8; 8] = b"ZOBRIST\0";
 const VERSION: u32 = 3;
+/// The version of the file format that this build reads and writes.
+pub const FORMAT_VERSION: u32 = VERSION;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 /// Why a database could not be opened or a stored game could not be read.

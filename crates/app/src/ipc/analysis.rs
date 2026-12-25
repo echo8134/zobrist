@@ -22,17 +22,15 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, EnPassantMode, Position, fen::Fen, uci::UciMove};
+use shakmaty::{Chess, Position, uci::UciMove};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
+use zobrist_board::{AnalysisLine, AnalysisState};
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_engine::{
-    Engine, Line, LineCount, Position as EnginePosition, Snapshot, Step, ending, numbered_moves,
-    play_line,
-};
+use zobrist_engine::{Engine, LineCount, Position as EnginePosition, numbered_moves};
 
 use super::{
-    GamePicture, MoveSquares, Response, SharedGames,
+    GamePicture, Response, SharedGames,
     engines::{program_to_start, this_computer},
 };
 
@@ -150,111 +148,6 @@ pub struct AnalysisSnapshot {
     state: AnalysisState,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(tag = "type")]
-enum AnalysisState {
-    Stopped,
-    Searching {
-        name: String,
-        depth: Option<u32>,
-        /// Positions searched so far.
-        #[ts(type = "number | null")]
-        nodes: Option<u64>,
-        #[ts(type = "number | null")]
-        nodes_per_second: Option<u64>,
-        /// Search threads the engine runs with, if it has such a setting.
-        threads: Option<i32>,
-        /// Megabytes of its hash table, if it has such a setting.
-        hash: Option<i32>,
-        line_count: u8,
-        maximum_lines: u8,
-        lines: Vec<AnalysisLine>,
-        /// How the game ended, if the position has no legal move. The engine then has no line.
-        ending: Option<&'static str>,
-    },
-    Failed {
-        message: String,
-    },
-}
-
-impl AnalysisState {
-    fn searching(snapshot: Snapshot, position: &Chess) -> Self {
-        Self::Searching {
-            name: snapshot.name,
-            depth: snapshot.depth,
-            nodes: snapshot.nodes,
-            nodes_per_second: snapshot.nodes_per_second,
-            threads: snapshot.threads,
-            hash: snapshot.hash,
-            line_count: snapshot.line_count.into(),
-            maximum_lines: snapshot.maximum_lines.into(),
-            lines: snapshot
-                .lines
-                .into_iter()
-                .filter_map(|line| AnalysisLine::at(line, position))
-                .collect(),
-            ending: ending(position),
-        }
-    }
-}
-
-/// A complete legal variation with White-relative evaluation and numbered notation.
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-pub struct AnalysisLine {
-    moves: Vec<String>,
-    evaluation: String,
-    /// The results that the engine expects, in percent from White's side.
-    chances: Option<String>,
-    notation: String,
-    steps: Vec<LineStep>,
-}
-
-/// One move of a line, and what a board shows after it.
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LineStep {
-    /// The move as the notation of the line writes it.
-    text: String,
-    fen: String,
-    last_move: Option<MoveSquares>,
-}
-
-impl LineStep {
-    fn new(step: Step) -> Self {
-        Self {
-            text: step.text,
-            fen: Fen::from_position(&step.position, EnPassantMode::Legal).to_string(),
-            last_move: MoveSquares::from_move(step.chess_move, !step.position.turn()),
-        }
-    }
-}
-
-impl AnalysisLine {
-    fn at(line: Line, root: &Chess) -> Option<Self> {
-        let chances = line.chances.map(|chances| chances.for_white(root.turn()));
-        Some(Self {
-            chances,
-            ..Self::replay(line.moves, line.score.for_white(root.turn()), root)?
-        })
-    }
-
-    fn replay(moves: Vec<String>, evaluation: String, root: &Chess) -> Option<Self> {
-        let steps: Vec<_> = play_line(&moves, root)?
-            .into_iter()
-            .map(LineStep::new)
-            .collect();
-        let texts: Vec<_> = steps.iter().map(|step| step.text.as_str()).collect();
-        let notation = texts.join(" ");
-        Some(Self {
-            moves,
-            evaluation,
-            chances: None,
-            notation,
-            steps,
-        })
-    }
-}
-
 pub(super) struct BoardPosition {
     place: Place,
     pub(super) revision: usize,
@@ -361,8 +254,8 @@ impl TileAnalysis {
         self.run = None;
     }
 
-    /// What to search at this revision and the position that its lines start from. A side in
-    /// check cannot pass, so there the search stays with the game.
+    /// What to search at this revision and the position that its lines start from. Without a
+    /// threat to look for, the search stays with the game.
     fn follow(
         &self,
         revision: usize,
@@ -370,9 +263,9 @@ impl TileAnalysis {
         position: &Chess,
     ) -> (EnginePosition, Chess) {
         if self.threat == Some(revision)
-            && let Ok(passed) = position.clone().swap_turn()
+            && let Some(threat) = EnginePosition::threat(position)
         {
-            (EnginePosition::after(&passed, &[], &passed), passed)
+            threat
         } else {
             (command, position.clone())
         }
@@ -609,6 +502,7 @@ mod tests {
     };
 
     use serde_json::json;
+    use shakmaty::fen::Fen;
     use tauri::async_runtime::block_on;
 
     use super::*;
@@ -809,22 +703,13 @@ mod tests {
         #[cfg(windows)]
         let program = {
             let program = directory.join("test-uci.cmd");
+            // PowerShell can take longer to start than an engine has to answer, so this program
+            // plays the engine itself.
             fs::write(
                 &program,
-                concat!(
-                    "@powershell.exe -NoProfile -NonInteractive -Command \"",
-                    "while ($line = [Console]::ReadLine()) { ",
-                    "[IO.File]::AppendAllText('%~f0.commands', $line + [Environment]::NewLine); ",
-                    "switch ($line) { ",
-                    "'uci' { 'id name Engine A'; 'id author A Team'; ",
-                    "'option name MultiPV type spin default 1 min 1 max 5'; ",
-                    "'option name Threads type spin default 1 min 1 max 8'; 'uciok' } ",
-                    "'isready' { 'readyok' } ",
-                    "'go infinite' { ",
-                    "'info depth 30 multipv 1 score cp 34 nps 7555000 pv e2e4 e7e5'; ",
-                    "'info multipv 2 score cp 12 pv d2d4 d7d5'; ",
-                    "'info multipv 3 score cp 10 pv g1f3' } ",
-                    "'quit' { exit } } }\"\r\n"
+                format!(
+                    "@set \"STAND_IN_ENGINE=%~f0\"\r\n@\"{}\" ipc::analysis::tests::plays_the_engine --exact --ignored --quiet\r\n",
+                    env::current_exe()?.display()
                 ),
             )?;
             program
@@ -834,6 +719,39 @@ mod tests {
         }
         .apply(directory)?;
         Ok(program)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "it is the engine that register_engine writes, not a check"]
+    fn plays_the_engine() -> io::Result<()> {
+        use std::io::Write as _;
+        let Some(program) = env::var_os("STAND_IN_ENGINE") else {
+            return Ok(());
+        };
+        let log = Path::new(&program).with_added_extension("commands");
+        for command in io::stdin().lines() {
+            let command = command?;
+            let mut commands = fs::File::options().create(true).append(true).open(&log)?;
+            writeln!(commands, "{command}")?;
+            let answer = match command.as_str() {
+                "uci" => {
+                    "id name Engine A\nid author A Team\n\
+                     option name MultiPV type spin default 1 min 1 max 5\n\
+                     option name Threads type spin default 1 min 1 max 8\nuciok"
+                }
+                "isready" => "readyok",
+                "go infinite" => {
+                    "info depth 30 multipv 1 score cp 34 nps 7555000 pv e2e4 e7e5\n\
+                     info multipv 2 score cp 12 pv d2d4 d7d5\n\
+                     info multipv 3 score cp 10 pv g1f3"
+                }
+                "quit" => break,
+                _ => continue,
+            };
+            writeln!(io::stdout(), "{answer}")?;
+        }
+        Ok(())
     }
 
     #[test]
@@ -1001,14 +919,8 @@ mod tests {
         fs::remove_file(&log)?;
         let games = SharedGames::default();
         let edit = |request| block_on(games.answer(request)).map_err(io::Error::other);
-        let Response::OpenPgnText {
-            opened: Some(super::super::OpenedGame { game, .. }),
-        } = edit(Request::OpenPgnText {
-            text: "1. e4 e5 *".into(),
-        })?
-        else {
-            unreachable!()
-        };
+        let opened = games.games.blocking_lock().open_pgn("1. e4 e5 *").0;
+        let game = opened.unwrap().game;
         let ask = |value| -> io::Result<Response> {
             let request: AnalysisRequest = serde_json::from_value(value)?;
             block_on(request.answer(&games, directory.clone())).map_err(io::Error::other)
@@ -1107,6 +1019,7 @@ mod tests {
             let edit = |request| block_on(games.answer(request)).map_err(io::Error::other);
             let Response::OpenPgnText {
                 opened: Some(opened),
+                ..
             } = edit(Request::OpenPgnText { text: pgn.into() })?
             else {
                 unreachable!()
@@ -1168,7 +1081,7 @@ mod tests {
         else {
             unreachable!()
         };
-        assert!(before.can_undo && before.can_redo);
+        assert!(before.editor.can_undo && before.editor.can_redo);
         let start = ask(
             json!({"type":"Analysis","game":game,"generation":1,"action":"Start","line_count":2}),
         )?;
@@ -1199,7 +1112,7 @@ mod tests {
         else {
             unreachable!()
         };
-        assert_eq!(redone.start_comments, ["Redo me"]);
+        assert_eq!(redone.editor.start_comments, ["Redo me"]);
         edit(Request::CloseGame { game })?;
         fs::remove_dir_all(directory)
     }
@@ -1207,7 +1120,7 @@ mod tests {
     #[test]
     fn a_variation_supplies_its_own_history_and_a_revisit_gets_a_new_revision() {
         let mut games = Games::default();
-        let opened = games.open_pgn("1. e4 (1. d4 d5) e5 *").unwrap();
+        let opened = games.open_pgn("1. e4 (1. d4 d5) e5 *").0.unwrap();
         let game = opened.game;
         assert_eq!(opened.picture.revision, 0);
         for (place, revision, command) in [

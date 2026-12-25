@@ -30,6 +30,8 @@ import type { PositionFields } from "../generated/PositionFields";
 import type { ShapeColor } from "../generated/ShapeColor";
 import type { Side } from "../generated/Side";
 import styles from "./Board.module.css";
+import { useOwnBoard } from "./ownBoard";
+import { Position } from "./Position";
 import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
 import { SquareMarks } from "./SquareMarks";
@@ -37,7 +39,7 @@ import type { Move, Shapes } from "./tabs";
 
 const { board, framedBoard, ground, linePreview, rated } = styles;
 
-/** What the board knows about the moves of a held piece. */
+/** What the board knows about the moves of its pieces. */
 export type MoveMarks = {
   repertoire: MoveSquares[];
   graded: GradedMove[];
@@ -87,18 +89,20 @@ function drawShapes({ squares, arrows }: Shapes): DrawShape[] {
   ];
 }
 
-export function ReadOnlyBoard({
-  fen,
-  bottomSide,
-  lastMove,
-  framed,
-}: {
+type ReadOnlyPosition = {
   fen: string;
   bottomSide: Side;
   lastMove?: MoveSquares | null;
   /** Puts the board in a frame that carries the coordinates, with these drawings on it. */
   framed?: Shapes;
-}) {
+};
+
+function ReadOnlyGround({
+  fen,
+  bottomSide,
+  lastMove,
+  framed,
+}: ReadOnlyPosition) {
   const element = useRef<HTMLElement>(null);
   const view = useChessground();
   useLayoutEffect(() => {
@@ -125,8 +129,27 @@ export function ReadOnlyBoard({
     }
   }, [fen, bottomSide, lastMove, framed, view]);
   return (
+    <section ref={element} className={ground} aria-label="Preview board" />
+  );
+}
+
+export function ReadOnlyBoard(position: ReadOnlyPosition) {
+  const { fen, bottomSide, lastMove, framed } = position;
+  return (
     <div className={framed ? framedBoard : board}>
-      <section ref={element} className={ground} aria-label="Preview board" />
+      {useOwnBoard() ? (
+        <section className={ground} aria-label="Preview board">
+          <Position
+            fen={fen}
+            bottomSide={bottomSide}
+            lastMove={lastMove ?? null}
+            drawn={framed}
+            framed={framed !== undefined}
+          />
+        </section>
+      ) : (
+        <ReadOnlyGround {...position} />
+      )}
     </div>
   );
 }
@@ -155,7 +178,7 @@ type Props = {
   picture: BoardPicture;
   /** Covers the board with another position while the player looks at it. */
   preview?: LineStep | undefined;
-  /** Marks the squares of a held piece by these moves. */
+  /** Marks the repertoire squares of the piece under the pointer and every rated square of a held one. */
   marks?: MoveMarks | undefined;
   /** Hears each movement of the pointer over the squares. */
   onReach?: () => void;
@@ -274,6 +297,7 @@ export function Board({
 
   const watching = !!marks && !setup && !waitingPromotion;
   const [held, setHeld] = useState<Key>();
+  const [pointed, setPointed] = useState<Key>();
   useLayoutEffect(() => {
     const element = groundElement.current;
     if (!watching || !element) return;
@@ -286,9 +310,19 @@ export function Board({
     element.addEventListener("touchstart", read, { signal });
     window.addEventListener("mouseup", read, { signal });
     window.addEventListener("touchend", read, { signal });
+    element.addEventListener(
+      "mousemove",
+      ({ clientX, clientY }) =>
+        setPointed(groundApi.current?.getKeyAtDomPos([clientX, clientY])),
+      { signal },
+    );
+    element.addEventListener("mouseleave", () => setPointed(undefined), {
+      signal,
+    });
     return () => {
       events.abort();
       setHeld(undefined);
+      setPointed(undefined);
     };
   }, [watching, picture.revision, groundApi]);
 
@@ -507,18 +541,18 @@ export function Board({
   }, [ahead, playLegal, onMove, groundApi]);
 
   const marked = [];
+  const origin = watching ? (held ?? pointed) : undefined;
   const targets = new Set(
-    watching && held
-      ? picture.legalMoves
-          .filter(({ from }) => from === held)
-          .map(({ to }) => to)
-      : [],
+    picture.legalMoves
+      .filter(({ from }) => from === origin)
+      .map(({ to }) => to),
   );
   for (const square of targets) {
-    const same = ({ from, to }: MoveSquares) => from === held && to === square;
+    const same = ({ from, to }: MoveSquares) =>
+      from === origin && to === square;
     const repertoire = !!marks?.repertoire.some(same);
     const grade =
-      repertoire && !marks?.rateRepertoire
+      !held || (repertoire && !marks?.rateRepertoire)
         ? undefined
         : marks?.graded.find(same)?.grade;
     if (grade || repertoire) marked.push({ square, grade, repertoire });

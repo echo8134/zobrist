@@ -8,13 +8,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { isSaveKey } from "../component";
+import { Answered, isSaveKey } from "../component";
 import type { BoardAppearance } from "../generated/BoardAppearance";
 import type { BoardPalette } from "../generated/BoardPalette";
 import type { PieceSet } from "../generated/PieceSet";
 import { ask } from "../ipc";
 import board from "./Board.module.css";
 import styles from "./BoardSettings.module.css";
+import { chooseOwnBoard, useOwnBoard } from "./ownBoard";
 
 const { squares } = board;
 const {
@@ -89,7 +90,7 @@ const BoardSettings = createContext<
 
 /** Whether a board without a choice of its own shows the repertoire moves. */
 export function useHighlightedRepertoire() {
-  return use(BoardSettings)?.selection?.highlightRepertoire ?? false;
+  return use(BoardSettings)?.selection?.markRepertoire ?? false;
 }
 
 /** The moves of a held piece that show how good they are. */
@@ -199,6 +200,7 @@ export function BoardSettingsForm({
   moveHints?: boolean;
 }) {
   const settings = use(BoardSettings);
+  const answered = use(Answered);
   const colours = useId();
   const coloursLegend = useId();
   const pieces = useId();
@@ -207,6 +209,8 @@ export function BoardSettingsForm({
   const displayLegend = useId();
   const repertoireLegend = useId();
   const liveLegend = useId();
+  const ownLegend = useId();
+  const own = useOwnBoard();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
 
@@ -355,61 +359,79 @@ export function BoardSettingsForm({
                 Show coordinates
               </label>
             </fieldset>
-            {moveHints && (
-              <>
-                <fieldset aria-labelledby={repertoireLegend}>
-                  <legend id={repertoireLegend}>Opening repertoire</legend>
-                  <label className={checkbox}>
-                    <input
-                      type="checkbox"
-                      checked={appearance.highlightRepertoire}
-                      onChange={({ currentTarget: { checked } }) =>
-                        save({ ...appearance, highlightRepertoire: checked })
-                      }
-                    />
-                    Highlight repertoire moves
-                  </label>
-                  <p className={note}>
-                    Each board has a button to show or hide them there.
-                  </p>
-                </fieldset>
-                <fieldset aria-labelledby={liveLegend}>
-                  <legend id={liveLegend}>Live analysis</legend>
-                  <label className={checkbox}>
-                    <input
-                      type="checkbox"
-                      checked={appearance.ratedMoves !== "none"}
-                      onChange={({ currentTarget: { checked } }) =>
-                        save({
-                          ...appearance,
-                          ratedMoves: checked ? "outsideRepertoire" : "none",
-                        })
-                      }
-                    />
-                    Colour the squares of a held piece
-                  </label>
-                  <label className={checkbox}>
-                    <input
-                      type="checkbox"
-                      disabled={appearance.ratedMoves === "none"}
-                      checked={appearance.ratedMoves === "all"}
-                      onChange={({ currentTarget: { checked } }) =>
-                        save({
-                          ...appearance,
-                          ratedMoves: checked ? "all" : "outsideRepertoire",
-                        })
-                      }
-                    />
-                    Rate repertoire moves too
-                  </label>
-                  <p className={note}>
-                    Your default engine rates each move, from dark green for the
-                    best to red for a blunder. Moves of your repertoire have a
-                    violet frame.
-                  </p>
-                </fieldset>
-              </>
+            {moveHints && answered("RepertoireMoves") && (
+              <fieldset aria-labelledby={repertoireLegend}>
+                <legend id={repertoireLegend}>Opening repertoire</legend>
+                <label className={checkbox}>
+                  <input
+                    type="checkbox"
+                    checked={appearance.markRepertoire}
+                    onChange={({ currentTarget: { checked } }) =>
+                      save({ ...appearance, markRepertoire: checked })
+                    }
+                  />
+                  Highlight repertoire moves
+                </label>
+                <p className={note}>
+                  Point at a piece to see its moves. Each board has a button to
+                  show or hide them there.
+                </p>
+              </fieldset>
             )}
+            {moveHints && answered("LiveAnalysis") && (
+              <fieldset aria-labelledby={liveLegend}>
+                <legend id={liveLegend}>Live analysis</legend>
+                <label className={checkbox}>
+                  <input
+                    type="checkbox"
+                    checked={appearance.ratedMoves !== "none"}
+                    onChange={({ currentTarget: { checked } }) =>
+                      save({
+                        ...appearance,
+                        ratedMoves: checked ? "outsideRepertoire" : "none",
+                      })
+                    }
+                  />
+                  Colour the squares of a held piece
+                </label>
+                <label className={checkbox}>
+                  <input
+                    type="checkbox"
+                    disabled={appearance.ratedMoves === "none"}
+                    checked={appearance.ratedMoves === "all"}
+                    onChange={({ currentTarget: { checked } }) =>
+                      save({
+                        ...appearance,
+                        ratedMoves: checked ? "all" : "outsideRepertoire",
+                      })
+                    }
+                  />
+                  Rate repertoire moves too
+                </label>
+                <p className={note}>
+                  Your default engine rates each move, from dark green for the
+                  best to red for a blunder. Moves of your repertoire have a
+                  violet frame.
+                </p>
+              </fieldset>
+            )}
+            <fieldset aria-labelledby={ownLegend}>
+              <legend id={ownLegend}>Zobrist's own board</legend>
+              <label className={checkbox}>
+                <input
+                  type="checkbox"
+                  checked={own}
+                  onChange={({ currentTarget: { checked } }) =>
+                    chooseOwnBoard(checked)
+                  }
+                />
+                Try the new board
+              </label>
+              <p className={note}>
+                So far it draws the previews of games and lines. The board you
+                play on follows. You can switch back at any time.
+              </p>
+            </fieldset>
             <details className={drawingGuide}>
               <summary>Arrows and circles</summary>
               <p>

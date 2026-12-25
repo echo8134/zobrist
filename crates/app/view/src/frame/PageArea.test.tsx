@@ -12,6 +12,7 @@ import {
   BoardSettingsForm,
   BoardSettingsProvider,
 } from "../board/BoardSettings";
+import { Answered, Site } from "../component";
 import { components } from "../components/list";
 import type { FileCollection } from "../generated/FileCollection";
 import { IconBar, pageEntry } from "./IconBar";
@@ -28,8 +29,8 @@ const ask = vi.hoisted(() =>
           boardPalette: "ocean",
           showCoordinates: true,
           pieceSize: 100,
-          highlightRepertoire: false,
-          ratedMoves: "none",
+          markRepertoire: true,
+          ratedMoves: "outsideRepertoire",
         },
       };
     return {};
@@ -212,16 +213,18 @@ test("Opening repertoire lists assigned databases by color and uses their saved 
     return render();
   };
   expect(await load({})).toContain("Use as");
-  expect(await load({ "/London": { role: "WhiteRepertoire" } })).toContain(
+  expect(await load({ "/London": { uses: ["WhiteRepertoire"] } })).toContain(
     "Use as → Black repertoire",
   );
-  const both = await load({ "/London": { role: "BothRepertoire" } });
+  const both = await load({
+    "/London": { uses: ["WhiteRepertoire", "BlackRepertoire"] },
+  });
   expect(both).toMatch(/Repertoire for both colors.*London/);
   expect(both).not.toContain("Use as");
   const page = await load({
-    "/Club": { role: "MyGames" },
-    "/London": { role: "WhiteRepertoire", title: "Queen pawn" },
-    "/French": { role: "BlackRepertoire" },
+    "/Club": { uses: ["MyGames"] },
+    "/London": { uses: ["WhiteRepertoire"], title: "Queen pawn" },
+    "/French": { uses: ["BlackRepertoire"] },
   });
   expect(page).toMatch(
     /White repertoire.*Queen pawn.*Black repertoire.*French/,
@@ -272,6 +275,34 @@ test("Feedback and Assistant stand directly above User in both sidebar sizes", (
         : 'aria-label="Assistant" title="Assistant" aria-haspopup="dialog" aria-expanded="true"',
     );
   }
+});
+
+test("the website hides a page from an account that may not open it, and only that page", () => {
+  const entries = (pages: { Feedback: string; Engines?: null }) =>
+    [
+      ...renderToStaticMarkup(
+        <Site value={{ pages, settings: {} }}>
+          <IconBar
+            open={false}
+            currentPage="User"
+            assistantOpen={false}
+            {...iconBarCommands()}
+          />
+        </Site>,
+      ).matchAll(/<button[^>]* aria-label="([^"]+)"/g),
+    ].map(([, name]) => name);
+  expect(entries({ Feedback: "Send it to us" })).toContain("Engines");
+  expect(entries({ Feedback: "Send it to us", Engines: null })).toEqual([
+    "Files",
+    "Events",
+    "Opening repertoire",
+    "My games",
+    "Tactics",
+    "Feedback",
+    "Assistant",
+    "User",
+    "Settings",
+  ]);
 });
 
 test("the Assistant entry opens its window from a click or a key at either width, and never a page", () => {
@@ -423,6 +454,42 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   );
 });
 
+test("the website adds its own settings, leaves out those for files of the computer and brings its own Feedback", async () => {
+  const pages = (page: "Settings" | "Feedback") => (
+    <PageArea page={page} tabs={[]} change={vi.fn()} pages={[]} />
+  );
+  const { prelude } = await prerender(
+    <BoardSettingsProvider>
+      <Answered value={() => false}>
+        <Site
+          value={{
+            pages: { Feedback: <p>Send it to us</p> },
+            settings: { Privacy: <p>What Zobrist records</p> },
+          }}
+        >
+          {pages("Settings")}
+          {pages("Feedback")}
+        </Site>
+      </Answered>
+    </BoardSettingsProvider>,
+  );
+  const page = await new Response(prelude).text();
+  expect(
+    [...page.matchAll(/<li><button type="button"[^>]*>([^<]+)</g)].map(
+      ([, name]) => name,
+    ),
+  ).toEqual([
+    "Board appearance",
+    "Theme",
+    "Sidebar",
+    "Keyboard shortcuts",
+    "Privacy",
+    "About",
+  ]);
+  expect(page).toContain('<div hidden=""><p>What Zobrist records</p></div>');
+  expect(page).toContain("Feedback</h1><p>Send it to us</p></main>");
+});
+
 test("a window without move hints leaves out their switches", () => {
   const form = (moveHints?: boolean) =>
     renderToStaticMarkup(
@@ -435,6 +502,24 @@ test("a window without move hints leaves out their switches", () => {
     expect(form(false)).not.toContain(name);
   }
   expect(form(false)).toContain("Show coordinates");
+});
+
+test("board settings show only the move hints that have an answer", () => {
+  const form = (answers: string[]) =>
+    renderToStaticMarkup(
+      <Answered value={(type) => answers.includes(type)}>
+        <BoardSettingsProvider>
+          <BoardSettingsForm />
+        </BoardSettingsProvider>
+      </Answered>,
+    );
+  expect(form([])).not.toMatch(/(Opening repertoire|Live analysis)<\/legend>/);
+  const repertoire = form(["RepertoireMoves"]);
+  expect(repertoire).toContain("Opening repertoire</legend>");
+  expect(repertoire).not.toContain("Live analysis</legend>");
+  const live = form(["LiveAnalysis"]);
+  expect(live).toContain("Live analysis</legend>");
+  expect(live).not.toContain("Opening repertoire</legend>");
 });
 
 function savedProfile(saved: Record<string, string>) {
