@@ -513,10 +513,13 @@ await says("the game in a new database", form, /Saved in My games\./);
 photograph("15-saved-game");
 await page.press("Back");
 assert.ok(await unchanged());
+// The name of the player is the last change, and the move is the one before.
+await page.press("Undo");
 await page.press("Undo");
 await emptyBoard();
 await pressSave();
 await until("the game saved without its move", unchanged);
+await page.press("Redo");
 await page.press("Redo");
 await pressSave();
 await until("the game saved with its move", unchanged);
