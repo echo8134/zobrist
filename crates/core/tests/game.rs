@@ -354,3 +354,47 @@ fn a_comment_that_leaves_an_empty_variation_is_counted_once() {
 
     assert_eq!(builder.size(), size);
 }
+
+#[test]
+fn a_citation_names_what_the_tags_know() {
+    for (tags, result, expected) in [
+        (vec![], Outcome::Unknown, ""),
+        (
+            vec![("White", "?"), ("Date", "????.??.??")],
+            Outcome::Unknown,
+            "",
+        ),
+        (
+            vec![
+                ("Event", "Harbor Open 1990"),
+                ("Date", "1990.05.01"),
+                ("White", "Ada"),
+            ],
+            white_wins(),
+            "Ada – ?, Harbor Open 1990, 1-0",
+        ),
+        (
+            vec![
+                ("Event", "?"),
+                ("Site", "Bergen"),
+                ("Date", "2001"),
+                ("Black", "Ben"),
+            ],
+            Outcome::Known(KnownOutcome::Draw),
+            "? – Ben, Bergen 2001, 1/2-1/2",
+        ),
+        (
+            vec![
+                ("White", "Ada {A} [%clk 1]"),
+                ("Black", "Ben"),
+                ("Site", "https://example.org/1"),
+            ],
+            Outcome::Unknown,
+            "Ada A %clk 1 – Ben",
+        ),
+    ] {
+        let tags = tags.iter().map(|(name, value)| tag(name, value)).collect();
+        let game = GameBuilder::new(tags, Chess::default()).finish(result);
+        assert_eq!(game.citation(), expected);
+    }
+}

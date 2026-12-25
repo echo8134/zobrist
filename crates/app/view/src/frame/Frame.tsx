@@ -17,9 +17,11 @@ import {
   canGoBack,
   documentKey,
   focusOf,
+  gameOf,
   lastBoard,
   openTab,
   pairOf,
+  receivingBoards,
   type Shown,
   sameTab,
   stripOf,
@@ -35,6 +37,7 @@ import {
   isSaveKey,
   LibraryRevision,
   type Notices,
+  ReceivingBoards,
   TablebaseFilesRevision,
 } from "../component";
 import { components, type PageName } from "../components/list";
@@ -584,6 +587,10 @@ export function Frame() {
     onTablebaseFilesChange: () =>
       updateTablebaseFiles((revision) => revision + 1),
   } as const;
+  const receiving = receivingBoards(shown).map(({ tab, name }) => ({
+    ...gameOf(tab, change),
+    name,
+  }));
   const filesTab = pageTabs.find((tab) => tab.id === shown.startPage);
   /** The page takes the open picker of the pair in view, or else a tab of its own. */
   const showPage = (chosen: PageName) => {
@@ -794,66 +801,68 @@ export function Frame() {
       >
         <AccountRevision value={accounts}>
           <LibraryRevision value={library}>
-            <PageArea
-              {...listProps}
-              {...(filesTab?.page === "Home" && focus
-                ? paneOf(
-                    { page: filesTab.id },
-                    { type: "showPageTab", id: filesTab.id },
-                  )
-                : { active: !focus })}
-              page="Home"
-            />
-            {pageTabs.flatMap((tab) => {
-              const pane = paneOf(
-                { page: tab.id },
-                { type: "showPageTab", id: tab.id },
-              );
-              if (tab.picker) {
-                if (!pane.column) return [];
-                return [
-                  <SplitPicker
-                    key={`picker-${tab.id}`}
-                    id={tab.id}
-                    focused={sameTab(focus, { page: tab.id })}
-                    side={sides[pane.column === 1 ? 0 : 1]}
-                    change={change}
-                    isOpen={() =>
-                      !!newest.current.pages?.some(
-                        (each) => each.id === tab.id && each.picker,
-                      )
-                    }
-                  />,
-                ];
-              }
-              return [...(visited.get(tab.id) ?? [tab.page])].map(
-                (each) =>
-                  (each !== "Home" || tab !== filesTab) && (
-                    <FeedbackSteps
-                      key={`${tab.id} ${each}`}
-                      value={{ recording, setRecording }}
-                    >
-                      <PageArea
-                        {...listProps}
-                        {...(tab.page === each ? pane : { active: false })}
-                        page={each}
-                      />
-                    </FeedbackSteps>
-                  ),
-              );
-            })}
-            {documents.map((document) => (
+            <ReceivingBoards value={receiving}>
               <PageArea
-                key={documentKey(document)}
                 {...listProps}
-                {...paneOf(
-                  { document: documentKey(document) },
-                  { type: "openDocument", document },
-                )}
-                documentPath={document.path}
-                page={document.page}
+                {...(filesTab?.page === "Home" && focus
+                  ? paneOf(
+                      { page: filesTab.id },
+                      { type: "showPageTab", id: filesTab.id },
+                    )
+                  : { active: !focus })}
+                page="Home"
               />
-            ))}
+              {pageTabs.flatMap((tab) => {
+                const pane = paneOf(
+                  { page: tab.id },
+                  { type: "showPageTab", id: tab.id },
+                );
+                if (tab.picker) {
+                  if (!pane.column) return [];
+                  return [
+                    <SplitPicker
+                      key={`picker-${tab.id}`}
+                      id={tab.id}
+                      focused={sameTab(focus, { page: tab.id })}
+                      side={sides[pane.column === 1 ? 0 : 1]}
+                      change={change}
+                      isOpen={() =>
+                        !!newest.current.pages?.some(
+                          (each) => each.id === tab.id && each.picker,
+                        )
+                      }
+                    />,
+                  ];
+                }
+                return [...(visited.get(tab.id) ?? [tab.page])].map(
+                  (each) =>
+                    (each !== "Home" || tab !== filesTab) && (
+                      <FeedbackSteps
+                        key={`${tab.id} ${each}`}
+                        value={{ recording, setRecording }}
+                      >
+                        <PageArea
+                          {...listProps}
+                          {...(tab.page === each ? pane : { active: false })}
+                          page={each}
+                        />
+                      </FeedbackSteps>
+                    ),
+                );
+              })}
+              {documents.map((document) => (
+                <PageArea
+                  key={documentKey(document)}
+                  {...listProps}
+                  {...paneOf(
+                    { document: documentKey(document) },
+                    { type: "openDocument", document },
+                  )}
+                  documentPath={document.path}
+                  page={document.page}
+                />
+              ))}
+            </ReceivingBoards>
           </LibraryRevision>
         </AccountRevision>
         <TablebaseFilesRevision value={tablebaseFiles}>
