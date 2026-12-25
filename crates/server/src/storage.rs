@@ -792,6 +792,8 @@ impl Storage {
         // with an older limit. The server can stop between the two writes, so the list names both.
         let mut by_plan = self.stored_by_plan()?;
         by_plan.extend(all.iter().filter(|invited| invited.by_plan).cloned());
+        let mut listed = HashSet::new();
+        by_plan.retain(|known| listed.insert((known.email.clone(), known.storage_bytes)));
         // An invitation in this list alone means nothing, so it goes first.
         self.write_shared(INVITED_BY_PLAN, &by_plan)?;
         self.write_shared(INVITED, &all)?;
