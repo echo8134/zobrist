@@ -506,7 +506,7 @@ mod tests {
         "RepertoireMoves",
         "PrepareToClose",
         "RestoreBoards",
-        "TakeGameLink",
+        "OpenSentGame",
         "CheckpointBoards",
         "QuitWithBoards",
         "Analysis",
