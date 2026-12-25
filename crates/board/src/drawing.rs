@@ -1,3 +1,5 @@
+//! The arrows and colored squares on a board.
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use zobrist_core::shapes::{self, Shapes};
@@ -47,7 +49,8 @@ struct Arrow {
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-pub(super) struct BoardShapes {
+/// The drawings at one place of a game.
+pub struct BoardShapes {
     squares: Vec<ColoredSquare>,
     arrows: Vec<Arrow>,
 }
@@ -78,7 +81,8 @@ impl From<&Shapes> for BoardShapes {
 
 #[derive(Deserialize, TS)]
 #[ts(rename = "ShapeEdit")]
-pub(super) struct ShapeEditFields {
+/// The JSON form of a [`ShapeEdit`].
+pub struct ShapeEditFields {
     game: usize,
     #[serde(flatten)]
     shapes: BoardShapes,
