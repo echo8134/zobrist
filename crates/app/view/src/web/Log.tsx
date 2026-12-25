@@ -1,12 +1,7 @@
 import { useEffect, useState } from "react";
 import { searchText } from "../controls/searchText";
-import { size, tiers } from "./Accounts";
+import { clock, size, tiers } from "./Accounts";
 import { type Client, type LogEntry, type LogPage, message } from "./api";
-
-const clock = new Intl.DateTimeFormat("en", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 const kinds = {
   "Sign-ins": ["signedUp", "signedIn"],

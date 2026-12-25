@@ -51,7 +51,7 @@ import { errorText } from "../../ipc";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
 import { activeFilters, FilterBar, FilterGames } from "./FilterGames";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
-import { isRepertoireFor } from "./Library";
+import { isRepertoireForBoth } from "./Library";
 import { type Prepared, PreparePlayer, withoutNames } from "./PreparePlayer";
 import { useRepertoireColors } from "./repertoireColors";
 
@@ -188,8 +188,7 @@ export function DatabaseGames({
     const timer = window.setTimeout(() => setDone(""), 1800);
     return () => window.clearTimeout(timer);
   }, [done]);
-  const bothColors =
-    isRepertoireFor("white", card.role) && isRepertoireFor("black", card.role);
+  const bothColors = isRepertoireForBoth(card);
   const colors = useRepertoireColors(path, bothColors, refresh, setFailure);
   const colorEntries =
     colors &&
