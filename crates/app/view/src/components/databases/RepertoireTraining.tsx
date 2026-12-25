@@ -27,11 +27,14 @@ const replyDelay = 700;
 
 export function RepertoireTraining({
   path,
+  games,
   name,
   bothColors,
   close,
 }: {
   path: string;
+  /** The games to go through once, or none for the daily training of all. */
+  games: number[];
   name: string;
   bothColors: boolean;
   close: () => void;
@@ -62,24 +65,31 @@ export function RepertoireTraining({
             </select>
           </label>
         )}
-        <label>
-          New positions
-          <select
-            value={daily}
-            onChange={({ target: { value } }) => chooseDaily(readDaily(value))}
-          >
-            {dailyChoices.map((choice) => (
-              <option key={choice} value={choice}>
-                {choice === "All" ? "All at once" : `${choice} a day`}
-              </option>
-            ))}
-          </select>
-        </label>
+        {games.length > 0 ? (
+          <span>{games.length === 1 ? "1 line" : `${games.length} lines`}</span>
+        ) : (
+          <label>
+            New positions
+            <select
+              value={daily}
+              onChange={({ target: { value } }) =>
+                chooseDaily(readDaily(value))
+              }
+            >
+              {dailyChoices.map((choice) => (
+                <option key={choice} value={choice}>
+                  {choice === "All" ? "All at once" : `${choice} a day`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       <Questions
         key={`${side} ${daily}`}
         path={path}
         side={side}
+        games={games}
         daily={daily}
       />
     </div>
@@ -89,10 +99,12 @@ export function RepertoireTraining({
 function Questions({
   path,
   side,
+  games,
   daily,
 }: {
   path: string;
   side: Side | null;
+  games: number[];
   daily: Daily;
 }) {
   const [training, setTraining] = useState<Training>();
@@ -108,6 +120,7 @@ function Questions({
       path,
       side,
       new: newPositions(daily),
+      games,
     }).then(
       ({ training }) => {
         if (current) setTraining(training);
@@ -119,7 +132,7 @@ function Questions({
     return () => {
       current = false;
     };
-  }, [path, side, daily]);
+  }, [path, side, games, daily]);
   useEffect(start, [start]);
 
   if (!training)
@@ -134,7 +147,21 @@ function Questions({
       )
     );
   if (training.next.type === "Done")
-    return (
+    return games.length > 0 && training.positions > 0 ? (
+      <>
+        <LinesDone positions={training.positions} />
+        <button
+          type="button"
+          className="actionButton"
+          onClick={() => {
+            setVerdict(undefined);
+            start();
+          }}
+        >
+          Start again
+        </button>
+      </>
+    ) : (
       <NothingLeft
         positions={training.positions}
         waiting={training.waiting}
@@ -146,6 +173,7 @@ function Questions({
       key={round}
       path={path}
       side={side}
+      games={games}
       daily={daily}
       training={training}
       question={training.next}
@@ -156,6 +184,17 @@ function Questions({
         setRound(round + 1);
       }}
     />
+  );
+}
+
+/** The end of a run through chosen games. */
+export function LinesDone({ positions }: { positions: number }) {
+  return (
+    <p role="status">
+      {positions === 1
+        ? "You went through the only position."
+        : `You went through all ${positions.toLocaleString("en")} positions.`}
+    </p>
   );
 }
 
@@ -194,6 +233,7 @@ export type Verdict = {
 function Question({
   path,
   side,
+  games,
   daily,
   training,
   question,
@@ -202,6 +242,7 @@ function Question({
 }: {
   path: string;
   side: Side | null;
+  games: number[];
   daily: Daily;
   training: Training;
   question: Question;
@@ -228,7 +269,7 @@ function Question({
       try {
         const { answer } = await ask({
           type: "AnswerTraining",
-          training: { path, side, new: newPositions(daily) },
+          training: { path, side, new: newPositions(daily), games },
           key,
           played,
           missed,
@@ -248,7 +289,7 @@ function Question({
         setBusy(false);
       }
     },
-    [path, side, daily, key, missed, question],
+    [path, side, games, daily, key, missed, question],
   );
   const onMove = useCallback(
     (move: ExerciseMove) => void answer(move),
