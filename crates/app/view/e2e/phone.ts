@@ -187,12 +187,15 @@ async function open() {
       const { x, y, width, height } = await box(`button[aria-label="${name}"]`);
       await touch(x + width / 2, y + height / 2);
     },
-    /** Touches the first element that a finger can press and that holds this text. */
+    /** Touches the button with this text in its first line, or else the first that holds it. */
     pressText: async (text: string) => {
       const { x, y } = await until(`${text} on the page`, () =>
         read<{ x: number; y: number } | undefined>(`(() => {
-          const found = [...document.querySelectorAll("button:enabled")]
-            .find((button) => button.innerText.includes(${JSON.stringify(text)}));
+          const text = ${JSON.stringify(text)};
+          const buttons = [...document.querySelectorAll("button:enabled")];
+          const found =
+            buttons.find(({ innerText }) => innerText.trim().split("\\n")[0].trim() === text) ??
+            buttons.find(({ innerText }) => innerText.includes(text));
           const box = found?.getBoundingClientRect();
           return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
         })()`),
@@ -374,7 +377,7 @@ adb("shell", "am", "force-stop", app);
 page = await open();
 await says("the opened game after a restart", notation, /c4.*e5/s);
 await page.press("Databases");
-await says("both databases", list, /club\s+3 games\s+club 2\s+3 games/);
+await says("both databases", list, /club 2\s+3 games\s+club\s+3 games/);
 await page.pressText("club");
 await says("the games after a restart", found, /Ada/);
 adb("shell", "input", "keyevent", "KEYCODE_BACK");
