@@ -208,15 +208,19 @@ async function open() {
     },
     /** Touches a field and types into it. */
     type: async (name: string, text: string) => {
-      const { x, y, width, height } = await until(`the field ${name}`, () =>
-        read<{ x: number; y: number; width: number; height: number }>(
-          `[...document.querySelectorAll("input")].find((input) =>
-            input.ariaLabel === ${JSON.stringify(name)} ||
-            input.labels[0]?.innerText.trim() === ${JSON.stringify(name)}
-          )?.getBoundingClientRect().toJSON()`,
-        ),
-      );
-      await touch(x + width / 2, y + height / 2);
+      const field = `[...document.querySelectorAll("input")].find((input) =>
+        input.ariaLabel === ${JSON.stringify(name)} ||
+        input.labels[0]?.innerText.trim() === ${JSON.stringify(name)}
+      )`;
+      // The focus can come long after the touch. Until then the text would go to another field.
+      await until(`the field ${name} with the focus`, async () => {
+        const place = await read<
+          { x: number; y: number; width: number; height: number } | undefined
+        >(`${field}?.getBoundingClientRect().toJSON()`);
+        if (!place) return false;
+        await touch(place.x + place.width / 2, place.y + place.height / 2);
+        return read<boolean>(`document.activeElement === ${field}`);
+      });
       await send("Input.insertText", { text });
     },
     play: async (from: string, to: string) => {
