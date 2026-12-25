@@ -25,6 +25,7 @@ import { expectText } from "./expect-text";
 import { answerNextPicker, importPgn, pick } from "./file-picker";
 import {
   allCollections,
+  closeUses,
   documentTab,
   expectFilePickerReady,
   expectSelectedCollection,
@@ -328,6 +329,8 @@ describe("games in a collection", () => {
       );
       await expect(white).toHaveAttribute("aria-checked", "false");
       await white.click();
+      await expect(white).toHaveAttribute("aria-checked", "true");
+      await closeUses(app);
       const group = app.$('section[aria-label="White repertoire"]');
       await expect(group.$("h2 span")).toHaveText("1");
       await expect(general).not.toExist();
@@ -530,6 +533,45 @@ describe("games in a collection", () => {
       expect(
         await board.$("coords.files").getLocation("y"),
       ).toBeGreaterThanOrEqual(squares.y + height);
+
+      // The board that Zobrist draws itself shows the same.
+      await app.$("nav").$("aria/Settings").click();
+      const tryNewBoard = app.$(
+        '//main[not(@hidden)]//label[normalize-space()="Try the new board"]/input',
+      );
+      await tryNewBoard.click();
+      await app.$("header").$("aria/Browse").click();
+      const field = preview.$("[data-chessboard=white]");
+      await expect(field).toBeDisplayed();
+      const expectDrawn = (lastMove: string[], drawings: string[]) =>
+        app.waitUntil(
+          async () =>
+            isDeepStrictEqual(
+              await app.execute<string[][], [WebdriverIO.Element]>(
+                `const read = (attribute) => [...arguments[0].querySelectorAll("[data-" + attribute + "]")];
+                 return [
+                   read("mark").map((mark) => mark.dataset.square).sort(),
+                   read("drawing").map((drawing) => drawing.dataset.drawing).sort(),
+                 ];`,
+                await field.getElement(),
+              ),
+              [lastMove, drawings],
+            ),
+          { timeoutMsg: `Expected ${lastMove} and ${drawings} on the board` },
+        );
+      await expectDrawn(["e5", "e7"], []);
+      await move("e4").click();
+      await expectDrawn(["e2", "e4"], ["green d2-d4", "red e5"]);
+      const place = await field.getLocation();
+      const size = await field.getSize();
+      expect(size.width % 8).toBe(0);
+      expect(size.height).toBe(size.width);
+      expect(
+        await field.$("[data-coordinates=ranks]").getLocation("x"),
+      ).toBeLessThan(place.x);
+      expect(
+        await field.$("[data-coordinates=files]").getLocation("y"),
+      ).toBeGreaterThanOrEqual(place.y + size.height);
     });
   });
 
