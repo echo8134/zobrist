@@ -69,7 +69,7 @@ export default function AppFrame({
   }, [api, account]);
 
   return (
-    <div className="desktop">
+    <div className="desktop appFrame">
       {problem && (
         <p className={problemLine} role="alert">
           {problem}{" "}

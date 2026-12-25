@@ -8,11 +8,15 @@
   --muted: var(--analysis-muted);
   --accent: var(--analysis-accent);
   --rule: 1px solid var(--analysis-line);
-  --icon-button-height: 32px;
   scrollbar-color: var(--tile-scrollbar-color) transparent;
 }
 
-:root:not(:has(.top)) {
+/* The frame of the desktop app keeps the button height, ground and digits that it has in the app. */
+:root:where(:not(:has(.appFrame))) {
+  --icon-button-height: 32px;
+}
+
+:root:not(:has(.top, .appFrame)) {
   --tile-ground-color: var(--top-bar-background-color);
 }
 
@@ -24,7 +28,7 @@
   }
 }
 
-body {
+body:not(:has(.appFrame)) {
   background: var(--tile-ground-color);
   font-variant-numeric: tabular-nums;
 }
@@ -746,13 +750,16 @@ pre {
 .accounts .state[data-state="blocked"] {
   color: var(--refusal-color);
 }
-.accounts :is(form, label) {
+:is(.accounts :is(form, label), .newAccount label) {
   display: flex;
   align-items: center;
   gap: var(--gap);
 }
-.accounts .limit {
+:is(.accounts, .newAccount) .limit {
   width: 5.5rem;
+}
+.accounts a {
+  text-decoration: none;
 }
 .accounts .decision {
   min-width: 6rem;
@@ -773,6 +780,7 @@ pre {
   }
 }
 .parts,
+.newAccount,
 .page .filters {
   display: flex;
   flex: none;
@@ -780,6 +788,18 @@ pre {
   align-items: center;
   gap: var(--gap);
   padding: var(--gap) var(--inset);
+}
+.page .newAccount {
+  max-width: none;
+  margin: 0;
+  border-bottom: 1px solid var(--list-line-color);
+}
+.newAccount label {
+  white-space: nowrap;
+}
+.newAccount input[type="email"] {
+  flex: 0 1 20rem;
+  min-width: 0;
 }
 .parts {
   border-bottom: 1px solid var(--list-line-color);
@@ -846,7 +866,7 @@ pre {
 .feedback textarea {
   padding: var(--gap);
 }
-.feedback .choices {
+:is(.accounts, .feedback) .choices {
   display: flex;
   align-items: center;
   gap: var(--gap);
