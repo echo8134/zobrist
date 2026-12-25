@@ -566,14 +566,19 @@ impl DatabaseWriter {
     }
 }
 
-/// Gives a finished file its name in one step. A file that already has the name is kept.
-pub(super) fn publish_new(prepared: &Path, target: &Path) -> io::Result<()> {
+/// Gives a finished file its name in one step. A file that already has the name is kept, and so is
+/// the finished one if this fails.
+pub fn publish_new(prepared: &Path, target: &Path) -> io::Result<()> {
     match fs::hard_link(prepared, target) {
         // Android refuses every hard link, and some drives have none. The link comes first because
         // other drives have no rename that keeps an existing file.
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
             let prepared = TempPath::try_from_path(prepared)?;
-            Ok(prepared.persist_noclobber(target)?)
+            prepared.persist_noclobber(target).map_err(|refused| {
+                // Dropping the path would delete the file.
+                let _kept = refused.path.keep();
+                refused.error
+            })
         }
         result => result,
     }

@@ -86,12 +86,17 @@ impl WrittenPosition {
         }
     }
 
-    /// The rules under which the castling rights make sense. They are those of ordinary chess
-    /// unless a king or a rook that may castle stands on another file.
+    /// Ordinary chess as long as every rook that may castle stands in a corner and its king on the
+    /// e-file, which is where castling starts there. Any other place needs the rules of Chess960.
     #[must_use]
     pub fn castling_rules(&self) -> CastlingRules {
-        let possible = |rules| self.possible_castling(rules);
-        if possible(CastlingRules::Chess960) == possible(CastlingRules::Standard) {
+        let starts_as_usual = |rook: Square| {
+            let king = self.board.at(rook.on_file(4));
+            let own_king = self.board.at(rook).map(|(color, _)| (color, Piece::King));
+            matches!(rook.file(), 0 | 7) && king == own_king
+        };
+        let mut rooks = self.possible_castling(CastlingRules::Chess960).into_iter();
+        if rooks.all(starts_as_usual) {
             CastlingRules::Standard
         } else {
             CastlingRules::Chess960

@@ -8,8 +8,9 @@
 use std::collections::HashSet;
 
 use zobrist_core::rules::{
-    Board, CastlingRules, ChessMove, ChessPosition, Color, Fault, NoSuchSquare, Piece, Square,
-    Squares, UnreadableBoard, UnreadablePosition, Wing, WrittenPosition,
+    Board, CastlingRules, ChessMove, ChessPosition, Color, Coordinates, Fault, MoveMismatch,
+    NoSuchSquare, Piece, PieceMove, Square, Squares, UnreadableBoard, UnreadableMove,
+    UnreadablePosition, Wing, WrittenMove, WrittenPosition,
 };
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -211,6 +212,13 @@ fn a_castling_right_names_a_rook() {
             "a1 h1",
             CastlingRules::Chess960,
             "KQ",
+        ),
+        // One side castles as in ordinary chess and the other does not.
+        (
+            "r3k2r/8/8/8/8/8/8/R2K3R w KQkq - 0 1",
+            "a1 h1 a8 h8",
+            CastlingRules::Chess960,
+            "KQkq",
         ),
     ] {
         let position = position(fen);
@@ -724,4 +732,205 @@ fn positions_are_equal_if_the_same_moves_are_legal() {
     let written = written(START);
     let shuffled = written.check(CastlingRules::Chess960, &[]).unwrap();
     assert_eq!(shuffled, ChessPosition::default());
+}
+
+/// The legal move that somebody wrote, as its two squares and what a pawn becomes.
+fn meant(fen: &str, text: &str) -> Result<String, MoveMismatch> {
+    let chess_move = text
+        .parse::<WrittenMove>()
+        .unwrap()
+        .to_move(&position(fen))?;
+    let promotion = chess_move.promotion().map(|piece| format!("={piece:?}"));
+    Ok(format!(
+        "{}{}{}",
+        chess_move.from(),
+        chess_move.to(),
+        promotion.unwrap_or_default()
+    ))
+}
+
+#[test]
+fn a_move_is_written_as_short_as_it_can_be() {
+    for (fen, from, to, promotion, expected) in [
+        (START, "e2", "e4", None, "e4"),
+        (START, "g1", "f3", None, "Nf3"),
+        // A file, a rank or both tell two pieces apart.
+        ("4k3/8/8/8/8/8/4K3/R6R w - - 0 1", "a1", "d1", None, "Rad1"),
+        ("4k3/8/8/R7/8/8/8/R3K3 w - - 0 1", "a1", "a3", None, "R1a3"),
+        ("6k1/8/8/8/Q6Q/8/8/K6Q w - - 0 1", "h4", "d4", None, "Qhd4"),
+        (
+            "6k1/8/8/8/4Q2Q/8/8/K6Q w - - 0 1",
+            "h4",
+            "e1",
+            None,
+            "Qh4e1",
+        ),
+        // The knight on c3 is pinned.
+        (
+            "4k3/8/8/8/1b6/2N5/8/4K1N1 w - - 0 1",
+            "g1",
+            "e2",
+            None,
+            "Ne2",
+        ),
+        (
+            "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1",
+            "e4",
+            "d5",
+            None,
+            "exd5",
+        ),
+        (
+            "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1",
+            "e5",
+            "d6",
+            None,
+            "exd6",
+        ),
+        (
+            "3r3k/4P3/8/8/8/8/8/4K3 w - - 0 1",
+            "e7",
+            "d8",
+            Some(Piece::Queen),
+            "exd8=Q+",
+        ),
+        (
+            "8/4P3/8/8/8/8/8/k3K3 w - - 0 1",
+            "e7",
+            "e8",
+            Some(Piece::Knight),
+            "e8=N",
+        ),
+        ("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", "e1", "h1", None, "O-O"),
+        (
+            "3k4/8/8/8/8/8/8/R3K2R w KQ - 0 1",
+            "e1",
+            "a1",
+            None,
+            "O-O-O+",
+        ),
+        (
+            "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1",
+            "a1",
+            "a8",
+            None,
+            "Ra8#",
+        ),
+    ] {
+        let position = position(fen);
+        let chess_move = position.legal_move(square(from), square(to), promotion);
+        let notation = chess_move.map(|chess_move| position.notation(chess_move));
+        assert_eq!(notation.unwrap_or_default(), expected, "{fen}");
+    }
+}
+
+#[test]
+fn a_written_move_names_a_legal_move() {
+    let rooks = "4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1";
+    let promotion = "3r3k/4P3/8/8/8/8/8/4K3 w - - 0 1";
+    for (fen, text, expected) in [
+        (START, "e4", Ok("e2e4")),
+        (START, "Pe4", Ok("e2e4")),
+        (START, "e2e4", Ok("e2e4")),
+        (START, "Ng1f3", Ok("g1f3")),
+        (START, "e5", Err(MoveMismatch::Illegal)),
+        (START, "Nd2", Err(MoveMismatch::Illegal)),
+        (START, "Nxf3", Err(MoveMismatch::Illegal)),
+        (START, "--", Err(MoveMismatch::Illegal)),
+        (rooks, "Rd1", Ok("a1d1")),
+        (rooks, "Rf1", Ok("h1f1")),
+        (rooks, "O-O", Ok("e1h1")),
+        (rooks, "O-O-O", Ok("e1a1")),
+        // Only castling notation castles.
+        (rooks, "Kg1", Err(MoveMismatch::Illegal)),
+        (promotion, "exd8=Q+", Ok("e7d8=Queen")),
+        (promotion, "e8=n", Ok("e7e8=Knight")),
+        (promotion, "ed8=Q", Err(MoveMismatch::Illegal)),
+        (promotion, "e8", Err(MoveMismatch::Illegal)),
+        (promotion, "e8=K", Err(MoveMismatch::Illegal)),
+        (
+            "4k3/8/8/8/8/8/4K3/R6R w - - 0 1",
+            "Rd1",
+            Err(MoveMismatch::Ambiguous),
+        ),
+        // A pinned knight can't be meant.
+        ("4k3/8/8/8/1b6/2N5/8/4K1N1 w - - 0 1", "Ne2", Ok("g1e2")),
+    ] {
+        assert_eq!(
+            meant(fen, text).as_deref(),
+            expected.as_deref(),
+            "{text} in {fen}"
+        );
+    }
+}
+
+#[test]
+fn notation_says_what_is_written_and_no_more() {
+    assert_eq!(
+        "Ng1xf3+".parse(),
+        Ok(WrittenMove::Piece(PieceMove {
+            piece: Piece::Knight,
+            from_file: Some(6),
+            from_rank: Some(0),
+            captures: true,
+            to: square("f3"),
+            promotion: None,
+        }))
+    );
+    assert_eq!("O-O#".parse(), Ok(WrittenMove::Castling(Wing::KingSide)));
+    assert_eq!("Z0".parse(), Ok(WrittenMove::Pass));
+    for (text, written_back) in [
+        ("e4", "e4"),
+        ("Pe4", "e4"),
+        ("N1f3+", "N1f3"),
+        ("exd8=q#", "exd8=Q"),
+        ("O-O-O", "O-O-O"),
+        ("Z0", "--"),
+    ] {
+        let written: WrittenMove = text.parse().unwrap();
+        assert_eq!(written.to_string(), written_back);
+    }
+    for text in [
+        "", "e", "e9", "i4", "nf3", "exd", "e2-e4", "Nxxf3", "Nfgf3", "e8Q", "e8=", "e8=X", "0-0",
+        "o-o", "O-O-O-O", "e4!", "e4++", "e4 ", " e4", "N@f3", "é4", "+",
+    ] {
+        assert_eq!(text.parse::<WrittenMove>(), Err(UnreadableMove), "{text:?}");
+    }
+}
+
+#[test]
+fn an_engine_names_a_move_by_its_squares() {
+    let fen = "4k3/P7/8/8/8/8/8/R3K2R w KQ - 0 1";
+    let standard = position(fen);
+    let shuffled = written(fen).check(CastlingRules::Chess960, &[]).unwrap();
+    for (text, ordinary, chess960) in [
+        ("e1e2", "e1e2", "e1e2"),
+        ("a7a8q", "a7a8q", "a7a8q"),
+        ("a7a8N", "a7a8n", "a7a8n"),
+        // A king may castle onto its new square or onto its rook.
+        ("e1g1", "e1g1", "e1h1"),
+        ("e1h1", "e1g1", "e1h1"),
+        ("e1c1", "e1c1", "e1a1"),
+        ("e1a1", "e1c1", "e1a1"),
+    ] {
+        let coordinates: Coordinates = text.parse().unwrap();
+        for (position, expected) in [(&standard, ordinary), (&shuffled, chess960)] {
+            let chess_move = coordinates.to_move(position).unwrap();
+            assert_eq!(
+                Coordinates::of(chess_move, position.castling_rules()).to_string(),
+                expected
+            );
+        }
+    }
+    for text in ["a7a8", "a7a8k", "e1e3", "a8a7", "0000"] {
+        let coordinates: Coordinates = text.parse().unwrap();
+        assert_eq!(coordinates.to_move(&standard), None, "{text}");
+    }
+    assert_eq!("0000".parse(), Ok(Coordinates::Pass));
+    assert_eq!(Coordinates::Pass.to_string(), "0000");
+    for text in [
+        "", "e2", "e2e", "e2e9", "e7e8x", "e7e8qq", "O-O", "E2E4", "eé1", "000",
+    ] {
+        assert_eq!(text.parse::<Coordinates>(), Err(UnreadableMove), "{text:?}");
+    }
 }
