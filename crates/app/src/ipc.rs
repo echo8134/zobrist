@@ -107,7 +107,8 @@ pub use zobrist_board::{
 
 mod cloud;
 pub use cloud::{
-    CloudAccess, CloudConnection, CloudOpenAnswer, CloudPrepareAnswer, CloudRequest,
+    CloudAccess, CloudConnection, CloudCopy, CloudCopyDownload, CloudCopyRequest, CloudCopyStage,
+    CloudFile, CloudOffer, CloudOffers, CloudOpenAnswer, CloudPrepareAnswer, CloudRequest,
     CloudSearchAnswer, CloudState,
 };
 
@@ -136,6 +137,8 @@ pub enum DesktopRequest {
     Cloud(CloudRequest),
     /// Requests about the player's own language model.
     Assistant(AssistantRequest),
+    /// Requests about copies of those collections on this device.
+    CloudCopies(CloudCopyRequest),
     /// Requests about the welcome of a new player.
     Welcome(WelcomeRequest),
 }
@@ -663,6 +666,31 @@ pub enum Response {
     OpenCloudCredit {
         /// Whether the system took the address.
         opened: bool,
+    },
+    /// The copies of cloud collections on this device and their downloads.
+    ListCloudCopies {
+        /// In the order of their collections.
+        copies: Vec<CloudCopy>,
+    },
+    /// The cloud collections that the player can download.
+    OfferCloudCopies {
+        /// Files with their sizes or a refusal.
+        answer: CloudOffers,
+    },
+    /// A download has ended or stopped.
+    DownloadCloudCopy {
+        /// All copies afterwards.
+        copies: Vec<CloudCopy>,
+    },
+    /// A download has lost its permission to go on.
+    PauseCloudCopy {
+        /// All copies afterwards.
+        copies: Vec<CloudCopy>,
+    },
+    /// An unfinished download was deleted.
+    CancelCloudCopy {
+        /// All copies afterwards.
+        copies: Vec<CloudCopy>,
     },
     /// Public games added to the chosen PGN.
     DownloadLichessGames {

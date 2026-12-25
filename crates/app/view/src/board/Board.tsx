@@ -30,6 +30,8 @@ import type { PositionFields } from "../generated/PositionFields";
 import type { ShapeColor } from "../generated/ShapeColor";
 import type { Side } from "../generated/Side";
 import styles from "./Board.module.css";
+import { useOwnBoard } from "./ownBoard";
+import { Position } from "./Position";
 import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
 import { SquareMarks } from "./SquareMarks";
@@ -87,18 +89,20 @@ function drawShapes({ squares, arrows }: Shapes): DrawShape[] {
   ];
 }
 
-export function ReadOnlyBoard({
-  fen,
-  bottomSide,
-  lastMove,
-  framed,
-}: {
+type ReadOnlyPosition = {
   fen: string;
   bottomSide: Side;
   lastMove?: MoveSquares | null;
   /** Puts the board in a frame that carries the coordinates, with these drawings on it. */
   framed?: Shapes;
-}) {
+};
+
+function ReadOnlyGround({
+  fen,
+  bottomSide,
+  lastMove,
+  framed,
+}: ReadOnlyPosition) {
   const element = useRef<HTMLElement>(null);
   const view = useChessground();
   useLayoutEffect(() => {
@@ -125,8 +129,27 @@ export function ReadOnlyBoard({
     }
   }, [fen, bottomSide, lastMove, framed, view]);
   return (
+    <section ref={element} className={ground} aria-label="Preview board" />
+  );
+}
+
+export function ReadOnlyBoard(position: ReadOnlyPosition) {
+  const { fen, bottomSide, lastMove, framed } = position;
+  return (
     <div className={framed ? framedBoard : board}>
-      <section ref={element} className={ground} aria-label="Preview board" />
+      {useOwnBoard() ? (
+        <section className={ground} aria-label="Preview board">
+          <Position
+            fen={fen}
+            bottomSide={bottomSide}
+            lastMove={lastMove ?? null}
+            drawn={framed}
+            framed={framed !== undefined}
+          />
+        </section>
+      ) : (
+        <ReadOnlyGround {...position} />
+      )}
     </div>
   );
 }

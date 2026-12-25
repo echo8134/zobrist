@@ -127,6 +127,15 @@ pub struct AssistantLookup {
     pub input: Option<String>,
 }
 
+/// What the provider counts for an answer, over all its rounds.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AssistantUsage {
+    /// Tokens that the model read, whether the provider had them in its cache or not.
+    pub read: u64,
+    /// Tokens that the model wrote, its thoughts included.
+    pub written: u64,
+}
+
 /// Why there is no answer, or only the start of one.
 #[derive(Debug, Eq, PartialEq)]
 pub enum AssistantError {
@@ -192,12 +201,13 @@ pub fn list_assistant_models(
 /// Asks the model and hands over its answer piece by piece, until it is complete or
 /// `on_text` breaks off, which closes the connection. While the provider is silent, `on_text`
 /// gets empty text, so that a player who stops then does not pay for the rest. The model reads
-/// what `look_up` returns.
+/// what `look_up` returns. `usage` grows with each round, also when the answer fails later.
 pub fn ask_assistant(
     provider: AssistantProvider,
     key: &ApiKey,
     model: &str,
     question: &AssistantQuestion<'_>,
+    usage: &mut AssistantUsage,
     mut look_up: impl FnMut(&AssistantLookup) -> String,
     mut on_text: impl FnMut(&str) -> ControlFlow<()>,
 ) -> Result<(), AssistantError> {
@@ -224,7 +234,7 @@ pub fn ask_assistant(
         let mut gap = spoken;
         let round = send(&runtime, request, provider, key, &stopped).and_then(|response| {
             let stream = BufReader::new(response.take(MAX_ANSWER_BYTES));
-            read_answer(provider, key, stream, |text| {
+            read_answer(provider, key, stream, usage, |text| {
                 let mut on_text = on_text.borrow_mut();
                 if text.is_empty() {
                     return on_text(text);
@@ -564,6 +574,7 @@ fn read_answer(
     provider: AssistantProvider,
     key: &ApiKey,
     stream: impl BufRead,
+    usage: &mut AssistantUsage,
     mut on_text: impl FnMut(&str) -> ControlFlow<()>,
 ) -> Result<Vec<Value>, AssistantError> {
     let mut round = Vec::new();
@@ -575,6 +586,7 @@ fn read_answer(
         };
         let event: Value = serde_json::from_str(data).map_err(|_| AssistantError::Interrupted)?;
         collect(&mut round, provider, &event);
+        count(usage, &event);
         let step = match provider {
             AssistantProvider::Anthropic => anthropic_step(&event, key),
             AssistantProvider::OpenAi => openai_step(&event, key),
@@ -626,6 +638,28 @@ fn collect(round: &mut Vec<Value>, provider: AssistantProvider, event: &Value) {
         }
         (AssistantProvider::OpenAi, Some("response.output_item.done")) => {
             round.push(event["item"].clone());
+        }
+        _ => {}
+    }
+}
+
+/// Each provider reports what a round read and wrote once, in fields that the other lacks.
+fn count(usage: &mut AssistantUsage, event: &Value) {
+    let tokens = |fields: &Value, names: &[&str]| -> u64 {
+        names.iter().filter_map(|name| fields[name].as_u64()).sum()
+    };
+    let read = [
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    ];
+    match event["type"].as_str() {
+        Some("message_start") => usage.read += tokens(&event["message"]["usage"], &read),
+        Some("message_delta") => usage.written += tokens(&event["usage"], &["output_tokens"]),
+        Some("response.completed" | "response.incomplete") => {
+            let counted = &event["response"]["usage"];
+            usage.read += tokens(counted, &["input_tokens"]);
+            usage.written += tokens(counted, &["output_tokens"]);
         }
         _ => {}
     }
@@ -691,7 +725,8 @@ mod tests {
         stream: &str,
     ) -> (String, Result<Vec<Value>, AssistantError>) {
         let mut answer = String::new();
-        let end = read_answer(provider, &key(), stream.as_bytes(), |text| {
+        let mut usage = AssistantUsage::default();
+        let end = read_answer(provider, &key(), stream.as_bytes(), &mut usage, |text| {
             answer.push_str(text);
             ControlFlow::Continue(())
         });
@@ -759,6 +794,28 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
     }
 
     #[test]
+    fn both_providers_say_how_much_the_model_read_and_wrote() {
+        let mut usage = AssistantUsage::default();
+        for event in [
+            json!({"type": "message_start", "message": {"usage": {
+                "input_tokens": 3, "cache_creation_input_tokens": 200,
+                "cache_read_input_tokens": 1000, "output_tokens": 1
+            }}}),
+            json!({"type": "message_delta", "usage": {"output_tokens": 12}}),
+        ] {
+            count(&mut usage, &event);
+        }
+        assert_eq!((usage.read, usage.written), (1203, 12));
+        // OpenAI counts what its cache held as part of the input.
+        let event = json!({"type": "response.completed", "response": {"usage": {
+            "input_tokens": 500, "input_tokens_details": {"cached_tokens": 400},
+            "output_tokens": 20
+        }}});
+        count(&mut usage, &event);
+        assert_eq!((usage.read, usage.written), (1703, 32));
+    }
+
+    #[test]
     fn a_stop_takes_effect_while_the_model_still_thinks() {
         let stream = r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Hidden"}}
 data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Late."}}
@@ -768,6 +825,7 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
             AssistantProvider::Anthropic,
             &key(),
             stream.as_bytes(),
+            &mut AssistantUsage::default(),
             |text| {
                 heard.push(text.to_owned());
                 ControlFlow::Break(())
@@ -1088,6 +1146,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
                         earlier: &[],
                         question: "What is a pin?",
                     },
+                    &mut AssistantUsage::default(),
                     |_| String::new(),
                     |text| {
                         assert_eq!(text, "");
