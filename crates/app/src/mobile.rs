@@ -17,7 +17,7 @@ fn start() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(crate::ipc::picked_files::plugin());
-    builder
+    let app = builder
         .manage(AccountConnection::default())
         .manage(account.clone())
         .manage(AssistantState::default())
@@ -33,6 +33,14 @@ fn start() {
             Ok(())
         })
         .invoke_handler(answer_requests())
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("zobrist could not start");
+    #[cfg(target_os = "android")]
+    app.run(|app, event| {
+        if let tauri::RunEvent::Opened { urls } = event {
+            crate::ipc::picked_files::receive(app, urls);
+        }
+    });
+    #[cfg(not(target_os = "android"))]
+    app.run(|_, _| {});
 }

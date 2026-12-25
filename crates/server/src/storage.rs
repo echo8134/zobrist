@@ -13,6 +13,7 @@ use tempfile::NamedTempFile;
 use crate::log::{Event, Log};
 
 const RECORD: &str = "account.json";
+const INVITED: &str = "invited.json";
 const MAX_WAITING: usize = 10_000;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
 const BLOCK: u64 = 4096;
@@ -90,6 +91,15 @@ struct Record {
     standing: Standing,
 }
 
+/// Whoever signs up with this address gets an active account at once. The address is in small
+/// letters.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Invited {
+    pub(super) email: String,
+    pub(super) storage_bytes: u64,
+}
+
 struct Account {
     record: Record,
     used_bytes: u64,
@@ -137,12 +147,15 @@ pub(super) struct Register {
     assigned_bytes: u64,
     account_bytes: u64,
     accounts: Vec<Overview>,
+    invited: Vec<Invited>,
 }
 
 pub(super) enum Refusal {
     Unknown,
     /// Only the configuration decides about administrators.
     Administrator,
+    /// The address has an account already or is invited already.
+    Taken,
     /// An account that was decided on cannot wait again.
     Decided,
     /// The limits of all accounts would exceed the total.
@@ -160,6 +173,8 @@ struct Shared {
     administrators: HashSet<String>,
     log: Log,
     accounts: Mutex<BTreeMap<String, Account>>,
+    /// Changes only while the accounts are locked, so that both together never exceed the total.
+    invited: Mutex<Vec<Invited>>,
 }
 
 impl Storage {
@@ -179,6 +194,7 @@ impl Storage {
             sign_up,
             administrators,
             accounts: Mutex::default(),
+            invited: Mutex::default(),
         }));
         storage
             .read_records()
@@ -190,6 +206,11 @@ impl Storage {
         let folders = match fs::read_dir(&self.0.root) {
             Ok(folders) => folders,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        *self.invited() = match fs::read(self.shared_file(INVITED)) {
+            Ok(invited) => serde_json::from_slice(&invited)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error),
         };
         let mut accounts = self.accounts();
@@ -207,6 +228,9 @@ impl Storage {
             let used_bytes = used(&folder)?;
             accounts.insert(record.id.clone(), Account { record, used_bytes });
         }
+        // The server can stop between the two writes of a first sign-in.
+        self.invited()
+            .retain(|invited| !has_address(&accounts, &invited.email));
         Ok(())
     }
 
@@ -214,6 +238,13 @@ impl Storage {
         // Every change is one assignment, so a panic elsewhere leaves nothing half done.
         self.0
             .accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn invited(&self) -> MutexGuard<'_, Vec<Invited>> {
+        self.0
+            .invited
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -260,17 +291,27 @@ impl Storage {
         let counted = used(&self.folder(id))?;
         let mut accounts = self.accounts();
         let free = self.free(&accounts);
-        let standing = match self.known(&accounts, id) {
-            Standing::Waiting
+        let email_key = email.to_lowercase();
+        let invited = self
+            .invited()
+            .iter()
+            .find(|invited| invited.email == email_key)
+            .cloned();
+        let standing = match (self.known(&accounts, id), &invited) {
+            (Standing::Waiting, &Some(Invited { storage_bytes, .. })) => {
+                Standing::Active { storage_bytes }
+            }
+            (Standing::Waiting, None)
                 if self.is_administrator(id)
                     || matches!(self.0.sign_up, SignUp::Open)
                         && free >= self.0.limits.account_bytes =>
             {
                 self.first_limit(free)
             }
-            known @ (Standing::Waiting | Standing::Active { .. } | Standing::Blocked { .. }) => {
-                known
-            }
+            (
+                known @ (Standing::Waiting | Standing::Active { .. } | Standing::Blocked { .. }),
+                _,
+            ) => known,
         };
         let waiting = accounts
             .values()
@@ -296,6 +337,10 @@ impl Storage {
         };
         self.log().add(id, event)?;
         self.write(&record)?;
+        if invited.is_some() {
+            // Should this fail, nobody is signed in, and the next attempt does the same again.
+            self.keep_invited(|invited| invited.email != email_key)?;
+        }
         // Another session of a known account can save meanwhile, so its own count stays.
         let used_bytes = accounts
             .get(id)
@@ -316,7 +361,19 @@ impl Storage {
     }
 
     fn free(&self, accounts: &BTreeMap<String, Account>) -> u64 {
-        self.0.limits.total_bytes.saturating_sub(assigned(accounts))
+        self.0
+            .limits
+            .total_bytes
+            .saturating_sub(self.given(accounts))
+    }
+
+    /// The limits of all accounts and of everybody who is invited.
+    fn given(&self, accounts: &BTreeMap<String, Account>) -> u64 {
+        self.invited()
+            .iter()
+            .fold(assigned(accounts), |sum, invited| {
+                sum.saturating_add(invited.storage_bytes)
+            })
     }
 
     fn first_limit(&self, free: u64) -> Standing {
@@ -377,13 +434,67 @@ impl Storage {
         let accounts = self.accounts();
         Register {
             total_bytes: self.0.limits.total_bytes,
-            assigned_bytes: assigned(&accounts),
+            assigned_bytes: self.given(&accounts),
             account_bytes: self.0.limits.account_bytes,
             accounts: accounts
                 .values()
                 .map(|account| self.overview(account))
                 .collect(),
+            invited: self.invited().clone(),
         }
+    }
+
+    pub(super) fn invite(&self, by: &str, invited: &Invited) -> Result<(), Refusal> {
+        let accounts = self.accounts();
+        let invited = Invited {
+            email: invited.email.to_lowercase(),
+            storage_bytes: invited.storage_bytes,
+        };
+        let mut all = self.invited().clone();
+        if has_address(&accounts, &invited.email)
+            || all.iter().any(|known| known.email == invited.email)
+        {
+            return Err(Refusal::Taken);
+        }
+        if invited.storage_bytes > self.free(&accounts) {
+            return Err(Refusal::Total);
+        }
+        let event = Event::Invited {
+            email: invited.email.clone(),
+            storage_bytes: invited.storage_bytes,
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        all.push(invited);
+        self.write_invited(all).map_err(|_| Refusal::Failed)
+    }
+
+    pub(super) fn uninvite(&self, by: &str, email: &str) -> Result<(), Refusal> {
+        let _accounts = self.accounts();
+        if !self.invited().iter().any(|invited| invited.email == email) {
+            return Err(Refusal::Unknown);
+        }
+        let event = Event::Uninvited {
+            email: email.to_owned(),
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        self.keep_invited(|invited| invited.email != email)
+            .map_err(|_| Refusal::Failed)
+    }
+
+    fn keep_invited(&self, keep: impl FnMut(&Invited) -> bool) -> io::Result<()> {
+        let mut all = self.invited().clone();
+        all.retain(keep);
+        self.write_invited(all)
+    }
+
+    fn write_invited(&self, all: Vec<Invited>) -> io::Result<()> {
+        fs::create_dir_all(&self.0.root)?;
+        let mut staged = NamedTempFile::new_in(&self.0.root)?;
+        serde_json::to_writer(&mut staged, &all)?;
+        staged.as_file().sync_all()?;
+        staged.persist(self.shared_file(INVITED))?;
+        *self.invited() = all;
+        Ok(())
     }
 
     pub(super) fn decide(&self, by: &str, id: &str, standing: Standing) -> Result<(), Refusal> {
@@ -438,7 +549,12 @@ impl Storage {
 
     /// Takes the space for a new file, so that two saves never share the last free space.
     pub(super) fn reserve(&self, id: &str, length: u64) -> Option<Reservation> {
-        let bytes = blocks(length);
+        self.reserve_growth(id, 0, length)
+    }
+
+    /// Takes the space that a file needs to grow from one length to another.
+    pub(super) fn reserve_growth(&self, id: &str, from: u64, to: u64) -> Option<Reservation> {
+        let bytes = blocks(to).saturating_sub(blocks(from));
         let mut accounts = self.accounts();
         let account = accounts.get_mut(id)?;
         let used_bytes = account.used_bytes.saturating_add(bytes);
@@ -451,6 +567,17 @@ impl Storage {
             id: id.to_owned(),
             bytes,
         })
+    }
+
+    /// Counts a file that has another length now. No limit stops this, because a full account must
+    /// be able to delete.
+    pub(super) fn count(&self, id: &str, from: u64, to: u64) {
+        if let Some(account) = self.accounts().get_mut(id) {
+            account.used_bytes = account
+                .used_bytes
+                .saturating_sub(blocks(from))
+                .saturating_add(blocks(to));
+        }
     }
 }
 
@@ -499,6 +626,14 @@ fn decision(Record { id, standing, .. }: &Record, decided: Standing) -> Option<E
         (_, Standing::Blocked { .. }) => Some(Event::Blocked { account }),
         (_, Standing::Waiting) => None,
     }
+}
+
+/// `address` is in lower case.
+fn has_address(accounts: &BTreeMap<String, Account>, address: &str) -> bool {
+    accounts
+        .values()
+        .filter_map(|account| account.record.email.as_ref())
+        .any(|email| email.to_lowercase() == address)
 }
 
 fn assigned(accounts: &BTreeMap<String, Account>) -> u64 {
