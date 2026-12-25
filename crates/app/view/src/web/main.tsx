@@ -19,6 +19,7 @@ import {
 import { RecordActivity } from "../controls/activityEvents";
 import { IconButton } from "../controls/IconButton";
 import { ActivitySettings } from "../frame/ActivitySettings";
+import styles from "../frame/Frame.module.css";
 import { AccountDetails } from "./Accounts";
 import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
@@ -39,6 +40,7 @@ import { References } from "./References";
 import { keepSentGame, takeSentGame } from "./sentGame";
 import { startWebTheme } from "./theme";
 
+const { closeAnswers, closeQuestion } = styles;
 const address = new URLSearchParams(location.search);
 const codeRequested = address.has("access-code");
 /** The frame of the desktop app, until it can take the place of this page. */
@@ -183,6 +185,29 @@ function useUnloadWarning(enabled: boolean) {
   }, [enabled]);
 }
 
+function showModal(dialog: HTMLDialogElement | null) {
+  dialog?.showModal();
+}
+
+/** A dialog that is open in the hidden page blocks everything but a dialog above it. */
+function OfflineNotice({ retry }: { retry: () => void }) {
+  return (
+    <dialog
+      className={closeQuestion}
+      ref={showModal}
+      aria-labelledby="offline-message"
+      onClose={retry}
+    >
+      <h2 id="offline-message">Could not verify your session.</h2>
+      <form method="dialog" className={closeAnswers}>
+        <button type="submit" className="actionButton mainButton">
+          Try again
+        </button>
+      </form>
+    </dialog>
+  );
+}
+
 function Workspace({
   api,
   user,
@@ -291,12 +316,7 @@ function Workspace({
   useUnloadWarning(dirty || saving);
 
   const offline = status === "offline" && (
-    <p className="notice" role="alert">
-      Could not verify your session.{" "}
-      <button type="button" onClick={() => setRetry(retry + 1)}>
-        Try again
-      </button>
-    </p>
+    <OfflineNotice key={retry} retry={() => setRetry(retry + 1)} />
   );
   const question = answer === null && !declined && (
     <ActivityQuestion
