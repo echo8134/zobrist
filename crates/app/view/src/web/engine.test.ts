@@ -151,7 +151,7 @@ test("a threat and the kept settings reach Rust at the start", async () => {
 });
 
 test("the settings come from an engine that ends once it has told them", async () => {
-  const reading = readEngineControls();
+  const reading = readEngineControls(new AbortController().signal);
   await vi.waitFor(() => expect(workers[0]?.sent).toEqual(["uci"]));
   const [worker] = workers;
   for (const data of ["id name Stockfish", "option name Hash", "uciok"])
@@ -163,9 +163,37 @@ test("the settings come from an engine that ends once it has told them", async (
 });
 
 test("settings that never come say so", async () => {
-  const refused = expect(readEngineControls()).rejects.toThrow(failed.message);
+  const reading = readEngineControls(new AbortController().signal);
+  const refused = expect(reading).rejects.toThrow(failed.message);
   await vi.waitFor(() => expect(workers).toHaveLength(1));
   vi.advanceTimersByTime(60_000);
+  await refused;
+  expect(workers[0]?.ended).toBe(true);
+});
+
+test("settings whose download stalls say so and start no worker later", async () => {
+  let arrive = (_: Response) => {};
+  download.mockReturnValueOnce(
+    new Promise((resolve) => {
+      arrive = resolve;
+    }),
+  );
+  const reading = readEngineControls(new AbortController().signal);
+  const refused = expect(reading).rejects.toThrow(failed.message);
+  await vi.advanceTimersByTimeAsync(60_000);
+  await refused;
+  arrive(new Response("engine"));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(workers).toEqual([]);
+});
+
+test("the end of the session ends the engine that tells its settings", async () => {
+  const session = new AbortController();
+  const refused = expect(readEngineControls(session.signal)).rejects.toThrow(
+    failed.message,
+  );
+  await vi.waitFor(() => expect(workers).toHaveLength(1));
+  session.abort();
   await refused;
   expect(workers[0]?.ended).toBe(true);
 });

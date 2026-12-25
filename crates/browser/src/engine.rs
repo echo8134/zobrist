@@ -159,7 +159,11 @@ const MOST_HASH: i32 = 1024;
 /// Reads what the page kept. A page can lose or damage it, and the engine then starts with its
 /// own settings.
 pub(crate) fn kept(settings: &str) -> BTreeMap<String, String> {
-    serde_json::from_str(settings).unwrap_or_default()
+    let mut settings: BTreeMap<String, String> = serde_json::from_str(settings).unwrap_or_default();
+    settings.retain(|name, value| {
+        name != "Hash" || value.parse().is_ok_and(|hash: i32| hash <= MOST_HASH)
+    });
+    settings
 }
 
 pub(crate) fn json(value: &impl serde::Serialize) -> Result<String, String> {

@@ -511,6 +511,25 @@ test("a save reported at a canonical path refreshes the PGN opened through its a
   expect(app.openDocument).toHaveBeenCalledOnce();
 });
 
+test("a save into a new file appears in the folder that is open", async () => {
+  const folder = { kind: "Folder", name: "Cups", path: "/Cups" } as const;
+  const saved = {
+    kind: "File",
+    name: "New.pgn",
+    path: "/Cups/New.pgn",
+  } as const;
+  vi.mocked(ask).mockResolvedValueOnce({ type: "ReadPgnFolder", entries: [] });
+  await openListed(folder, app);
+  expect(renderPage(folder.path)).toContain("No PGN files or folders here.");
+  vi.mocked(ask).mockImplementation(async (request) => {
+    if (request.type === "ReadPgnFolder")
+      return { type: "ReadPgnFolder", entries: [saved] };
+    throw new Error("Not asked here");
+  });
+  await files.hears.gamesWritten({ path: saved.path });
+  expect(renderPage(folder.path)).toContain("New.pgn");
+});
+
 test("a natural sort leaves equal rows in file order and the original list untouched", () => {
   expect(
     gamesInView(games, { ...firstView, sort: "event" }).map(
@@ -577,14 +596,20 @@ test("a file and a folder show no control that nothing can answer", async () => 
       "Convert to database…",
       "Delete game 1",
       "Refresh",
+      documentPath,
     ].filter((label) => page.includes(label));
   };
-  expect(labels(folder.path, true)).toEqual(["New PGN…", "Refresh"]);
+  expect(labels(folder.path, true)).toEqual([
+    "New PGN…",
+    "Refresh",
+    folder.path,
+  ]);
   expect(labels(folder.path, false)).toEqual(["Refresh"]);
   expect(labels(file.path, true)).toEqual([
     "Convert to database…",
     "Delete game 1",
     "Refresh",
+    file.path,
   ]);
   expect(labels(file.path, false)).toEqual(["Refresh"]);
 });

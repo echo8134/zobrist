@@ -61,7 +61,10 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 async function setUp(pgn = "1. e4 e5 *", place = [0]) {
   const games = await openGames(vi.fn());
@@ -455,4 +458,49 @@ test("the player reads why an analysis failed, once", async () => {
     }),
   );
   expect(await status()).toEqual({ type: "Idle" });
+});
+
+test("settings that another tab of the browser saved count here too", async () => {
+  const path = "Stockfish 19 lite";
+  const { ask, analysis } = await setUp();
+  storage.set("zobrist.engineSettings", '{"Hash":"64"}');
+  const { entries } = await ask({
+    type: "EngineInventory",
+    action: { type: "Settings", path },
+  });
+  expect(entries[0]?.settings).toContainEqual(
+    expect.objectContaining({ name: "Hash", value: "64" }),
+  );
+  await analysis("Start");
+  expect((await searching(1)).sent).toContain("setoption name Hash value 64");
+});
+
+test("without storage the saved settings last until the page is closed", async () => {
+  vi.stubGlobal("window", {
+    get localStorage() {
+      throw new Error("Storage is blocked.");
+    },
+  });
+  const path = "Stockfish 19 lite";
+  const { ask, analysis } = await setUp();
+  await ask({
+    type: "EngineInventory",
+    action: { type: "SaveSettings", path, values: { Hash: "64" } },
+  });
+  await analysis("Start");
+  expect((await searching(1)).sent).toContain("setoption name Hash value 64");
+});
+
+test("the end of the session ends the engine that tells its settings", async () => {
+  const { ask, engine } = await setUp();
+  vi.spyOn(FakeStockfish.prototype, "postMessage").mockReturnValue();
+  const asked = ask({
+    type: "EngineInventory",
+    action: { type: "Settings", path: "Stockfish 19 lite" },
+  });
+  const refused = expect(asked).rejects.toThrow("The engine could not start.");
+  await vi.waitFor(() => expect(workers).toHaveLength(1));
+  engine.stop();
+  await refused;
+  expect(workers[0]?.ended).toBe(true);
 });
