@@ -12,7 +12,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const popup = (page: OpenPage) =>
-  renderToStaticMarkup(<Popup page={page} open={vi.fn()} />);
+  renderToStaticMarkup(<Popup page={page} open={vi.fn()} openApp={vi.fn()} />);
 
 test("the extension may only see the tab that the player clicks it on", () => {
   expect(manifest.permissions).toEqual(["activeTab"]);
