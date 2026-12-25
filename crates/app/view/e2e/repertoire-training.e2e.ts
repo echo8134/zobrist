@@ -11,6 +11,7 @@ import {
   documentTab,
   expectCollectionsReady,
   expectFilePickerReady,
+  useOnlyAs,
 } from "./library";
 import { removeFolder } from "./remove-folder";
 
@@ -59,9 +60,7 @@ const pick = (app: WebdriverIO.Browser, label: string, value: string) =>
 
 async function train(app: WebdriverIO.Browser, role: string) {
   await allCollections(app);
-  await app.$("aria/Manage Lines.zobrist").click();
-  await app.$('[role="menu"]').$("aria/Use as").click();
-  await app.$('[role="menu"][aria-label="Use as"]').$(`aria/${role}`).click();
+  await useOnlyAs(app, "Lines.zobrist", role);
   await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
   await app.$("nav").$("aria/Opening repertoire").click();
   await expectCollectionsReady(app);
@@ -193,12 +192,7 @@ describe("the training of an opening repertoire", () => {
       await main(app).$("aria/Back to the repertoires").click();
       await importPgn(app, other, join(work, "Other.zobrist"));
       await allCollections(app);
-      await app.$("aria/Manage Other.zobrist").click();
-      await app.$('[role="menu"]').$("aria/Use as").click();
-      await app
-        .$('[role="menu"][aria-label="Use as"]')
-        .$("aria/White repertoire")
-        .click();
+      await useOnlyAs(app, "Other.zobrist", "White repertoire");
       await app.$("nav").$("aria/Opening repertoire").click();
       await main(app).$("aria/Train Other.zobrist").click();
       await asks(app, "White", start, "2 of 2");
