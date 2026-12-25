@@ -334,6 +334,10 @@ for (const [name, text] of [
   writeFileSync(join(files, name), text);
   adb("push", join(files, name), `/sdcard/Download/${name}`);
 }
+for (const round of ["round1.pgn", "round2.pgn"])
+  writeFileSync(join(files, round), `[Event "${round}"]\n\n1. b3 *\n`);
+execFileSync("zip", ["league.zip", "round1.pgn", "round2.pgn"], { cwd: files });
+adb("push", join(files, "league.zip"), "/sdcard/Download/league.zip");
 const list = 'section[aria-label="Databases"]';
 const found = 'section[aria-label="club"]';
 const says = (what: string, selector: string, text: RegExp) =>
@@ -356,6 +360,10 @@ for (const name of ["club", "club 2"]) {
   await choose("club.pgn");
   await says("an import", list, new RegExp(`Imported 3 games into ${name}\\.`));
 }
+await page.press("Import PGN");
+await choose("league.zip");
+await page.pressText("round2.pgn");
+await says("a PGN of the ZIP", list, /Imported 1 game into league\./);
 photograph("7-imported");
 await page.pressText("club");
 await says("three games", found, /Ada.*Cleo.*Ben/s);
@@ -377,7 +385,11 @@ adb("shell", "am", "force-stop", app);
 page = await open();
 await says("the opened game after a restart", notation, /c4.*e5/s);
 await page.press("Databases");
-await says("both databases", list, /club 2\s+3 games\s+club\s+3 games/);
+await says(
+  "both databases",
+  list,
+  /club 2\s+3 games\s+club\s+3 games\s+league\s+1 game/,
+);
 await page.pressText("club");
 await says("the games after a restart", found, /Ada/);
 adb("shell", "input", "keyevent", "KEYCODE_BACK");
@@ -389,6 +401,10 @@ assert.deepEqual(
     .split("\n")
     .filter((path) => /\.zobrist$|\/picked\//.test(path))
     .sort(),
-  ["./Zobrist/Databases/club 2.zobrist", "./Zobrist/Databases/club.zobrist"],
+  [
+    "./Zobrist/Databases/club 2.zobrist",
+    "./Zobrist/Databases/club.zobrist",
+    "./Zobrist/Databases/league.zobrist",
+  ],
 );
 console.log("The databases were there after a restart, without a copy.");

@@ -5,6 +5,7 @@ import { IconButton } from "../controls/IconButton";
 import { PgnProgress } from "../controls/PgnProgress";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseImport } from "../generated/DatabaseImport";
+import type { DatabaseMember } from "../generated/DatabaseMember";
 import type { Response } from "../generated/Response";
 import { ask, errorText } from "../ipc";
 import styles from "./Phone.module.css";
@@ -43,6 +44,11 @@ export function useDatabases() {
   const [databases, setDatabases] = useState<readonly Listed[]>();
   const [choosing, setChoosing] = useState(false);
   const [destination, setDestination] = useState<string>();
+  /** A ZIP with several PGNs, until the player chooses one of them. */
+  const [archive, setArchive] = useState<{
+    source: string;
+    members: readonly DatabaseMember[];
+  }>();
   const [report, setReport] = useState<string>();
   const [problem, setProblem] = useState<string>();
 
@@ -62,22 +68,13 @@ export function useDatabases() {
     }
   }, []);
 
-  async function importPgn() {
+  async function importing(work: () => Promise<void>) {
     setChoosing(true);
     setReport(undefined);
     setProblem(undefined);
+    setArchive(undefined);
     try {
-      const { path: source } = await ask({ type: "PickDatabaseSource" });
-      if (!source) return;
-      const { path } = await ask({ type: "PickNewDatabasePath", source });
-      if (!path) return;
-      setDestination(path);
-      setReport(
-        importReport(
-          await ask({ type: "ImportDatabase", source, destination: path }),
-        ),
-      );
-      await load();
+      await work();
     } catch (error) {
       setProblem(errorText(error));
     } finally {
@@ -85,6 +82,38 @@ export function useDatabases() {
       setDestination(undefined);
     }
   }
+  async function convert(source: string, member?: DatabaseMember) {
+    const { path } = await ask({ type: "PickNewDatabasePath", source });
+    if (!path) return;
+    setDestination(path);
+    setReport(
+      importReport(
+        await ask({
+          type: "ImportDatabase",
+          source,
+          ...(member && { member }),
+          destination: path,
+        }),
+      ),
+    );
+    await load();
+  }
+  const importPgn = () =>
+    importing(async () => {
+      const { path: source } = await ask({ type: "PickDatabaseSource" });
+      if (!source) return;
+      if (!/\.zip$/i.test(source)) return convert(source);
+      const { members } = await ask({
+        type: "ListDatabaseMembers",
+        path: source,
+      });
+      if (members.length > 1) setArchive({ source, members });
+      else await convert(source, members[0]);
+    });
+  const importMember = (member: DatabaseMember) =>
+    importing(async () => {
+      if (archive) await convert(archive.source, member);
+    });
   return {
     databases,
     busy: choosing,
@@ -93,6 +122,9 @@ export function useDatabases() {
     problem,
     load,
     importPgn,
+    archive,
+    importMember,
+    closeArchive: () => setArchive(undefined),
   };
 }
 
@@ -129,7 +161,8 @@ export function DatabaseList({
   back: () => void;
   open: (database: DatabaseEntry) => void;
 }) {
-  const { databases, busy, destination, report, problem, load } = state;
+  const { databases, busy, destination, report, problem, load, archive } =
+    state;
   useEffect(() => void load(), [load]);
   return (
     <Page
@@ -155,7 +188,34 @@ export function DatabaseList({
           {destination && <PgnProgress destination={destination} />}
         </div>
       )}
-      {databases?.length === 0 && !busy && (
+      {archive && (
+        <>
+          <div className={text}>
+            <p>This ZIP holds several PGN files. Choose one to import.</p>
+            <button
+              type="button"
+              className="actionButton"
+              onClick={state.closeArchive}
+            >
+              Cancel
+            </button>
+          </div>
+          <ul className={rows} aria-label="PGN files in the ZIP">
+            {archive.members.map((member) => (
+              <li key={member.name}>
+                <button
+                  type="button"
+                  className={row}
+                  onClick={() => void state.importMember(member)}
+                >
+                  <span>{member.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {databases?.length === 0 && !busy && !archive && (
         <div className={text}>
           <p>
             There are no databases yet. Import a PGN file to make one. It stays
@@ -170,7 +230,7 @@ export function DatabaseList({
           </button>
         </div>
       )}
-      <ul className={rows}>
+      <ul className={rows} hidden={archive !== undefined}>
         {databases?.map((database) => (
           <li key={database.path}>
             <button

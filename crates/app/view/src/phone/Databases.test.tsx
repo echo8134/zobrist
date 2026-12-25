@@ -16,6 +16,9 @@ const idle = {
   problem: undefined,
   load: async () => {},
   importPgn: async () => {},
+  archive: undefined,
+  importMember: async () => {},
+  closeArchive: () => {},
 };
 const listed = (state: Partial<Parameters<typeof DatabaseList>[0]["state"]>) =>
   renderToStaticMarkup(
@@ -63,6 +66,20 @@ test("a database shows its games, and one that cannot be read says so", () => {
 test("a refused file leaves its reason above the list", () => {
   const problem = "Choose a .pgn, .zip or .pgn.zst file.";
   expect(listed({ problem })).toContain(problem);
+});
+
+test("a ZIP with several PGNs asks which one to import", () => {
+  const members = [
+    { name: "2024/round1.pgn", crc32: 1 },
+    { name: "2024/round2.pgn", crc32: 2 },
+  ];
+  expect(listed({ archive: { source: "/c/League.zip", members } })).toEqual([
+    "Databases",
+    "This ZIP holds several PGN files. Choose one to import.",
+    "Cancel",
+    "2024/round1.pgn",
+    "2024/round2.pgn",
+  ]);
 });
 
 test("an import reports its games and the first problem", () => {
