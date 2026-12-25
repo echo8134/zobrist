@@ -204,6 +204,24 @@ fn only_changed_and_valid_settings_are_kept() {
 }
 
 #[test]
+fn a_kept_hash_that_would_end_the_engine_is_left_out() {
+    let kept = r#"{"Hash":"2048","Skill Level":"3"}"#;
+    let mut engine = BrowserEngine::new(GAME, vec![], false, 1, kept).unwrap();
+    engine.take_commands();
+    for line in INTRODUCTION {
+        engine.receive(line).unwrap();
+    }
+    assert_eq!(
+        engine.take_commands(),
+        [
+            "setoption name Skill Level value 3",
+            "setoption name MultiPV value 1",
+            "isready",
+        ]
+    );
+}
+
+#[test]
 fn the_next_start_applies_the_kept_settings() {
     let kept = r#"{"Hash":"64","Skill Level":"3"}"#;
     let mut engine = BrowserEngine::new(GAME, vec![], false, 1, kept).unwrap();
@@ -235,7 +253,7 @@ fn a_position_without_legal_moves_names_its_ending() {
     assert_eq!(lines(&engine), json!([]));
 
     engine.follow(mate, vec![0; 4], false, 1).unwrap();
-    assert_eq!(picture(&engine)["ending"], Value::Null);
+    assert_eq!(picture(&engine).get("ending"), Some(&Value::Null));
 
     let stalemate = "[SetUp \"1\"]\n[FEN \"7k/8/8/8/8/8/8/4KQ2 w - - 0 1\"]\n\n1. Qf7 1/2-1/2";
     engine.follow(stalemate, vec![0], false, 1).unwrap();

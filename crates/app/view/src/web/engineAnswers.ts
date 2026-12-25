@@ -49,14 +49,6 @@ function waiting(lineCount: number): EnginePicture {
   };
 }
 
-function savedSettings() {
-  try {
-    return window.localStorage.getItem(settingsKey) ?? "{}";
-  } catch {
-    return "{}";
-  }
-}
-
 /**
  * The engine of the signed-in player for all open games. This is the one place of the page that
  * starts and ends searches.
@@ -65,7 +57,9 @@ export function engineAnswers(
   games: Pick<Games, "text" | "picture" | "addVariation">,
 ) {
   const tiles = new Map<string, Tile>();
-  let settings = savedSettings();
+  const session = new AbortController();
+  /** What this page saved last, for a browser without storage. */
+  let settings = "{}";
   let controls: Promise<EngineControls> | undefined;
 
   function tileOf(game: number, number = 1) {
@@ -83,6 +77,15 @@ export function engineAnswers(
     tile.run?.engine.stop();
     tile.run = undefined;
     tile.threat = undefined;
+  }
+
+  /** Another tab of the browser can have saved settings since the last look. */
+  function savedSettings() {
+    try {
+      return window.localStorage.getItem(settingsKey) ?? settings;
+    } catch {
+      return settings;
+    }
   }
 
   function board(game: number, threat: boolean) {
@@ -109,7 +112,7 @@ export function engineAnswers(
         else if (shown.picture)
           run.state = { ...shown.picture, name: stockfish.name };
       },
-      settings,
+      savedSettings(),
     );
     tile.run = Object.assign(run, { engine });
   }
@@ -126,7 +129,7 @@ export function engineAnswers(
 
   /** The settings of the engine never change, so one start tells them for the whole session. */
   async function readControls() {
-    controls ??= readEngineControls();
+    controls ??= readEngineControls(session.signal);
     try {
       return await controls;
     } catch (reason) {
@@ -156,7 +159,7 @@ export function engineAnswers(
         throw new Error("The web app has one engine and cannot change it.");
       const controls = await readControls();
       if (action.type === "SaveSettings") save(controls, action.values);
-      const shown = JSON.parse(controls.show(settings));
+      const shown = JSON.parse(controls.show(savedSettings()));
       return { type, entries: [{ ...stockfish, settings: shown }], offers: [] };
     },
     Analysis: (request) => {
@@ -206,6 +209,7 @@ export function engineAnswers(
     answers,
     /** Ends every search. The page asks for this when the session ends. */
     stop() {
+      session.abort();
       for (const tile of tiles.values()) end(tile);
     },
   };
