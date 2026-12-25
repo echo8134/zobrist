@@ -1,7 +1,12 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { BoardIdentity } from "../component";
+import { changeEditor, hasDraft } from "../controls/Notation";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import { type Analysis, ApiError, type Client } from "./api";
+import { watchDrafts } from "./drafts";
 import { type Games, openGames } from "./games";
 import { invoke } from "./invoke";
 import program from "./rust/zobrist_browser_bg.wasm?url&inline";
@@ -235,6 +240,72 @@ test("leaving takes the comment that is still being typed", async () => {
     owner: "ann",
     boards: [{ pgn: pgn("1. e4 {Best by test}") }],
   });
+});
+
+test("a comment that is still open in the notation of a hidden board outlasts the session and the page", async () => {
+  const board = {};
+  const { view: View } = watchDrafts({
+    beside: {
+      view: () => null,
+      hasDraft,
+      tile: {
+        name: "Notation",
+        limit: 1,
+        minimum: { width: 1, height: 1 },
+        zone: "Notation",
+      },
+    },
+  }).beside;
+  const write = (game: number, text: string) => {
+    renderToStaticMarkup(
+      createElement(BoardIdentity, {
+        value: board,
+        children: createElement(View, {
+          game: { id: game } as never,
+          app: {} as never,
+          focused: false,
+        }),
+      }),
+    );
+    changeEditor(board, {
+      draft: {
+        place: [0],
+        side: "after",
+        label: "after 1. e4",
+        texts: [],
+        index: 0,
+        editRevision: 0,
+        text: { current: text },
+      },
+    });
+  };
+  const { page, records } = browser();
+  const { games, keeper } = await page("one");
+  const window = new EventTarget();
+  keeper.watch(window as Window);
+  await keeper.signIn(api, "ann");
+  const { game } = games.open(fresh("1. e4"));
+  write(game, "Best by test");
+  await keeper.leave(api);
+  expect(games.text(game)?.pgn).toBe("1. e4 {Best by test} *\n");
+
+  await keeper.signIn(api, "ann");
+  const second = games.open({
+    ...fresh("1. d4"),
+    held: analysis(1, "1. d4"),
+  }).game;
+  games.answers.CloseGame({ type: "CloseGame", game });
+  write(second, "Solid");
+  const closing = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(closing);
+  expect(closing.defaultPrevented).toBe(true);
+  // The player can stay, so the comment is still open.
+  expect(games.text(second)?.pgn).toBe(pgn("1. d4"));
+  expect(hasDraft(board, true)).toBe(true);
+  expect(games.numbers()).toEqual([second]);
+  await vi.waitFor(() =>
+    expect(records.get("one")?.boards[0]?.pgn).toBe("1. d4 {Solid} *\n"),
+  );
 });
 
 test("the same account finds its games after the session, another one finds none", async () => {

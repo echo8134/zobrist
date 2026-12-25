@@ -1,5 +1,7 @@
 import { type ComponentProps, use } from "react";
 import { BoardIdentity, type Component } from "../component";
+import { changeEditor, commentEdit } from "../controls/Notation";
+import type { Games } from "./games";
 
 type Beside = NonNullable<Component["beside"]>;
 
@@ -24,4 +26,42 @@ export function hasUnfinishedComment(games: readonly number[]) {
     const board = boards.get(game)?.deref();
     return !!board && !!hasDraft?.(board, true);
   });
+}
+
+/** Writes the unfinished comment of one game into this game, which has the same moves. */
+function addComment(games: Games, from: number, into: number) {
+  const board = boards.get(from)?.deref();
+  const edit = board && commentEdit(board);
+  // A comment from before the last change can belong to another move.
+  if (!edit || games.picture(from)?.editRevision !== edit.editRevision) return;
+  const picture = games.picture(into);
+  if (!picture) return;
+  const { revision, editRevision } = picture;
+  games.answers.EditMove({
+    type: "EditMove",
+    game: into,
+    ...edit,
+    revision,
+    editRevision,
+  });
+}
+
+/** The text of an open game with its unfinished comment. The board does not change. */
+export function textWithComment(games: Games, game: number) {
+  const text = games.text(game);
+  if (!text || !hasUnfinishedComment([game])) return text;
+  const copy = games.open(text).game;
+  addComment(games, game, copy);
+  const { pgn } = games.text(copy) ?? text;
+  games.answers.CloseGame({ type: "CloseGame", game: copy });
+  return { ...text, pgn };
+}
+
+/** Puts the unfinished comments into their games, because the boards are about to go. */
+export function finishComments(games: Games) {
+  for (const game of games.numbers()) {
+    addComment(games, game, game);
+    const board = boards.get(game)?.deref();
+    if (board) changeEditor(board, null);
+  }
 }

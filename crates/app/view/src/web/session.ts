@@ -1,6 +1,12 @@
 import type { Answers } from "./answers";
 import type { Client } from "./api";
-import { type GameText, gameSaving, type OpenGames, openText } from "./saving";
+import {
+  finishComments,
+  hasUnfinishedComment,
+  textWithComment,
+} from "./drafts";
+import type { Games } from "./games";
+import { type GameText, gameSaving, openText } from "./saving";
 
 /** The open games of one tab of the browser, in the order of its board tabs. */
 export type TabRecord = {
@@ -52,7 +58,7 @@ type Account = {
  * Keeps the open games of one page for the account that they belong to. They outlast a reload
  * and the end of a session. They go when the player signs out or another account signs in.
  */
-export function boardKeeper(games: OpenGames, shelf: Shelf) {
+export function boardKeeper(games: Games, shelf: Shelf) {
   let account: Account | undefined;
   let session: (AbortController & { api: Client }) | undefined;
   let writes = 0;
@@ -118,7 +124,9 @@ export function boardKeeper(games: OpenGames, shelf: Shelf) {
     const { owner, selected, unopened } = account;
     const numbers = ordered(account);
     const place = numbers.indexOf(selected ?? -1);
-    const boards = numbers.flatMap((game) => games.text(game) ?? []);
+    const boards = numbers.flatMap(
+      (game) => textWithComment(games, game) ?? [],
+    );
     const record = {
       owner,
       written: Date.now(),
@@ -257,6 +265,7 @@ export function boardKeeper(games: OpenGames, shelf: Shelf) {
     async leave(api: Client) {
       if (session?.api !== api) return;
       const kept = settle();
+      finishComments(games);
       session?.abort();
       session = undefined;
       await kept.catch(() => {});
@@ -280,7 +289,11 @@ export function boardKeeper(games: OpenGames, shelf: Shelf) {
       const closing = (event: BeforeUnloadEvent) => {
         const kept = !session && !account?.forgotten && written === writes;
         void settle().catch(() => {});
-        if (!kept && (unsaved() > 0 || saving.saving())) event.preventDefault();
+        const open =
+          unsaved() > 0 ||
+          saving.saving() ||
+          hasUnfinishedComment(games.numbers());
+        if (!kept && open) event.preventDefault();
       };
       const hide = () => void settle().catch(() => {});
       page.addEventListener("beforeunload", closing);
