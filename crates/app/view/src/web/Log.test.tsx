@@ -103,3 +103,13 @@ test("a long log says that older entries are missing", () => {
     "No entries yet.",
   );
 });
+
+test("the log names the case of a deleted message", () => {
+  const entries: LogPage["entries"] = [
+    { time, by: "falk", kind: "feedbackDeleted", case: 12 },
+  ];
+  const { texts } = lines({ kind: "Feedback", term: "" }, { ...page, entries });
+  expect(texts[0]).toContain(
+    "Falk | deleted a message without a name from case 12 | falk",
+  );
+});
