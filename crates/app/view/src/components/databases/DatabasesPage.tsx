@@ -5,6 +5,7 @@ import type {
   BoardPlace,
   FileOptions,
   Game,
+  ImportPlace,
   Notices,
   PageApp,
 } from "../../component";
@@ -16,13 +17,13 @@ import type { ComparisonGame } from "../../generated/ComparisonGame";
 import type { DatabaseComparisonQuery } from "../../generated/DatabaseComparisonQuery";
 import type { DatabaseContinuation } from "../../generated/DatabaseContinuation";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
+import type { DatabaseImport } from "../../generated/DatabaseImport";
 import type { DatabaseMember } from "../../generated/DatabaseMember";
 import type { DatabasePositionGame } from "../../generated/DatabasePositionGame";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
 import type { DatabaseVariation } from "../../generated/DatabaseVariation";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { GameOrigin } from "../../generated/GameOrigin";
-import type { LichessStudy } from "../../generated/LichessStudy";
 import type { OpeningLine } from "../../generated/OpeningLine";
 import type { Side } from "../../generated/Side";
 import type { TagEdit } from "../../generated/TagEdit";
@@ -44,7 +45,6 @@ import {
   isRepertoireFor,
   Library,
 } from "./Library";
-import { type StudyImport, useLichessStudies } from "./LichessStudies";
 import { PgnProgress } from "./PgnProgress";
 import { RepertoireTraining } from "./RepertoireTraining";
 
@@ -79,6 +79,12 @@ type Archive = {
   members: DatabaseMember[];
   choice?: DatabaseMember;
 };
+/** An import that leaves the player on the Import page, so it has to say where it went. */
+export type LatestImport = { place: ImportPlace; name: string } & (
+  | { kind: "Importing"; destination: string }
+  | ({ kind: "Saved" } & Omit<DatabaseImport, "entries">)
+  | { kind: "Failed"; message: string }
+);
 type Kept = {
   versions: ReadonlyMap<string, number>;
   entries: DatabaseEntry[] | null;
@@ -91,8 +97,8 @@ type Kept = {
   selected: Selection | null;
   error: { source: "Import" | "Page"; message: string } | null;
   activity: "Ready" | "Busy" | { source: string; destination: string };
-  /** The latest study that was saved without asking for a place. */
-  study: StudyImport | null;
+  /** What became of the latest import on the Import page. */
+  latest: LatestImport | null;
   /** The repertoire that another page asked to train, until its page takes it. */
   toTrain: string | null;
 };
@@ -108,7 +114,7 @@ let kept: Kept = {
   selected: null,
   error: null,
   activity: "Ready",
-  study: null,
+  latest: null,
   toTrain: null,
 };
 const listeners = new Set<() => void>();
@@ -151,7 +157,7 @@ function run(action: () => Promise<void>, refresh = false) {
     .finally(() => keep({ activity: "Ready" }));
 }
 
-function openCollection(app: PageApp, path: string, background = false) {
+export function openCollection(app: PageApp, path: string, background = false) {
   const name =
     kept.cards[path]?.title ||
     kept.entries?.find((e) => e.path === path)?.name ||
@@ -440,17 +446,6 @@ export function DatabasesPage({
     if (active && entries) tell("libraryChanged", undefined);
   }, [active, entries, tell]);
   const busy = activity !== "Ready";
-  const online = useLichessStudies({
-    active: active && !repertoire,
-    busy,
-    latest: state.study,
-    onImport: (account, study) => run(() => importStudy(account, study)),
-    onChoosePlace: (name, { id, name: title }) =>
-      run(() =>
-        save({ type: "ImportLichessStudy", name, id }, app, { name: title }),
-      ),
-    onOpen: (path) => openCollection(app, path),
-  });
   const [chessBase, setChessBase] = useState<Choice>();
   const [archive, setArchive] = useState<Archive | null>(null);
   const [training, train] = useState<string>();
@@ -588,20 +583,11 @@ export function DatabasesPage({
       <fieldset disabled={busy}>
         <legend>Choose a PGN to import</legend>
         <p>{archive.source}</p>
-        <div className={memberList}>
-          {archive.members.map((member) => (
-            <label key={member.name}>
-              <input
-                type="radio"
-                name="member"
-                value={member.name}
-                checked={archive.choice === member}
-                onChange={() => setArchive({ ...archive, choice: member })}
-              />
-              <bdi>{member.name}</bdi>
-            </label>
-          ))}
-        </div>
+        <MemberChoice
+          members={archive.members}
+          choice={archive.choice}
+          choose={(choice) => setArchive({ ...archive, choice })}
+        />
         {error && (
           <p className={refusal} role="alert">
             {error.message}
@@ -745,7 +731,6 @@ export function DatabasesPage({
         busy,
         ready: !!entries && !visibleError,
         count: listing.count,
-        online,
         picker,
         status,
         content,
@@ -754,38 +739,103 @@ export function DatabasesPage({
         <>
           {status}
           {content}
-          {online}
         </>
       );
 }
 
+type PgnSource = Omit<
+  Extract<DesktopRequest, { type: "ImportDatabase" }>,
+  "destination"
+>;
 type ImportSource =
-  | Omit<Extract<DesktopRequest, { type: "ImportDatabase" }>, "destination">
+  | PgnSource
   | Omit<
       Extract<DesktopRequest, { type: "ImportLichessStudy" }>,
       "destination"
     >;
 
-/** Saves a study in the library under its own name and leaves the player on Files. */
-async function importStudy(account: string, { id, name }: LichessStudy) {
-  keep({ study: { kind: "Importing", name }, error: null });
-  try {
-    const { path: destination } = await ask({ type: "PlaceNewDatabase", name });
-    keep({ activity: { source: "Lichess", destination } });
-    const { entries, path, games } = await ask({
-      type: "ImportLichessStudy",
-      name: account,
-      id,
-      destination,
-    });
-    keep({ entries, study: { kind: "Saved", name, path, games } });
-  } catch (cause) {
-    keep({ study: { kind: "Failed", name, message: errorText(cause) } });
-  }
+/** The PGN files of a ZIP file, one of which becomes a database. */
+export function MemberChoice({
+  members,
+  choice,
+  choose,
+}: {
+  members: DatabaseMember[];
+  choice: DatabaseMember | undefined;
+  choose: (member: DatabaseMember) => void;
+}) {
+  return (
+    <div className={memberList}>
+      {members.map((member) => (
+        <label key={member.name}>
+          <input
+            type="radio"
+            name="member"
+            value={member.name}
+            checked={choice === member}
+            onChange={() => choose(member)}
+          />
+          <bdi>{member.name}</bdi>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** Saves the games in the library, or where the player wants them. The name is a suggestion. */
+export function importGames(
+  place: ImportPlace,
+  name: string,
+  request: ImportSource,
+  { choosePlace }: { choosePlace: boolean },
+) {
+  run(async () => {
+    try {
+      const { path: destination } = await ask({
+        type: choosePlace ? "PickNewDatabasePath" : "PlaceNewDatabase",
+        name,
+      });
+      if (!destination) return;
+      keep({
+        activity: { source: name, destination },
+        error: null,
+        latest: { kind: "Importing", place, name, destination },
+      });
+      const { entries, ...saved } = await ask({ ...request, destination });
+      keep({
+        entries,
+        selected: imported(saved),
+        latest: { kind: "Saved", place, name, ...saved },
+      });
+    } catch (cause) {
+      keep({
+        latest: { kind: "Failed", place, name, message: errorText(cause) },
+      });
+    }
+  });
+}
+
+function imported({
+  path,
+  games,
+  problems,
+  firstProblem,
+}: Omit<DatabaseImport, "entries">): Selection {
+  return firstProblem === null
+    ? { kind: "Count", path, games }
+    : { kind: "Damaged", path, games, problems, firstProblem };
+}
+
+/** The name of the file that holds the games, for the database that they become. */
+export function databaseName(file: string) {
+  return (file.split(/[\\/]/).pop() ?? file).replace(
+    /\.(pgn(\.zst)?|zip)$/i,
+    "",
+  );
 }
 
 async function save(
-  request: ImportSource,
+  request: PgnSource,
   app: PageApp,
   /** What names the suggested database: a PGN file or a title. */
   suggestion: { source?: string; name?: string } = {},
@@ -797,26 +847,14 @@ async function save(
   });
   if (!destination) return;
   onStart?.();
-  const origin =
-    request.type === "ImportLichessStudy"
-      ? "Lichess"
-      : request.member
-        ? `${request.source} › ${request.member.name}`
-        : request.source;
+  const origin = request.member
+    ? `${request.source} › ${request.member.name}`
+    : request.source;
   keep({ activity: { source: origin, destination }, error: null });
   try {
-    const { entries, path, games, problems, firstProblem } = await ask({
-      ...request,
-      destination,
-    });
-    keep({
-      entries,
-      selected:
-        firstProblem === null
-          ? { kind: "Count", path, games }
-          : { kind: "Damaged", path, games, problems, firstProblem },
-    });
-    openCollection(app, path);
+    const { entries, ...saved } = await ask({ ...request, destination });
+    keep({ entries, selected: imported(saved) });
+    openCollection(app, saved.path);
   } catch (cause) {
     keep({ error: { source: "Import", message: errorText(cause) } });
   }

@@ -201,7 +201,7 @@ describe("the Application menu", () => {
       await entry(app, "File", "Open…").click();
 
       await expect(open).toBeFocused();
-      await expect(left.$("aria/Download databases")).toBeDisplayed();
+      await expect(left.$("button=Import")).toBeDisplayed();
     }
     nativeKey("enter");
     await expect(open).toHaveAttribute("aria-expanded", "true");
