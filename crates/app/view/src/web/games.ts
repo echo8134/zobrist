@@ -39,6 +39,12 @@ type Edit = Extract<
   }
 >;
 
+/** Reading a much larger text keeps the page from answering for a long time. */
+const pasteLimit = 5_000_000;
+const tooLarge =
+  "This text is too large. Zobrist in the browser opens up to 5 MB at once.";
+const crashed =
+  "Zobrist could not finish your last change. The game is as it was before, but earlier changes can no longer be undone.";
 const stopped =
   "Zobrist could not finish your last change. Reload the page to go on.";
 
@@ -76,7 +82,10 @@ export async function openGames(tell: (reason: string) => void) {
     return new rust.BrowserGame(pgn, Uint32Array.from(place));
   }
 
-  /** Carries out one change. After a crash the texts still hold every game as it was before. */
+  /**
+   * Carries out one change. After a crash the texts still hold every game as it was before, and
+   * this one goes on from its text.
+   */
   function change<Result>(
     open: OpenGame,
     carry: (game: BrowserGame) => Result,
@@ -96,7 +105,19 @@ export async function openGames(tell: (reason: string) => void) {
       open.text = text;
       return result;
     } catch {
-      tell(stopped);
+      try {
+        const { revision, editRevision } = open.picture;
+        open.rust = rust.BrowserGame.reopen(
+          open.text.pgn,
+          Uint32Array.from(open.text.place),
+          revision,
+          editRevision,
+        );
+        open.picture = draw(open.rust, open.text);
+        tell(crashed);
+      } catch {
+        tell(stopped);
+      }
       return undefined;
     }
   }
@@ -126,6 +147,7 @@ export async function openGames(tell: (reason: string) => void) {
       ...add(read(newGame, []), { held: null, copyOf: null }),
     }),
     OpenPgnText: ({ type, text }) => {
+      if (text.length > pasteLimit) throw tooLarge;
       const pasted = rust.BrowserGame.paste(text);
       if (!pasted) return { type, opened: null, further: 0 };
       const { problem = null, further } = pasted;

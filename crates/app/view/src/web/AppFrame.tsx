@@ -1,27 +1,27 @@
-import { useEffect, useState } from "react";
+import { type ComponentProps, use, useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
-import { Answered, ExerciseBoard, PreviewBoard } from "../component";
+import { Answered, ExerciseBoard, PreviewBoard, Site } from "../component";
+import { RecordActivity } from "../controls/activityEvents";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
 import { Phone } from "../phone/Phone";
 import styles from "./AppFrame.module.css";
 import "./phone.css";
-import { type Answers, answerWhileSignedIn } from "./answers";
+import { answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, keeperOfBoards, openBoards } from "./boards";
+import { cloudAccountChanged } from "./cloudAccount";
+import { cloudAnswers } from "./cloudAnswers";
 import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
+import { PhoneWelcome } from "./PhoneWelcome";
 import { usePhoneView } from "./phone";
 import { puzzleAnswers } from "./puzzles";
 import { takeSentGame } from "./sentGame";
+import { welcomeAnswers } from "./welcome";
 
 const { problem: problemLine } = styles;
-
-const start: Answers = {
-  // The guided tour shows pages that the web app does not have.
-  IsNewPlayer: ({ type }) => ({ type, new: false }),
-};
 
 /** Opens a game from a link next to the kept ones. Resolves to what the player should know. */
 async function openSent({ pgn }: Draft) {
@@ -43,16 +43,20 @@ async function openSent({ pgn }: Draft) {
 export default function AppFrame({
   api,
   account,
+  site,
 }: {
   api: Client;
   account: string;
+  site: ComponentProps<typeof Site>["value"];
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
   const phone = usePhoneView(() => void keeperOfBoards()?.changeView());
+  const record = use(RecordActivity);
   useEffect(() => {
     let left = false;
     let stop = () => {};
+    const signedOut = new AbortController();
     async function begin() {
       const { games, keeper } = await openBoards();
       if (left) return;
@@ -67,18 +71,27 @@ export default function AppFrame({
       const engine = engineAnswers(games);
       const puzzles = puzzleAnswers(api, account, rust, games);
       const leave = answerWhileSignedIn({
-        ...start,
+        ...welcomeAnswers(api, !!sent),
         ...games.answers,
         ...engine.answers,
+        ...cloudAnswers({
+          api,
+          boards: games,
+          signedOut: signedOut.signal,
+          searched: (found) =>
+            record({ kind: "searched", place: "position", found }),
+        }),
         ...filesAnswers(api, account),
         ...answers,
         ...puzzles.answers,
       });
       stop = () => {
         leave();
+        signedOut.abort();
         engine.stop();
         puzzles.leave();
       };
+      cloudAccountChanged();
       setReady(true);
     }
     begin().catch(() =>
@@ -88,7 +101,7 @@ export default function AppFrame({
       left = true;
       stop();
     };
-  }, [api, account]);
+  }, [api, account, record]);
 
   return (
     <div className="desktop appFrame">
@@ -102,11 +115,20 @@ export default function AppFrame({
       )}
       {ready && (
         <Answered value={answered}>
-          <PreviewBoard value={ReadOnlyBoard}>
-            <ExerciseBoard value={MoveBoard}>
-              {phone ? <Phone inBrowser /> : <Frame />}
-            </ExerciseBoard>
-          </PreviewBoard>
+          <Site value={site}>
+            <PreviewBoard value={ReadOnlyBoard}>
+              <ExerciseBoard value={MoveBoard}>
+                {phone ? (
+                  <>
+                    <Phone inBrowser />
+                    <PhoneWelcome />
+                  </>
+                ) : (
+                  <Frame />
+                )}
+              </ExerciseBoard>
+            </PreviewBoard>
+          </Site>
         </Answered>
       )}
     </div>

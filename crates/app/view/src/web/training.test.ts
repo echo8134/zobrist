@@ -27,7 +27,7 @@ function page(kept: Storage, owner = "ada") {
   const training = trainingResults(
     owner,
     { BrowserResults: BrowserResults as never },
-    kept,
+    () => kept,
   );
   return {
     add: training.add,

@@ -6,6 +6,7 @@ import {
   Redo2,
   Save,
   Undo2,
+  User,
 } from "lucide-react";
 import {
   use,
@@ -40,6 +41,7 @@ import {
   BoardIdentity,
   type Component,
   ShowOnBoard,
+  Site,
   StartFaceTasks,
 } from "../component";
 import { components } from "../components/list";
@@ -52,6 +54,7 @@ import type { DatabaseGameTarget } from "../generated/DatabaseGameTarget";
 import type { EditableTag } from "../generated/EditableTag";
 import type { LineStep } from "../generated/LineStep";
 import { answersOnTheirWay, ask, errorText } from "../ipc";
+import { AccountPage } from "./Account";
 import { CloudSearch, cloudRefusals, useCloud } from "./CloudSearch";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
 import { EarlierStates } from "./EarlierStates";
@@ -94,6 +97,7 @@ const app: App = { openOnBoard: () => {}, tell: () => {} };
 type Page =
   | "Databases"
   | "Files"
+  | "Account"
   | "Paste PGN"
   | { statesOf: string }
   | DatabaseEntry;
@@ -192,6 +196,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
   const identity = games.identityOf(tab?.game);
   const { pages, open: openPage, back, toBoard } = usePages();
   const answered = use(Answered);
+  const site = use(Site);
   const saves = inBrowser && !!saveTarget && answered("SaveGameAs");
   const lists = inBrowser && answered("GetFileCollection");
   const databases = useDatabases(() => openPage("Databases"));
@@ -406,6 +411,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
                 ? () => openPage("Files")
                 : undefined
             }
+            openAccount={site && (() => openPage("Account"))}
             saveGame={
               saves
                 ? (tool, fields) =>
@@ -434,6 +440,9 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
           show={showGame}
           open={openFile}
         />
+      )}
+      {shownPage === "Account" && site && (
+        <AccountPage site={site} back={back} />
       )}
       {shownPage === "Paste PGN" && <PastePgn back={back} open={openPgn} />}
       {tab && typeof shownPage === "object" && "statesOf" in shownPage && (
@@ -557,6 +566,7 @@ function PhoneBoard({
   moreActions,
   openDatabases,
   openFiles,
+  openAccount,
   saveGame,
 }: {
   tab: Tab;
@@ -574,6 +584,7 @@ function PhoneBoard({
   /** Without them the phone shows no way to these pages. */
   openDatabases: (() => void) | undefined;
   openFiles: (() => void) | undefined;
+  openAccount: (() => void) | undefined;
   saveGame:
     | ((
         tool: SaveTool,
@@ -657,6 +668,9 @@ function PhoneBoard({
             disabled={picture.notation.length === 0}
             onClick={startAgain}
           />
+        )}
+        {openAccount && (
+          <IconButton name="Account" icon={User} onClick={openAccount} />
         )}
       </header>
       {tab.gameData === "closed" && refused}

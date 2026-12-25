@@ -80,9 +80,8 @@ export function puzzleAnswers(
   rust: Rust,
   games: Pick<Games, "openCopy">,
   files: PackageFiles = browserFiles(),
-  storage: Storage = window.localStorage,
 ) {
-  const training = trainingResults(owner, rust, storage);
+  const training = trainingResults(owner, rust, () => window.localStorage);
   let offered: Promise<OfferedPuzzles[]> | undefined;
   let download:
     | { id: string; received: number; stop: AbortController }

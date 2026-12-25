@@ -93,7 +93,7 @@ export function CloudSearch({
   } = game;
   return (
     <div className={found}>
-      {playable.length > 1 && (
+      {(playable.length > 1 || !collection) && (
         <select
           className={source}
           aria-label="Collection to search"

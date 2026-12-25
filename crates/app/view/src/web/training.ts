@@ -14,7 +14,8 @@ function newId() {
 export function trainingResults(
   owner: string,
   rust: Pick<Rust, "BrowserResults">,
-  storage: Storage,
+  // A browser that denies its storage throws already when a page asks for it.
+  storage: () => Storage,
 ) {
   const prefix = `zobrist.training.${owner}.`;
   const results = new rust.BrowserResults();
@@ -26,20 +27,28 @@ export function trainingResults(
     results.add(id, body);
   }
 
+  function stored() {
+    try {
+      const kept = storage();
+      return Object.keys(kept)
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => [key.slice(prefix.length), kept.getItem(key)] as const);
+    } catch {
+      return [];
+    }
+  }
+
   return {
     /** Another tab may have added some since. Rust passes over what it cannot read. */
     read() {
-      for (const key of Object.keys(storage)) {
-        const body = key.startsWith(prefix) && storage.getItem(key);
-        if (body) learn(key.slice(prefix.length), body);
-      }
+      for (const [id, body] of stored()) if (body) learn(id, body);
       return results;
     },
     add(body: string) {
       const id = newId();
       learn(id, body);
       try {
-        storage.setItem(prefix + id, body);
+        storage().setItem(prefix + id, body);
       } catch {
         // When storage is unavailable the result lasts until the page is closed.
       }
