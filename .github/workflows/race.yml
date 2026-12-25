@@ -1,0 +1,30 @@
+name: race
+on:
+  pull_request:
+    paths: [.github/workflows/race.yml]
+permissions:
+  contents: read
+jobs:
+  race:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: crates/app/view/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: crates/app/view/package.json
+      - run: pnpm --dir crates/app/view install --frozen-lockfile
+      - run: pnpm --dir crates/app/view build
+      - shell: bash
+        working-directory: crates/app
+        run: view/node_modules/.bin/tauri build
+      - shell: bash
+        run: python3 scripts/race.py target/release/bundle/nsis/*-setup.exe
