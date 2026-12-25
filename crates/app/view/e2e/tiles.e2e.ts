@@ -989,7 +989,11 @@ describe("the board in its tile", () => {
     await dragPiece("e2", "e4");
 
     await expectBoard(afterE4);
-    expect(await marked("last-move")).toEqual(["e2", "e4"]);
+    // The pawn stands over e4 before the drop too, and the marks come with the next frame.
+    await browser.waitUntil(
+      async () => isDeepStrictEqual(await marked("last-move"), ["e2", "e4"]),
+      { timeoutMsg: "Expected the marks of the last move on e2 and e4" },
+    );
     await expect(tile("Board").$("square.last-move")).toExist();
     // The board draws a move at once. A key walks the game only from the answer of Rust,
     // which also marks the tab.

@@ -511,6 +511,55 @@ test("a save reported at a canonical path refreshes the PGN opened through its a
   expect(app.openDocument).toHaveBeenCalledOnce();
 });
 
+test("a save into a new file appears in the folder that is open", async () => {
+  const folder = { kind: "Folder", name: "Cups", path: "/Cups" } as const;
+  const saved = {
+    kind: "File",
+    name: "New.pgn",
+    path: "/Cups/New.pgn",
+  } as const;
+  vi.mocked(ask).mockResolvedValueOnce({ type: "ReadPgnFolder", entries: [] });
+  await openListed(folder, app);
+  expect(renderPage(folder.path)).toContain("No PGN files or folders here.");
+  vi.mocked(ask).mockImplementation(async (request) => {
+    if (request.type === "ReadPgnFolder")
+      return { type: "ReadPgnFolder", entries: [saved] };
+    throw new Error("Not asked here");
+  });
+  await files.hears.gamesWritten({ path: saved.path });
+  expect(renderPage(folder.path)).toContain("New.pgn");
+});
+
+test("a save elsewhere leaves the list of a folder that cannot be read again", async () => {
+  const folder = { kind: "Folder", name: "Drive", path: "/Drive" } as const;
+  const kept = {
+    kind: "File",
+    name: "Kept.pgn",
+    path: "/Drive/Kept.pgn",
+  } as const;
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "ReadPgnFolder",
+    entries: [kept],
+  });
+  await openListed(folder, app);
+  vi.mocked(ask).mockRejectedValue(new Error("The drive is gone"));
+  await files.hears.gamesWritten({ path: "/elsewhere/New.pgn" });
+  expect(renderPage(folder.path)).toContain("Kept.pgn");
+});
+
+test("where files are not on the disk a search looks at the names alone", () => {
+  const entry = (id: string, name: string) =>
+    ({ kind: "File", name, path: `/${id.repeat(16)}/x.pgn` }) as const;
+  const sicilian = entry("be", "Sicilian");
+  const london = entry("77", "London 1/2");
+  const found = (search: string) =>
+    collectionEntries([sicilian, london], search, "", false);
+  expect(found("be")).toEqual([]);
+  expect(found("pgn")).toEqual([]);
+  expect(found("1/2")).toEqual([london]);
+  expect(found("SICIL")).toEqual([sicilian]);
+});
+
 test("a natural sort leaves equal rows in file order and the original list untouched", () => {
   expect(
     gamesInView(games, { ...firstView, sort: "event" }).map(
@@ -577,14 +626,20 @@ test("a file and a folder show no control that nothing can answer", async () => 
       "Convert to database…",
       "Delete game 1",
       "Refresh",
+      documentPath,
     ].filter((label) => page.includes(label));
   };
-  expect(labels(folder.path, true)).toEqual(["New PGN…", "Refresh"]);
+  expect(labels(folder.path, true)).toEqual([
+    "New PGN…",
+    "Refresh",
+    folder.path,
+  ]);
   expect(labels(folder.path, false)).toEqual(["Refresh"]);
   expect(labels(file.path, true)).toEqual([
     "Convert to database…",
     "Delete game 1",
     "Refresh",
+    file.path,
   ]);
   expect(labels(file.path, false)).toEqual(["Refresh"]);
 });

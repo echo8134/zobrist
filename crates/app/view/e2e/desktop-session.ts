@@ -87,6 +87,7 @@ export async function withDesktopApp(
   env: Record<string, string> = {},
   exit: "close window" | "wait for exit" | "terminate process" = "close window",
   player: "known" | "new" = "known",
+  startArguments: string[] = [],
 ) {
   if (player === "known") makeProfile(data);
   const port = await freePort();
@@ -102,7 +103,7 @@ export async function withDesktopApp(
           : application,
       },
       "wdio:tauriServiceOptions": {
-        appArgs: stopSocket ? [stopSocket, application] : [],
+        appArgs: stopSocket ? [stopSocket, application] : startArguments,
       },
     },
     {

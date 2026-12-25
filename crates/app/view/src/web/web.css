@@ -8,11 +8,15 @@
   --muted: var(--analysis-muted);
   --accent: var(--analysis-accent);
   --rule: 1px solid var(--analysis-line);
-  --icon-button-height: 32px;
   scrollbar-color: var(--tile-scrollbar-color) transparent;
 }
 
-:root:not(:has(.top)) {
+/* The frame of the desktop app keeps the button height, ground and digits that it has in the app. */
+:root:where(:not(:has(.appFrame))) {
+  --icon-button-height: 32px;
+}
+
+:root:not(:has(.top, .appFrame)) {
   --tile-ground-color: var(--top-bar-background-color);
 }
 
@@ -24,24 +28,27 @@
   }
 }
 
-body {
+body:not(:has(.appFrame)) {
   background: var(--tile-ground-color);
   font-variant-numeric: tabular-nums;
 }
 
 /* The desktop workspace in .desktop brings its own controls and text, so the element rules of
    this page stop at its edge. */
-:is(h2, p):where(:not(.desktop *), .cloudPane *) {
+:is(h2, p):where(:not(.desktop *), :is(.cloudPane, .desktop .page) *) {
   margin: 0;
 }
-:is(h2, strong):where(:not(.desktop *), .cloudPane *) {
+:is(h2, strong):where(:not(.desktop *), :is(.cloudPane, .desktop .page) *) {
   font-weight: var(--analysis-heading-weight);
 }
-h2:where(:not(.desktop *), .cloudPane *) {
+h2:where(:not(.desktop *), :is(.cloudPane, .desktop .page) *) {
   font-size: var(--analysis-heading-size);
 }
 
-:is(button, input, select, textarea):where(:not(.desktop *), .cloudPane *) {
+:is(button, input, select, textarea):where(
+  :not(.desktop *),
+  :is(.cloudPane, .desktop .page) *
+) {
   color: inherit;
   font: inherit;
   min-width: 0;
@@ -59,18 +66,24 @@ button:disabled,
 select:disabled {
   cursor: default;
 }
-button:enabled:hover:where(:not(.desktop *), .cloudPane *) {
+button:enabled:hover:where(
+  :not(.desktop *),
+  :is(.cloudPane, .desktop .page) *
+) {
   background-color: var(--current-entry-background-color);
 }
 :is(button, select, summary):focus-visible:where(
   :not(.desktop *),
-  .cloudPane *
+  :is(.cloudPane, .desktop .page) *
 ) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-:is(input, textarea, select):where(:not(.desktop *), .cloudPane *) {
+:is(input, textarea, select):where(
+  :not(.desktop *),
+  :is(.cloudPane, .desktop .page) *
+) {
   border: 1px solid var(--field-line-color);
   border-radius: var(--field-corner-radius);
   background: var(--top-bar-background-color);
@@ -78,17 +91,24 @@ button:enabled:hover:where(:not(.desktop *), .cloudPane *) {
   padding: var(--field-padding);
 }
 
-:is(input, textarea):focus:where(:not(.desktop *), .cloudPane *) {
+:is(input, textarea):focus:where(
+  :not(.desktop *),
+  :is(.cloudPane, .desktop .page) *
+) {
   outline: 1px solid var(--accent);
 }
-:is(input, textarea):where(:not(.desktop *), .cloudPane *) {
+:is(input, textarea):where(
+  :not(.desktop *),
+  :is(.cloudPane, .desktop .page) *
+) {
   width: 100%;
 }
 select {
   text-overflow: ellipsis;
 }
 
-:is(button, label, .empty) svg:where(:not(.desktop *), .cloudPane *) {
+:is(button, label, .empty)
+  svg:where(:not(.desktop *), :is(.cloudPane, .desktop .page) *) {
   flex: none;
   width: var(--icon-button-icon-size);
   height: var(--icon-button-icon-size);
@@ -426,14 +446,14 @@ select {
 
 .notice,
 .game .moves,
-details,
+details:where(:not(.appFrame *)),
 .empty {
   padding: var(--tile-text-margin);
 }
 .notice,
 .empty,
 .draft label,
-summary {
+summary:where(:not(.appFrame *)) {
   color: var(--muted);
 }
 .notice,
@@ -441,7 +461,7 @@ pre,
 [role="alert"] {
   overflow-wrap: anywhere;
 }
-[role="alert"] {
+[role="alert"]:where(:not(.appFrame *), .desktop .page *) {
   color: var(--refusal-color);
 }
 .game .notice {
@@ -466,7 +486,7 @@ pre,
   min-height: var(--entry-height);
   font-size: var(--analysis-heading-size);
 }
-details {
+details:where(:not(.appFrame *)) {
   border-top: var(--rule);
 }
 pre {
@@ -670,6 +690,14 @@ pre {
   border-radius: 0;
   scroll-margin-top: var(--bar);
 }
+/* In the frame of the desktop app, its page decides where the content starts. */
+.desktop .page {
+  --page-content-inset: inherit;
+  --inset: var(--page-content-inset);
+}
+.desktop .page :is(.notice, .feedback) {
+  padding-inline: var(--inset);
+}
 .page a {
   color: var(--analysis-accent);
 }
@@ -746,13 +774,14 @@ pre {
 .accounts .state[data-state="blocked"] {
   color: var(--refusal-color);
 }
-:is(.accounts :is(form, label), .newAccount label) {
+:is(.accounts :is(form, label), .newAccount label, .storageByPlan label) {
   display: flex;
   align-items: center;
   gap: var(--gap);
 }
-:is(.accounts, .newAccount) .limit {
-  width: 5.5rem;
+.limit {
+  width: 9rem;
+  color: var(--text-color);
 }
 .accounts a {
   text-decoration: none;
@@ -774,9 +803,13 @@ pre {
   .accounts form {
     flex-wrap: wrap;
   }
+  .storageByPlan strong {
+    flex-basis: 100%;
+  }
 }
 .parts,
 .newAccount,
+.storageByPlan,
 .page .filters {
   display: flex;
   flex: none;
@@ -785,17 +818,42 @@ pre {
   gap: var(--gap);
   padding: var(--gap) var(--inset);
 }
-.page .newAccount {
+.page :is(.newAccount, .storageByPlan) {
   max-width: none;
   margin: 0;
   border-bottom: 1px solid var(--list-line-color);
 }
-.newAccount label {
+:is(.newAccount, .storageByPlan) label {
   white-space: nowrap;
 }
 .newAccount input[type="email"] {
   flex: 0 1 20rem;
   min-width: 0;
+}
+.overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--inset);
+  padding: var(--inset);
+}
+.overview .card {
+  display: grid;
+  align-content: start;
+  gap: var(--gap);
+  padding: var(--inset);
+  border: 1px solid var(--list-line-color);
+  border-radius: var(--button-corner-radius);
+  text-align: start;
+}
+.overview .card:hover,
+.overview .card[data-waiting="true"] {
+  border-color: var(--accent);
+}
+.overview .card > :not(strong) {
+  color: var(--muted);
+}
+.overview .card[data-waiting="true"] > strong + span {
+  color: inherit;
 }
 .parts {
   border-bottom: 1px solid var(--list-line-color);
