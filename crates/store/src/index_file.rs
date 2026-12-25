@@ -60,7 +60,9 @@ use crate::codec::{
 };
 use crate::storage::{Source, VALUES};
 use crate::writer::Output;
-use crate::{Database, PendingWrite, PgnGameRow, SearchText, StagingDirectory, pgn_year};
+use crate::{
+    Database, HeaderRanges, PendingWrite, PgnGameRow, SearchText, StagingDirectory, pgn_year,
+};
 
 const FOOTER: usize = 11 * 8 + 4 * 4;
 const LOCATION: usize = 3 * 8;
@@ -350,6 +352,7 @@ pub(super) struct Narrowing {
     pub players: Vec<SearchText>,
     /// Each is in the event.
     pub events: Vec<SearchText>,
+    pub ranges: HeaderRanges,
 }
 
 impl Narrowing {
@@ -919,20 +922,18 @@ impl PositionIndex {
         Ok(cards)
     }
 
-    /// Runs this work for the rows of adjacent games on several cores and hands over the results
-    /// in the order of the games. The row changes from call to call. Games that miss the
-    /// narrowing are left out where that saves work, but not all of them. A row is only made if
-    /// its White, Black, date and event are worth it.
+    /// Runs this work for the cards of adjacent games on several cores and hands over the results
+    /// in the order of the games. The row is for the work to use and changes from call to call.
+    /// Games of other years or results than wanted are left out, and most without the names.
     pub(super) fn select_rows<T: Default + Send>(
         &self,
         narrowing: &Narrowing,
-        worth: impl Fn(&T, [&[u8]; 4]) -> bool + Sync,
-        select: impl Fn(&mut T, &PgnGameRow) + Sync,
+        select: impl Fn(&mut T, &StoredCards<'_>, &mut PgnGameRow) -> io::Result<()> + Sync,
         mut take: impl FnMut(T),
     ) -> io::Result<()> {
         self.pieces
             .iter()
-            .try_for_each(|piece| piece.select_rows(narrowing, &worth, &select, &mut take))
+            .try_for_each(|piece| piece.select_rows(narrowing, &select, &mut take))
     }
 
     /// The packed year and result of every game, in one run for each index.
@@ -1098,8 +1099,7 @@ impl IndexPiece {
     fn select_rows<T: Default + Send>(
         &self,
         narrowing: &Narrowing,
-        worth: &(impl Fn(&T, [&[u8]; 4]) -> bool + Sync),
-        select: &(impl Fn(&mut T, &PgnGameRow) + Sync),
+        select: &(impl Fn(&mut T, &StoredCards<'_>, &mut PgnGameRow) -> io::Result<()> + Sync),
         take: &mut impl FnMut(T),
     ) -> io::Result<()> {
         const BLOCKS: usize = 512;
@@ -1107,6 +1107,7 @@ impl IndexPiece {
             Some(wanted) => Some((wanted, self.years()?)),
             None => None,
         };
+        let ranges = Some(&narrowing.ranges).filter(|ranges| **ranges != HeaderRanges::default());
         let blocks = self.blocks.len() - 1;
         let admitted: Vec<bool> = match wanted {
             Some((wanted, years)) => {
@@ -1162,12 +1163,20 @@ impl IndexPiece {
                     let games = self.before.games + block as u64 * BLOCK_GAMES;
                     let mut stored = StoredCards::new(block_bytes, games)?;
                     while stored.next < self.covered.games.min(games + BLOCK_GAMES) {
+                        let game = stored.next - self.before.games;
                         stored.read()?;
-                        let [white, black, date, event, ..] = stored.texts;
-                        let texts = [white, black, date, event];
-                        if narrowing.may_name(texts) && worth(&selected, texts) {
-                            stored.copy_to(&mut row)?;
-                            select(&mut selected, &row);
+                        if wanted.is_none_or(|(wanted, years)| {
+                            let packed =
+                                usize::try_from(game).ok().and_then(|game| years.get(game));
+                            packed.is_some_and(|packed| wanted.admits(*packed))
+                        }) && match ranges {
+                            Some(ranges) => {
+                                ranges.admit(stored.text(4)?, stored.text(5)?, stored.text(6)?)
+                            }
+                            None => true,
+                        } && narrowing.may_name(stored.names())
+                        {
+                            select(&mut selected, &stored, &mut row)?;
                         }
                     }
                 }
@@ -1476,7 +1485,7 @@ impl IndexPiece {
 }
 
 /// The cards of one block, read one after the other.
-struct StoredCards<'a> {
+pub(super) struct StoredCards<'a> {
     input: &'a [u8],
     /// The game that the next card belongs to, and where the collection holds it.
     next: u64,
@@ -1503,6 +1512,18 @@ impl<'a> StoredCards<'a> {
             set_up: None,
             texts: [&[]; 7],
         })
+    }
+
+    /// White, Black, the date and the event of the last card that was read.
+    pub(super) fn names(&self) -> [&'a [u8]; 4] {
+        let [white, black, date, event, ..] = self.texts;
+        [white, black, date, event]
+    }
+
+    fn text(&self, index: usize) -> io::Result<Option<&'a str>> {
+        let text = self.has_text(index).then_some(self.texts[index]);
+        let text = text.map(str::from_utf8).transpose();
+        text.map_err(|_| damaged())
     }
 
     fn has_text(&self, index: usize) -> bool {
@@ -1537,7 +1558,7 @@ impl<'a> StoredCards<'a> {
     }
 
     /// Reuses the memory of the row, which holds the card of another game.
-    fn copy_to(&self, row: &mut PgnGameRow) -> io::Result<Outcome> {
+    pub(super) fn copy_to(&self, row: &mut PgnGameRow) -> io::Result<Outcome> {
         let result = result_from_code(self.flags & 3)?;
         row.number = self.next;
         for (index, text) in [

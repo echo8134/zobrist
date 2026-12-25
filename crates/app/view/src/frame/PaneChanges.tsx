@@ -15,9 +15,11 @@ import {
   type Shown,
   sameTab,
   save,
+  savesInPlace,
   settleBoard,
   type Tab,
   tabName,
+  tellSaved,
 } from "../board/tabs";
 import { isSaveKey } from "../component";
 import { ask } from "../ipc";
@@ -118,17 +120,21 @@ export function usePaneChanges(
     }
     void check();
   }
-  async function saveInItsFile(game: number) {
+  const hasPlace = (game: number) => {
+    const picture = now(game)?.picture;
+    return !!picture && savesInPlace(picture);
+  };
+  async function saveInPlace(game: number) {
     const saved = await save(game, "Save", undefined, now, change);
-    const path = saved ? now(game)?.picture.file?.path : undefined;
-    if (path) boards.app.tell("gamesWritten", { path });
+    const picture = saved ? now(game)?.picture : undefined;
+    if (picture) tellSaved(boards.app, picture);
     return saved;
   }
   const cancel = () => setQuestion(undefined);
   const saveFirst = async () => {
     if (!question || saving) return;
     const { game, finish } = question;
-    if (hasDraft(game) || !now(game)?.picture.file) {
+    if (hasDraft(game) || !hasPlace(game)) {
       cancel();
       change({ type: "showTab", game });
       if (!hasDraft(game)) {
@@ -139,7 +145,7 @@ export function usePaneChanges(
     }
     setSaving(true);
     try {
-      if (await saveInItsFile(game)) {
+      if (await saveInPlace(game)) {
         if (!now(game)?.picture.unsaved && !hasDraft(game)) finish();
       } else {
         cancel();
@@ -176,7 +182,7 @@ export function usePaneChanges(
   };
   const saveAndClose = async (game: number) => {
     if (saving) return;
-    if (hasDraft(game) || !now(game)?.picture.file) {
+    if (hasDraft(game) || !hasPlace(game)) {
       keepTab();
       change({ type: "showTab", game });
       if (!hasDraft(game)) {
@@ -187,7 +193,7 @@ export function usePaneChanges(
     }
     setSaving(true);
     try {
-      if (await saveInItsFile(game)) closeSaved(game);
+      if (await saveInPlace(game)) closeSaved(game);
       else {
         keepTab();
         change({ type: "showTab", game });
@@ -317,7 +323,7 @@ export function usePaneChanges(
         >
           {hasDraft(question.game)
             ? "Keep editing"
-            : now(question.game)?.picture.file
+            : hasPlace(question.game)
               ? "Save"
               : "Save…"}
         </button>

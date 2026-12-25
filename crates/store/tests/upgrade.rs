@@ -1,16 +1,19 @@
 //! Collections that Zobrist wrote up to version 0.3.0, as the callers that upgrade them see them.
 
 use std::error::Error;
-use std::num::NonZeroUsize;
+use std::fs::{self, File};
+use std::io::{self, Read as _, Seek as _};
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
-use std::{env, fs, io, process};
+use std::{env, process, thread};
 
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Outcome, Position as _};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
 use zobrist_store::{
-    Database, OpenError, PendingWrite, append_database_game, compose_collection, upgrade_database,
+    Database, OpenError, PendingWrite, append_database_game, compose_collection,
+    replace_database_game, upgrade_database,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -272,6 +275,22 @@ fn a_collection_that_takes_several_segments_can_be_upgraded() -> Result<()> {
     let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
     assert_eq!(read.len(), games.len());
     assert!(read.iter().eq(&games));
+
+    // The moves, comments and tag values of a game lie in other segments than the game.
+    for place in [1, 201, 200, 0] {
+        let mut other = GameBuilder::new(games[place].tags().to_vec(), Chess::new());
+        other.play_uci("d2d4".parse()?).unwrap();
+        other.comment(format!("Comment on game {place}"));
+        let other = other.finish(Outcome::Unknown);
+        let number = NonZeroU64::new(place as u64 + 1).ok_or("No number")?;
+        replace_database_game(&path, number, &other, &games[place])?;
+        games[place] = other;
+        let mut database = Database::open(&path)?;
+        let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+        assert!(read == games, "game {number}");
+        let found = database.search_position(&Chess::new(), None, NonZeroUsize::MIN)?;
+        assert!(found.games.total >= 122);
+    }
     Ok(())
 }
 
@@ -341,6 +360,31 @@ fn an_old_collection_is_neither_copied_nor_extended_before_its_upgrade() -> Resu
     let sources = [path.clone()];
     assert!(compose_collection(&sources, &copy, &PendingWrite::default()).is_err());
     assert_eq!(fs::read(&path)?, FIXTURE);
+    assert_eq!(directory.files()?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_collection_stays_readable_while_its_upgrade_replaces_it() -> Result<()> {
+    let directory = Directory::new("readable")?;
+    let path = directory.0.join("games.zobrist");
+    for _ in 0..20 {
+        fs::write(&path, FIXTURE)?;
+        let mut opened_before = File::open(&path)?;
+        thread::scope(|scope| -> io::Result<()> {
+            let upgrading = scope.spawn(|| upgrade(&path));
+            while !upgrading.is_finished() {
+                let mut start = [0; 8];
+                opened_before.rewind()?;
+                opened_before.read_exact(&mut start)?;
+                assert_eq!(start, *b"ZOBRIST\0");
+                File::open(&path)?.read_exact(&mut start)?;
+                assert_eq!(start, *b"ZOBRIST\0");
+            }
+            upgrading.join().unwrap()
+        })?;
+        assert_eq!(Database::open(&path)?.game_count(), 2);
+    }
     assert_eq!(directory.files()?, 1);
     Ok(())
 }

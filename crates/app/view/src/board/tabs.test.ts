@@ -14,6 +14,7 @@ import {
   browseGames,
   type Change,
   canGoBack,
+  canSave,
   closeOrAsk,
   closeTab,
   documentKey,
@@ -62,6 +63,20 @@ function tabState(atStart: Shown) {
     shown: () => shown,
   };
 }
+
+test("a line to prepare opens with the asked side at the bottom", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture, bottomSide: "black" });
+  change({ type: "openTab", game: 2, picture });
+  expect(shown().tabs.map(({ bottomSide }) => bottomSide)).toEqual([
+    "black",
+    "white",
+  ]);
+});
 
 test("repertoire hints stay on their board when switching tabs and browsing games", () => {
   const { change, shown } = tabState({
@@ -2510,6 +2525,39 @@ test("a confirmed database copy appends once, with the accepted revision and no 
   ]);
   expect(tabNow(7)?.picture).toBe(appended);
   expect(tabNow(7)?.gameData).toBe("closed");
+});
+
+test("Save writes a changed game back into its database, and only Save as new game asks", async () => {
+  const database = "/games/Mine.zobrist";
+  const saved = {
+    ...emptyWithoutFile,
+    canSaveCopy: true,
+    database,
+    databaseNumber: 2,
+  };
+  const { change, tabNow } = oneTab(saved);
+  expect(canSave(saved, "Save")).toBe(false);
+  expect(canSave(saved, "SaveAsNewGame")).toBe(true);
+  expect(await save(7, "Save", undefined, tabNow, change)).toBe(false);
+  expect(tabNow(7)?.gameData).toBe("closed");
+
+  change({
+    type: "drawPicture",
+    game: 7,
+    picture: { ...saved, unsaved: true },
+  });
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "SaveGame",
+    answer: { type: "Saved", picture: saved },
+  });
+  expect(await save(7, "Save", undefined, tabNow, change)).toBe(true);
+  expect(vi.mocked(ask).mock.calls).toEqual([[{ type: "SaveGame", game: 7 }]]);
+  expect(tabNow(7)?.picture).toBe(saved);
+  expect(tabNow(7)?.gameData).toBe("closed");
+
+  await save(7, "SaveAsNewGame", undefined, tabNow, change);
+  expect(tabNow(7)?.gameData).toBe("openToSave");
+  expect(ask).toHaveBeenCalledTimes(1);
 });
 
 test("Save as new game asks for a destination and writes only the chosen file", async () => {

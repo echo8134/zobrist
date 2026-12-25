@@ -41,6 +41,7 @@ export function useBoardMenus(
   useTool: (tool: NotationTool) => void,
   save: (tool: SaveTool) => void,
   openAppearance: () => void,
+  playEngine: () => void,
   tiles: Tiles,
 ) {
   const [result, setResult] = useState<
@@ -244,6 +245,11 @@ export function useBoardMenus(
                   },
                 },
               }),
+          },
+          {
+            name: "Play against the engine…",
+            disabled: !picture.legalMoves.length,
+            run: playEngine,
           },
         ],
       },

@@ -240,7 +240,7 @@ test("corrupt or inaccessible preferences do not block a board or report a succe
   });
   const board = {};
   expect(render(board, false, "Comments", "Save as default layout")).toContain(
-    "Cannot save the default layout",
+    "Could not save the default layout",
   );
   expect(render(board, false)).toContain('aria-label="Comments"');
   expect(render(newBoard(), false)).toContain('aria-label="Notation"');

@@ -17,6 +17,7 @@ import { answerNextPicker, importPgn, pick } from "./file-picker";
 import {
   allCollections,
   documentTab,
+  expectCollectionsReady,
   expectFilePickerReady,
   expectSelectedCollection,
 } from "./library";
@@ -98,6 +99,7 @@ describe("the board's position in a collection", () => {
       await useAs(app, "White repertoire");
       await app.$("nav").$("aria/Opening repertoire").click();
       const page = app.$('main[data-section="Opening repertoire"]');
+      await expectCollectionsReady(app);
       await page
         .$('section[aria-label="White repertoire"]')
         .$("aria/Browse.zobrist")

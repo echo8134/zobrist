@@ -288,6 +288,7 @@ impl AccountRequest {
                 let account = window.state::<ZobristAccount>();
                 let window = window.clone();
                 let row = account.apply(action, open_browser, move || {
+                    #[cfg(desktop)]
                     drop(window.unminimize());
                     drop(window.set_focus());
                 })?;

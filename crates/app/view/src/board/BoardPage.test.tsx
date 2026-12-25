@@ -41,6 +41,7 @@ const tab: Tab = {
     place: [0],
     tags: [{ name: "White", value: "Ada" }],
     notation: [],
+    legalMoves: [],
     fen: "8/8/8/8/8/8/4k3/7K w - - 0 1",
   } as Partial<Tab["picture"]> as Tab["picture"],
   bottomSide: "white",

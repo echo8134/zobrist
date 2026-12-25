@@ -22,6 +22,8 @@ import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuer
 import type { DatabaseVariation } from "../../generated/DatabaseVariation";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { GameOrigin } from "../../generated/GameOrigin";
+import type { OpeningLine } from "../../generated/OpeningLine";
+import type { Side } from "../../generated/Side";
 import type { TagEdit } from "../../generated/TagEdit";
 import { ask, errorText } from "../../ipc";
 import { ChessBaseImport, type Choice } from "./ChessBaseImport";
@@ -391,6 +393,19 @@ export async function openDatabaseGame(
       },
     },
   };
+}
+
+/** A new board with these moves, which stands at their end. */
+export async function openOpeningLine(
+  { text, plies }: OpeningLine,
+  bottomSide: Side,
+) {
+  const { opened } = await ask({ type: "OpenPgnText", text });
+  if (!opened) throw new Error("The line could not be read.");
+  const { game } = opened;
+  const place = Array<number>(plies).fill(0);
+  const { picture } = await ask({ type: "GoTo", game, place });
+  return { game, picture: picture ?? opened.picture, bottomSide };
 }
 
 export function DatabasesPage({
@@ -805,6 +820,18 @@ export function DatabaseDocument({
         </p>
       </div>
     );
+  async function show(open: () => Promise<Parameters<App["openOnBoard"]>[0]>) {
+    if (opening) return;
+    setOpening(true);
+    setFailure("");
+    try {
+      app.openOnBoard(await open());
+    } catch (cause) {
+      setFailure(errorText(cause));
+    } finally {
+      setOpening(false);
+    }
+  }
   const heading = (
     <>
       <h2 className={title}>
@@ -877,25 +904,13 @@ export function DatabaseDocument({
             openDatabase({ path, title, background: false }, app)
           }
           busy={busy}
-          open={async (number, query, position, total, background = false) => {
-            if (opening) return;
-            setOpening(true);
-            setFailure("");
-            try {
-              const opened = await openDatabaseGame(
-                path,
-                number,
-                query,
-                position,
-                total,
-              );
-              app.openOnBoard({ ...opened, background });
-            } catch (cause) {
-              setFailure(errorText(cause));
-            } finally {
-              setOpening(false);
-            }
-          }}
+          open={(number, query, position, total, background = false) =>
+            show(async () => ({
+              ...(await openDatabaseGame(path, number, query, position, total)),
+              background,
+            }))
+          }
+          openLine={(line, side) => show(() => openOpeningLine(line, side))}
         >
           {notices}
         </DatabaseGames>

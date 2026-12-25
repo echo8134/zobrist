@@ -14,8 +14,8 @@ use ts_rs::TS;
 use zobrist_core::editor::{self, GameEditor, Place};
 use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
 use zobrist_store::{
-    AnnotationQuery, Database, GameColumn, GameQuery, MaterialQuery, NameColumn, NameKind,
-    NameQuery, PlacementQuery, SearchText, SideMaterial, pgn_rating, pgn_year,
+    AnnotationQuery, Database, GameColumn, GameQuery, HeaderRanges, MaterialQuery, NameColumn,
+    NameKind, NameQuery, PlacementQuery, SearchText, SideMaterial, pgn_eco, pgn_year,
 };
 
 use super::database_collection::{
@@ -92,6 +92,10 @@ impl From<SavedQuery> for DatabaseGameQuery {
 struct HeaderFilters {
     /// Whole names chosen in the list of players. Each of them plays in the game.
     players: Vec<String>,
+    /// The whole name of the player with White.
+    white_player: Option<String>,
+    /// The whole name of the player with Black.
+    black_player: Option<String>,
     /// The whole event name chosen in the list of tournaments.
     tournament: Option<String>,
     /// Part of the name on the other side of the player.
@@ -299,17 +303,6 @@ fn year_range(since: Option<u16>, until: Option<u16>) -> io::Result<Option<Range
     )
 }
 
-/// The place of an ECO code between A00 and E99.
-fn eco_place(code: &str) -> Option<u16> {
-    let &[letter, tens, ones] = code.as_bytes() else {
-        return None;
-    };
-    let letter = letter.to_ascii_uppercase();
-    (matches!(letter, b'A'..=b'E') && tens.is_ascii_digit() && ones.is_ascii_digit()).then(|| {
-        u16::from(letter - b'A') * 100 + u16::from(tens - b'0') * 10 + u16::from(ones - b'0')
-    })
-}
-
 /// Reads one end of a range of ECO codes. The digit completes a shorter code.
 fn eco_bound(code: &str, digit: char) -> io::Result<Option<u16>> {
     let code = code.trim();
@@ -321,18 +314,14 @@ fn eco_bound(code: &str, digit: char) -> io::Result<Option<u16>> {
         digit,
         3_usize.saturating_sub(code.len()),
     ));
-    eco_place(&complete)
+    pgn_eco(&complete)
+        .filter(|_| complete.len() == 3)
         .map(Some)
         .ok_or_else(|| io::Error::other("Enter ECO codes from A00 to E99."))
 }
 
 impl HeaderFilters {
-    fn predicate(
-        self,
-        player: &str,
-        event: &str,
-    ) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
-        let years = year_range(self.since, self.until)?;
+    fn ranges(&self) -> io::Result<HeaderRanges> {
         let codes = closed_range(
             eco_bound(&self.eco_from, '0')?,
             eco_bound(&self.eco_through, '9')?,
@@ -343,11 +332,28 @@ impl HeaderFilters {
             self.elo_through,
             "The lowest Elo must not be above the highest Elo.",
         )?;
+        let players = match self.elo_of {
+            RatedPlayers::Both => zobrist_store::RatedPlayers::Both,
+            RatedPlayers::One => zobrist_store::RatedPlayers::One,
+            RatedPlayers::Average => zobrist_store::RatedPlayers::Average,
+        };
+        Ok(HeaderRanges {
+            ratings: ratings.map(|ratings| (players, ratings)),
+            codes,
+        })
+    }
+
+    fn predicate(
+        self,
+        player: &str,
+        event: &str,
+    ) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
+        let years = year_range(self.since, self.until)?;
+        let ranges = self.ranges()?;
         let [player, event, opponent, white, black] =
             [player, event, &self.opponent, &self.white, &self.black]
                 .map(|text| SearchText::new(text.trim()));
         Ok(move |row: &zobrist_store::PgnGameRow| {
-            let rating = |elo: &Option<String>| elo.as_deref().and_then(pgn_rating);
             white.is_in(&row.white)
                 && black.is_in(&row.black)
                 && event.is_in(&row.event)
@@ -358,29 +364,25 @@ impl HeaderFilters {
                     .iter()
                     .all(|name| row.white == *name || row.black == *name)
                 && self
+                    .white_player
+                    .as_ref()
+                    .is_none_or(|name| row.white == *name)
+                && self
+                    .black_player
+                    .as_ref()
+                    .is_none_or(|name| row.black == *name)
+                && self
                     .tournament
                     .as_ref()
                     .is_none_or(|name| row.event == *name)
                 && years.as_ref().is_none_or(|years| {
                     pgn_year(&row.date).is_some_and(|year| years.contains(&year))
                 })
-                && codes.as_ref().is_none_or(|codes| {
-                    // A code can carry a variation of its own, as in B90/05.
-                    let code = row.eco.as_deref().and_then(|code| code.trim().get(..3));
-                    code.and_then(eco_place)
-                        .is_some_and(|place| codes.contains(&place))
-                })
-                && ratings.as_ref().is_none_or(|range| {
-                    let (white, black) = (rating(&row.white_elo), rating(&row.black_elo));
-                    let fits = |elo: Option<u16>| elo.is_some_and(|elo| range.contains(&elo));
-                    match self.elo_of {
-                        RatedPlayers::Both => fits(white) && fits(black),
-                        RatedPlayers::One => fits(white) || fits(black),
-                        RatedPlayers::Average => {
-                            fits(white.zip(black).map(|(white, black)| white.midpoint(black)))
-                        }
-                    }
-                })
+                && ranges.admit(
+                    row.eco.as_deref(),
+                    row.white_elo.as_deref(),
+                    row.black_elo.as_deref(),
+                )
                 && (self.results.is_empty() || self.results.contains(&row.result))
         })
     }
@@ -407,6 +409,8 @@ impl DatabaseGameQuery {
         let player = self.player.as_deref().unwrap_or_default();
         let mut players = texts(&[player, &extra.opponent, &extra.white, &extra.black]);
         players.extend(extra.players.iter().cloned());
+        players.extend(extra.white_player.clone());
+        players.extend(extra.black_player.clone());
         let mut events = texts(&[self.event.as_deref().unwrap_or_default()]);
         events.extend(extra.tournament.clone());
         // The store finds these games without reading the rows of most others.
@@ -415,6 +419,7 @@ impl DatabaseGameQuery {
             events,
             years: year_range(extra.since, extra.until)?,
             results: extra.results.clone(),
+            ranges: extra.ranges()?,
             sort: match self.sort {
                 DatabaseGameColumn::Number => GameColumn::Number,
                 DatabaseGameColumn::White => GameColumn::White,
@@ -430,6 +435,11 @@ impl DatabaseGameQuery {
             since: extra.since,
             until: extra.until,
             results: extra.results.clone(),
+            eco_from: extra.eco_from.clone(),
+            eco_through: extra.eco_through.clone(),
+            elo_from: extra.elo_from,
+            elo_through: extra.elo_through,
+            elo_of: extra.elo_of,
             ..HeaderFilters::default()
         };
         let list = if *extra == known_to_store
@@ -451,7 +461,7 @@ impl DatabaseGameQuery {
     }
 
     /// Reads the annotations and then the moves of the games that the other filters leave.
-    fn predicate(
+    pub(super) fn predicate(
         self,
         database: &Database,
     ) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
@@ -575,7 +585,7 @@ impl DatabaseNameQuery {
 }
 
 /// The share of points in finished games, rounded to a tenth of a percent.
-fn percent(half_points: usize, finished: usize) -> Option<String> {
+pub(super) fn percent(half_points: usize, finished: usize) -> Option<String> {
     let finished = finished as u128;
     let tenths = (half_points as u128 * 500 + finished / 2).checked_div(finished)?;
     Some(if tenths.is_multiple_of(10) {
@@ -1078,8 +1088,13 @@ impl DatabaseGameTarget {
                 return Err(changed());
             }
         }
-        let source =
-            GameSource::database_copy(editor.game().clone(), self.path.clone(), resolved, identity);
+        let source = GameSource::database_copy(
+            editor.game().clone(),
+            self.path.clone(),
+            resolved,
+            identity,
+            Some(self.number),
+        );
         let open = OpenGame::new(editor, source);
         let picture = Box::new(open.picture());
         Ok((open, picture))
@@ -1462,6 +1477,30 @@ mod tests {
                 json!([1, 2]),
             ),
             (json!({"extra": {"tournament": "Harbor"}}), json!([])),
+        ] {
+            assert_eq!(listed(&path, &filters), expected, "{filters}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_player_chosen_for_one_colour_has_that_colour() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Club.zobrist");
+        fs::write(
+            &source,
+            "[White \"Lena\"]\n[Black \"Lena Maria\"]\n\n1. e4 *\n\n\
+             [White \"Ada\"]\n[Black \"Lena\"]\n\n1. e4 *\n",
+        )?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        for (filters, expected) in [
+            (json!({"extra": {"white_player": "Lena"}}), json!([1])),
+            (json!({"extra": {"black_player": "Lena"}}), json!([2])),
+            (
+                json!({"extra": {"white_player": "Lena", "black_player": "Lena"}}),
+                json!([]),
+            ),
         ] {
             assert_eq!(listed(&path, &filters), expected, "{filters}");
         }

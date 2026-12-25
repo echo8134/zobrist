@@ -1,14 +1,14 @@
 import {
   ChevronLeft,
   ChevronRight,
-  Columns3,
   ListFilter,
   PanelRight,
+  Swords,
   X,
 } from "lucide-react";
 import {
-  type CSSProperties,
   type ReactNode,
+  type RefObject,
   useEffect,
   useMemo,
   useRef,
@@ -18,9 +18,13 @@ import { AnalyseGames } from "../../controls/AnalyseGames";
 import files from "../../controls/CollectionPage.module.css";
 import styles from "../../controls/DocumentPage.module.css";
 import { GameActions, runGameAction } from "../../controls/GameActions";
+import {
+  ColumnChooser,
+  columnRoom,
+  useGameColumns,
+} from "../../controls/GameColumns";
 import { GamePreview } from "../../controls/GamePreview";
 import {
-  basicColumns,
   copyRows,
   type GameAction,
   type GameColumn,
@@ -29,11 +33,13 @@ import {
   gameEntries,
   gamesFor,
 } from "../../controls/GameRows";
-import { Menu, type MenuGroup, type MenuPoint } from "../../controls/Menu";
+import type { MenuGroup } from "../../controls/Menu";
 import { PrintGames } from "../../controls/PrintGames";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameColumn } from "../../generated/DatabaseGameColumn";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
+import type { OpeningLine } from "../../generated/OpeningLine";
+import type { Side } from "../../generated/Side";
 import { errorText } from "../../ipc";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
 import {
@@ -44,29 +50,23 @@ import {
 } from "./FilterGames";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
 import { isRepertoireFor } from "./Library";
+import { type Prepared, PreparePlayer, withoutNames } from "./PreparePlayer";
 import { useRepertoireColors } from "./repertoireColors";
 
 const { table: stylesTable, tableWidth } = styles;
 const { bar, trigger, badge, divider, message, pages, views, find } = styles;
 const { sort, detail } = styles;
-const { numberColumn, resultColumn, dateColumn, refusal } = files;
+const { numberColumn, refusal } = files;
 const { list: listTable } = files;
 
-const columns: readonly {
-  key: GameColumn;
-  title: string;
-  width?: string | undefined;
-  sort?: DatabaseGameColumn;
-}[] = [
-  { key: "white", title: "White", sort: "White" },
-  { key: "black", title: "Black", sort: "Black" },
-  { key: "result", title: "Result", sort: "Result", width: resultColumn },
-  { key: "date", title: "Date", sort: "Date", width: dateColumn },
-  { key: "event", title: "Event", sort: "Event" },
-  { key: "eco", title: "ECO", width: detail },
-  { key: "whiteElo", title: "White Elo", width: detail },
-  { key: "blackElo", title: "Black Elo", width: detail },
-];
+/** The columns that Rust can sort by. */
+const sortedColumns: Partial<Record<GameColumn, DatabaseGameColumn>> = {
+  white: "White",
+  black: "Black",
+  result: "Result",
+  date: "Date",
+  event: "Event",
+};
 export const firstPage: DatabaseGameQuery = {
   ...noFilters,
   sort: "Number",
@@ -80,7 +80,6 @@ const viewNames = ["Games", "Players", "Tournaments"] as const;
 const numberHeading = {
   key: "number",
   title: "#",
-  sort: "Number",
   width: numberColumn,
 } as const;
 
@@ -102,9 +101,12 @@ type Props = {
     number: number,
     query: DatabaseGameQuery,
     position: number,
-    total: number,
+    /** Counted when the game opens if it is not known. */
+    total: number | undefined,
     background?: boolean,
   ) => void;
+  /** Puts these moves on a new board with this side at the bottom. */
+  openLine: (line: OpeningLine, bottomSide: Side) => void;
 };
 
 /** The bar of a database. It holds only the heading until the games can be listed. */
@@ -116,12 +118,26 @@ export function DatabaseBar({ children }: { children: ReactNode }) {
   );
 }
 
+/** Gives the focus back to the button that opened a window. */
+function useReturnedFocus(
+  open: boolean,
+  button: RefObject<HTMLButtonElement | null>,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const opener = button.current;
+    // Nothing behind the window takes the focus before it is gone.
+    return () => opener?.focus();
+  }, [open, button]);
+}
+
 export function DatabaseGames({
   selectBeforeOpen = false,
   heading,
   children,
   path,
   open,
+  openLine,
   card,
   saveCard,
   busy,
@@ -131,20 +147,13 @@ export function DatabaseGames({
 }: Props) {
   const [filtering, setFiltering] = useState(false);
   const filterButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!filtering) return;
-    const opener = filterButton.current;
-    // Nothing behind the window takes the focus before it is gone.
-    return () => opener?.focus();
-  }, [filtering]);
-  const [shown, setShown] = useState(basicColumns);
-  const visible = columns.filter(({ key }) => shown.includes(key));
-  const [columnMenu, setColumnMenu] = useState<MenuPoint>();
-  const chooser = useRef<HTMLButtonElement>(null);
-  function below(element: Element): MenuPoint {
-    const { left, bottom } = element.getBoundingClientRect();
-    return { x: left, y: bottom };
-  }
+  useReturnedFocus(filtering, filterButton);
+  const [preparing, setPreparing] = useState(false);
+  const [prepared, prepare] = useState<Prepared>();
+  const prepareButton = useRef<HTMLButtonElement>(null);
+  useReturnedFocus(preparing, prepareButton);
+  const columns = useGameColumns();
+  const { visible } = columns;
   const [picked, setPicked] = useState<{
     page: GamePage;
     selection: GameSelection;
@@ -352,6 +361,23 @@ export function DatabaseGames({
             <X aria-hidden="true" />
           </button>
         )}
+        <button
+          type="button"
+          ref={prepareButton}
+          className={trigger}
+          aria-haspopup="dialog"
+          aria-expanded={preparing}
+          title="Prepare against a player"
+          onClick={() => {
+            const [player, ...others] = query.extra.players;
+            if (player && others.length === 0 && player !== prepared?.player)
+              prepare({ player, side: "black" });
+            setPreparing(true);
+          }}
+        >
+          <Swords aria-hidden="true" />
+          Prepare
+        </button>
         {nameQuery ? (
           <input
             key={view}
@@ -411,53 +437,7 @@ export function DatabaseGames({
         )}
         {!nameQuery && (
           <>
-            <button
-              type="button"
-              ref={chooser}
-              className={trigger}
-              aria-label="Choose game columns"
-              title="Choose game columns"
-              aria-haspopup="menu"
-              aria-expanded={!!columnMenu}
-              onClick={(event) => setColumnMenu(below(event.currentTarget))}
-            >
-              <Columns3 aria-hidden="true" />
-            </button>
-            {columnMenu && (
-              <Menu
-                name="Game columns"
-                placement={{ point: columnMenu }}
-                entries={[
-                  {
-                    name: "#",
-                    checked: true,
-                    disabled: true,
-                    run: () => undefined,
-                  },
-                  ...columns.map(({ key, title }) => {
-                    const checked = shown.includes(key);
-                    return {
-                      name: title,
-                      checked,
-                      disabled: false,
-                      staysOpen: true,
-                      run: () =>
-                        setShown(
-                          checked
-                            ? shown.filter((other) => other !== key)
-                            : [...shown, key],
-                        ),
-                    };
-                  }),
-                ]}
-                onClose={(reason) => {
-                  setColumnMenu(undefined);
-                  // The heading under the cursor may be hidden by now.
-                  if (reason === "dismiss")
-                    chooser.current?.focus({ preventScroll: true });
-                }}
-              />
-            )}
+            <ColumnChooser columns={columns} />
             <button
               type="button"
               className={trigger}
@@ -520,6 +500,34 @@ export function DatabaseGames({
           onClose={() => setFiltering(false)}
         />
       )}
+      {preparing && (
+        <PreparePlayer
+          path={path}
+          query={query}
+          refresh={refresh}
+          prepared={prepared}
+          prepare={prepare}
+          showGames={(player, side) => {
+            const games = withoutNames(query);
+            const chosen =
+              side === "white"
+                ? { white_player: player }
+                : { black_player: player };
+            filter({ ...games, extra: { ...games.extra, ...chosen } });
+            setView("Games");
+            setPreparing(false);
+          }}
+          openGame={(number) => {
+            setPreparing(false);
+            open(number, firstPage, number, undefined);
+          }}
+          openLine={(line, bottomSide) => {
+            setPreparing(false);
+            openLine(line, bottomSide);
+          }}
+          onClose={() => setPreparing(false)}
+        />
+      )}
       {nameQuery ? (
         <DatabaseNames
           key={view}
@@ -557,25 +565,14 @@ export function DatabaseGames({
                 className={listTable}
                 aria-label="Collection games"
                 aria-busy={updating}
-                style={
-                  {
-                    "--column-change": `${(shown.length + (colors ? 1 : 0) - basicColumns.length) * 6}rem`,
-                  } as CSSProperties
-                }
+                style={columnRoom(visible.length + (colors ? 1 : 0))}
               >
-                <thead
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (event.clientX)
-                      setColumnMenu({ x: event.clientX, y: event.clientY });
-                    else if (event.target instanceof Element)
-                      setColumnMenu(below(event.target));
-                  }}
-                >
+                <thead onContextMenu={columns.openMenu}>
                   <tr>
                     {[numberHeading, ...visible].map((shownColumn) => {
-                      const { key, title, width, sort: column } = shownColumn;
+                      const { key, title, width } = shownColumn;
+                      const column =
+                        key === "number" ? "Number" : sortedColumns[key];
                       if (!column)
                         return (
                           <th key={key} scope="col" className={width}>

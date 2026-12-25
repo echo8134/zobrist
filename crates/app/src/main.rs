@@ -8,95 +8,13 @@ use std::{
     process::ExitCode,
 };
 
-use tauri::{
-    DragDropEvent, Manager as _, RunEvent, State, Window, WindowEvent,
-    async_runtime::spawn_blocking,
-};
+use tauri::{DragDropEvent, Manager as _, RunEvent, WindowEvent};
 use tauri_plugin_dialog::DialogExt as _;
+use zobrist_app::answer_requests;
 use zobrist_app::ipc::{
-    AccountConnection, CloudAccess, CloudState, DesktopRequest, Response, SessionRequest,
-    SharedGames, ZobristAccount, lock_profile, prepare_demo,
+    AccountConnection, CloudAccess, CloudState, SharedGames, ZobristAccount, lock_profile,
+    prepare_demo,
 };
-
-#[tauri::command]
-async fn answer(
-    request: DesktopRequest,
-    games: State<'_, SharedGames>,
-    window: Window,
-) -> Result<Response, String> {
-    let data_directory = |window: &Window| {
-        window
-            .path()
-            .app_local_data_dir()
-            .map_err(std::io::Error::other)
-    };
-    let write = games
-        .start_write(&request)
-        .map_err(|error| error.to_string())?;
-    let task = match request {
-        DesktopRequest::Editor(request) => {
-            return games
-                .answer(request)
-                .await
-                .map_err(|error| error.to_string());
-        }
-        DesktopRequest::Session(request) => {
-            let quitting = matches!(request, SessionRequest::QuitWithBoards { .. });
-            let on_error = |error: io::Error| {
-                if quitting {
-                    games.resume_writes();
-                }
-                error.to_string()
-            };
-            let directory = data_directory(&window).map_err(on_error)?;
-            let response = games
-                .answer_session(request, directory)
-                .await
-                .map_err(on_error)?;
-            if quitting {
-                window
-                    .destroy()
-                    .map_err(io::Error::other)
-                    .map_err(on_error)?;
-            }
-            return Ok(response);
-        }
-        DesktopRequest::Analysis(request) => {
-            let directory = data_directory(&window).map_err(|error| error.to_string())?;
-            return request
-                .answer(&games, directory)
-                .await
-                .map_err(|error| error.to_string());
-        }
-        DesktopRequest::Collection(request) => {
-            spawn_blocking(move || request.answer(&window, write.as_ref()))
-        }
-        DesktopRequest::Broadcast(request) => spawn_blocking(move || {
-            Ok(request.answer(
-                &window.state::<SharedGames>(),
-                &data_directory(&window)?,
-                write.as_ref(),
-            ))
-        }),
-        DesktopRequest::Databases(request) => {
-            spawn_blocking(move || request.answer(&window, write.as_ref()))
-        }
-        DesktopRequest::Account(request) => {
-            spawn_blocking(move || request.answer(&window, write.as_ref()))
-        }
-        DesktopRequest::Appearance(request) => {
-            spawn_blocking(move || request.answer(&data_directory(&window)?))
-        }
-        DesktopRequest::Cloud(request) => spawn_blocking(move || {
-            Ok(window
-                .state::<CloudState>()
-                .answer(request, &window.state::<SharedGames>()))
-        }),
-    };
-    task.await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
-}
 
 /// Reads Zobrist Cloud preview access. Standard input is touched only when the origin variable
 /// is set and the input is not a terminal. The code is never taken from the environment, which
@@ -186,7 +104,7 @@ fn main() -> tauri::Result<ExitCode> {
                 )));
             }
         })
-        .invoke_handler(tauri::generate_handler![answer]);
+        .invoke_handler(answer_requests());
     // The macOS Quit item normally terminates the process without asking its window to close.
     #[cfg(target_os = "macos")]
     let builder = builder

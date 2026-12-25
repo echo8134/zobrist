@@ -26,7 +26,7 @@ use zobrist_store::{
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Operation = fn(&Path, &mut DefaultHasher) -> Result<()>;
 
-const OPERATIONS: [(&str, Operation); 12] = [
+const OPERATIONS: [(&str, Operation); 13] = [
     ("open a database", open),
     ("open games", open_games),
     ("search positions", search_positions),
@@ -44,6 +44,15 @@ const OPERATIONS: [(&str, Operation); 12] = [
             ..GameQuery::default()
         };
         list(folder, answers, &query)
+    }),
+    ("sort by White, a late page", |folder, answers| {
+        let query = GameQuery {
+            sort: GameColumn::White,
+            ..GameQuery::default()
+        };
+        let list = collection(folder)?.query(&query, NonZeroUsize::new(1000))?;
+        add(answers, &list);
+        Ok(())
     }),
     ("filter by player", |folder, answers| {
         let query = GameQuery {
