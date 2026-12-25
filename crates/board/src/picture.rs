@@ -9,7 +9,7 @@ use zobrist_core::comment::{Evaluation, MoveReadings};
 use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
 use zobrist_core::game::{self, AnnotationSymbol, Game, MainLine, Move};
 use zobrist_core::openings::Opening;
-use zobrist_core::pgn;
+use zobrist_core::pgn::{self, Entry};
 
 use crate::drawing::BoardShapes;
 
@@ -104,6 +104,28 @@ wire_symbols! {
         Equal => "=", Unclear => "∞", WhiteSlight => "⩲", BlackSlight => "⩱",
         WhiteClear => "±", BlackClear => "∓", WhiteDecisive => "+-", BlackDecisive => "-+",
     }
+}
+
+/// Reads the first game of a text that the player pasted. A game that ends in damaged text comes
+/// with the sentence that tells what was kept.
+#[must_use]
+pub fn first_game(text: &str) -> Option<(Game, Option<String>)> {
+    let mut first = None;
+    pgn::read_games(text.as_bytes(), |entry| {
+        if first.is_none()
+            && let Entry::Game { game, problem, .. } = entry
+        {
+            first = Some((game, problem));
+        }
+    })
+    .ok()?;
+    let (game, problem) = first?;
+    let problem = problem.map(|problem| {
+        let moves = game.counts().main_line_moves;
+        let noun = if moves == 1 { "move" } else { "moves" };
+        format!("{}, {moves} {noun} kept", problem.reason)
+    });
+    Some((*game, problem))
 }
 
 /// Writes one game as PGN, including its final newline.
@@ -502,7 +524,6 @@ mod tests {
     use std::io;
 
     use serde_json::json;
-    use zobrist_core::pgn::{self, Entry};
 
     use super::*;
 
