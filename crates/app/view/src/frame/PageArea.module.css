@@ -33,7 +33,6 @@
   [data-section="Events"],
   [data-section="Engines"],
   [data-section="Feedback"],
-  [data-section="Assistant"],
   [data-section="User"],
   [data-section="Settings"]
 ) {
@@ -53,7 +52,6 @@
     [data-section="Opening repertoire"],
     [data-section="Tactics"],
     [data-section="Feedback"],
-    [data-section="Assistant"],
     [data-section="User"],
     [data-section="Settings"]
   )

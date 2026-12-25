@@ -1,0 +1,196 @@
+/* The player moves the window by its title. It starts below the row of menus that a board or a
+   page has, stays inside the frame, and keeps room for the question. */
+.assistant {
+  --width: min(380px, calc(100vw - 2 * var(--files-toolbar-gap)));
+  --highest: calc(2 * var(--top-bar-height) + var(--files-toolbar-gap));
+  position: fixed;
+  top: max(
+    var(--highest),
+    min(var(--from-top, var(--highest)), calc(100vh - 320px))
+  );
+  right: clamp(
+    var(--files-toolbar-gap),
+    var(--from-right, 0px),
+    calc(100vw - var(--width) - var(--files-toolbar-gap))
+  );
+  bottom: var(--files-toolbar-gap);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: var(--width);
+  overflow: hidden;
+  border: 1px solid var(--button-line-color);
+  border-radius: 12px;
+  background: var(--background-color);
+  box-shadow: var(--popover-shadow);
+  overflow-wrap: anywhere;
+}
+
+.assistant[hidden] {
+  display: none;
+}
+
+.assistant:focus {
+  outline: none;
+}
+
+.head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  padding: var(--user-row-padding);
+  border-bottom: 1px solid var(--list-line-color);
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.head button {
+  cursor: pointer;
+}
+
+.head > svg {
+  flex: none;
+  width: var(--entry-icon-size);
+  height: var(--entry-icon-size);
+  stroke-width: var(--entry-icon-stroke);
+  color: var(--analysis-accent);
+}
+
+.head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.conversation,
+.keys {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--list-gap-above);
+}
+
+.conversation ol {
+  display: grid;
+  gap: var(--list-gap-above);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exchange {
+  display: grid;
+  gap: var(--user-caption-gap);
+}
+
+.exchange p,
+.note,
+.refusal {
+  margin: 0;
+}
+
+.exchange .question {
+  justify-self: end;
+  max-width: 85%;
+  margin-bottom: var(--files-toolbar-gap);
+  padding: var(--user-row-padding);
+  border-radius: var(--entry-corner-radius);
+  background: var(--analysis-tint);
+  white-space: pre-wrap;
+}
+
+.answer {
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.model,
+.note {
+  color: var(--analysis-muted);
+}
+
+.refusal {
+  color: var(--refusal-color);
+}
+
+.assistant > .refusal {
+  flex: none;
+  padding: var(--files-toolbar-gap) var(--list-gap-above) 0;
+}
+
+.provider {
+  display: grid;
+  justify-items: start;
+  gap: var(--files-toolbar-gap);
+  margin-top: var(--list-gap-above);
+  padding-top: var(--list-gap-above);
+  border-top: 1px solid var(--list-line-color);
+}
+
+.provider h3 {
+  margin: 0;
+  font-size: var(--text-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.provider form {
+  display: grid;
+  gap: var(--files-toolbar-gap);
+  width: 100%;
+}
+
+.key,
+.send {
+  display: flex;
+  gap: var(--files-toolbar-gap);
+}
+
+.key input,
+.send select,
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+}
+
+.key input,
+.send select {
+  height: var(--button-height);
+  padding: var(--field-padding);
+}
+
+.composer {
+  display: grid;
+  flex: none;
+  gap: var(--files-toolbar-gap);
+  padding: var(--list-gap-above);
+  border-top: 1px solid var(--list-line-color);
+}
+
+.composer textarea {
+  width: 100%;
+  height: 5em;
+  padding: var(--user-row-padding);
+  resize: none;
+}
+
+.composer textarea::placeholder {
+  color: var(--analysis-muted);
+}
+
+.assistant button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.assistant :is(input, select, textarea, button):focus-visible {
+  outline: 2px solid var(--analysis-accent);
+  outline-offset: 1px;
+}

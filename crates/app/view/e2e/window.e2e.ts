@@ -359,7 +359,6 @@ describe("the window", () => {
     "My games",
     "Tactics",
     "Feedback",
-    "Assistant",
     "User",
     "Settings",
     "Files",
@@ -418,17 +417,6 @@ describe("the window", () => {
     await expect(feedbackMessage()).toBeFocused();
     nativeKey("paste");
   }
-
-  it("says on Assistant that it comes later and shows no form there", async () => {
-    await entry("Assistant").click();
-    await expect(heading()).toHaveText("Assistant");
-    await expect(browser.$("main:not([hidden])").$("p")).toHaveText(
-      "Assistant is coming later. To write feedback, choose Feedback just above it in the sidebar.",
-    );
-    await expect(feedbackMessage()).not.toExist();
-    await expect(entry("Assistant").$("svg.lucide-bot")).toBeDisplayed();
-    expect(await screenshot("assistant")).toEqual({ width: 1280, height: 800 });
-  });
 
   it("previews feedback on its own page with and without technical details and returns to it from User", async () => {
     await entry("Feedback").click();
@@ -547,9 +535,9 @@ describe("the window", () => {
     await expect(copyFeedback()).toBeDisabled();
   });
 
-  it("gives Feedback, Assistant and User the title row that Settings has", async () => {
+  it("gives Feedback and User the title row that Settings has", async () => {
     const rows = [];
-    for (const page of ["Settings", "Feedback", "Assistant", "User"]) {
+    for (const page of ["Settings", "Feedback", "User"]) {
       await entry(page).click();
       await expect(heading()).toHaveText(page);
       rows.push({
@@ -563,7 +551,6 @@ describe("the window", () => {
     expect(rows).toEqual([
       { page: "Settings", top: 0, height: 34 },
       { page: "Feedback", top: 0, height: 34 },
-      { page: "Assistant", top: 0, height: 34 },
       { page: "User", top: 0, height: 34 },
     ]);
   });

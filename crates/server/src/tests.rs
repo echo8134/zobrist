@@ -2,6 +2,7 @@ mod analyses;
 mod diagnostics;
 mod editor;
 mod feedback;
+mod mail;
 mod puzzles;
 mod reports;
 mod storage;
@@ -407,6 +408,11 @@ async fn only_the_index_and_built_assets_are_public() {
     fs::write(root.join("pieces/cburnett/wN.svg"), "knight").unwrap();
     fs::write(root.join("pieces/cburnett/other.svg"), "private").unwrap();
     fs::write(root.join("pieces/cburnett/LICENSE.txt"), "pieces").unwrap();
+    fs::create_dir(root.join("pieces/merida")).unwrap();
+    fs::write(root.join("pieces/merida/bQ.svg"), "queen").unwrap();
+    fs::write(root.join("pieces/merida/LICENSE.txt"), "merida").unwrap();
+    fs::create_dir(root.join("pieces/unknown")).unwrap();
+    fs::write(root.join("pieces/unknown/wN.svg"), "private").unwrap();
     fs::write(root.join("assets/inter-license.txt"), "font").unwrap();
     fs::write(root.join("assets/stockfish-license.txt"), "engine").unwrap();
     fs::write(root.join("assets/stockfish-19.wasm"), "wasm").unwrap();
@@ -426,6 +432,12 @@ async fn only_the_index_and_built_assets_are_public() {
         (
             "/pieces/cburnett/LICENSE.txt",
             "pieces",
+            "text/plain; charset=utf-8",
+        ),
+        ("/pieces/merida/bQ.svg", "queen", "image/svg+xml"),
+        (
+            "/pieces/merida/LICENSE.txt",
+            "merida",
             "text/plain; charset=utf-8",
         ),
         (
@@ -455,6 +467,7 @@ async fn only_the_index_and_built_assets_are_public() {
         "/assets/private.json",
         "/assets/private.txt",
         "/pieces/cburnett/other.svg",
+        "/pieces/unknown/wN.svg",
         "/assets/../hidden.js",
         "/assets/%2e%2e%2fhidden.js",
         "/assets/..%5chidden.js",

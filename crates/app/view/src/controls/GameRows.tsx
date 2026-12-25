@@ -96,17 +96,17 @@ export type GameAction = (typeof gameActions)[number][0];
 /** What a menu offers for the selected games, or for a single game outside the selection. */
 export function gameEntries({
   selected,
-  insert,
+  boards = [],
   act,
   copy,
 }: {
   selected: boolean;
-  insert?: MenuAction | Submenu | undefined;
+  boards?: (MenuAction | Submenu)[] | undefined;
   act?: (action: GameAction) => void;
   copy?: () => void;
 }): (MenuAction | Submenu)[] {
   return [
-    ...(insert ? [insert] : []),
+    ...boards,
     ...(act
       ? gameActions.map(([action, one, several]) => ({
           name: selected ? several : one,
@@ -153,8 +153,8 @@ type Props = {
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
         act?: (number: number, action: GameAction) => void;
-        /** The entry that puts a game on an open board. */
-        insert?: (number: number) => MenuAction | Submenu | undefined;
+        /** The entries that insert or cite a game on an open board. */
+        boards?: (number: number) => (MenuAction | Submenu)[];
         /** More entries for the menu of a game. */
         group?: ((number: number) => MenuGroup) | undefined;
         showPreview?: () => void;
@@ -176,7 +176,7 @@ export function GameLine({
         select: (event: Modifiers) => void;
         copy?: () => void;
         act?: (action: GameAction) => void;
-        insert?: MenuAction | Submenu | undefined;
+        boards?: (MenuAction | Submenu)[] | undefined;
         group?: MenuGroup | undefined;
         preview?: () => void;
       }
@@ -315,7 +315,7 @@ export function GameRows({
                   ...(browse.act && {
                     act: (action) => browse.act?.(row.number, action),
                   }),
-                  insert: browse.insert?.(row.number),
+                  boards: browse.boards?.(row.number),
                   group: browse.group?.(row.number),
                   preview: () => {
                     browse.select(selectGames(rows, selection, row.number, {}));
