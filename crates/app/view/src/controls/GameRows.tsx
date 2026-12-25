@@ -1,11 +1,4 @@
-import {
-  type ReactNode,
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { CloseTile } from "../component";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { GameRow } from "../generated/GameRow";
 import { Menu, type MenuAction, type MenuGroup, type MenuPoint } from "./Menu";
 
@@ -183,7 +176,6 @@ export function GameLine({
     point: MenuPoint;
     trigger: HTMLElement;
   }>();
-  const closeTile = useContext(CloseTile);
   const Element = button ? "button" : "tr";
   return (
     <>
@@ -246,12 +238,6 @@ export function GameLine({
             },
             ...(row ? gameEntries(row) : []),
             ...(row?.group ? [row.group] : []),
-            ...(closeTile
-              ? [
-                  { separator: "tile" },
-                  { name: "Close tile", disabled: false, run: closeTile },
-                ]
-              : []),
           ]}
           onClose={(reason) => {
             setMenu(undefined);

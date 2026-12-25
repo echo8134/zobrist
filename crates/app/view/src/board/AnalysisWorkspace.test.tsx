@@ -647,7 +647,7 @@ test("the browser gets no control that it cannot serve", () => {
     "Delete variation",
     "Delete the rest",
   ]);
-  expect(given(Board)).toMatchObject({ menuWithoutTile: true });
+  expect(given(Board)).toMatchObject({ offersMenu: true });
   expect(given(Board).onAppearance).toBeUndefined();
   expect(given(NotationFace)).toMatchObject({ variationMenuOnly: true });
   expect(given(AnnotationPanel)).toMatchObject({ commentOnly: true });
