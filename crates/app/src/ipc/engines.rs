@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(not(test))]
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 use ts_rs::TS;
+use zobrist_board::{Comfortable, EngineOption};
 use zobrist_engine::{Identity, Share};
 
 use super::assistant::without_path;
@@ -84,20 +85,6 @@ pub struct EngineEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     settings: Option<Vec<EngineOption>>,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-struct EngineOption {
-    name: String,
-    kind: String,
-    value: String,
-    initial: String,
-    min: Option<i32>,
-    max: Option<i32>,
-    /// The largest number of threads or megabytes that this computer carries well.
-    comfortable: Option<i32>,
-    choices: Vec<String>,
-    managed: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -234,6 +221,11 @@ pub(super) fn setup(directory: &Path) -> io::Result<Vec<EngineSetup>> {
 }
 
 type Overrides = BTreeMap<String, String>;
+
+/// Whether an engine is there to start without a choice of the player.
+pub(super) fn has_default(directory: &Path) -> io::Result<bool> {
+    Ok(read(directory)?.iter().any(|entry| entry.is_default))
+}
 
 /// Read the chosen or default program and its overrides together only when starting an analysis.
 pub(super) fn program_to_start(
@@ -500,40 +492,13 @@ fn settings(
     let values = requested
         .or_else(|| catalog.remove(path))
         .unwrap_or_default();
-    let mut overrides = Overrides::new();
-    let mut settings = Vec::new();
     let computer = this_computer();
-    for mut option in options {
-        let comfortable = match option.name.to_ascii_lowercase().as_str() {
-            "threads" => Some(computer.processors),
-            "hash" => Some(computer.memory),
-            _ => None,
-        };
-        if let Some(value) = option.suggested(computer.share) {
-            option.initial = value;
-        }
-        let value = values
-            .iter()
-            .find(|(name, _)| option.name.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value)
-            .filter(|value| option.accepts(value))
-            .unwrap_or(&option.initial)
-            .clone();
-        if value != option.initial {
-            overrides.insert(option.name.clone(), value.clone());
-        }
-        settings.push(EngineOption {
-            name: option.name,
-            kind: option.kind,
-            value,
-            initial: option.initial,
-            min: option.min,
-            max: option.max,
-            comfortable,
-            choices: option.choices,
-            managed: option.managed,
-        });
-    }
+    let comfortable = Comfortable {
+        threads: computer.processors,
+        hash: computer.memory,
+    };
+    let (settings, overrides) =
+        EngineOption::with_values(options, &values, Some(computer.share), comfortable);
     if saving {
         if overrides.is_empty() {
             catalog.remove(path);

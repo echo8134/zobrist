@@ -39,6 +39,12 @@ While the engine runs, you can do more with its lines.
 | give the engine more threads or memory | click the gear above the lines, and start the engine again after you save |
 | use another engine | click the small arrow beside the chip icon and choose it |
 
+### See how good a move is before you play it
+
+Pick up a piece. Your default engine puts a frame inside each square that the piece can go to, from dark green for the best move to red for a blunder. A move of your opening repertoire has a violet frame, which also shows when you only point at the piece.
+
+You can turn both off in **Settings**, on the page **Board appearance**, under **Live analysis** and **Opening repertoire**.
+
 ## 3. Analyse a whole game
 
 1. Open the game and choose **Analyse this game…** in the menu **Analysis**.

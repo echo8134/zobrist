@@ -52,6 +52,7 @@ vi.mock("../ipc", () => ({
     type: "RestoreBoards",
     boards: [],
     selected: null,
+    link: null,
   }),
   prepareToClose: vi.fn(),
   finishRequests: vi.fn(),
@@ -403,6 +404,57 @@ test("native drops leave an active import dialog in place", async () => {
     expect(stillHere()).toBe(true);
     open = true;
     expect(stillHere()).toBe(false);
+    for (const dispose of cleanup) dispose?.();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("games from links open one after another, in the order of the links", async () => {
+  const events = new EventTarget();
+  vi.stubGlobal("window", events);
+  vi.stubGlobal("HTMLElement", class {});
+  vi.stubGlobal("document", { body: { inert: false } });
+  const links: string[] = [];
+  const downloads: { link: string; refuse: (reason: string) => void }[] = [];
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const send = async (link: string) => {
+    links.push(link);
+    events.dispatchEvent(new Event("zobrist-game-link"));
+    await settle();
+  };
+  const requested = () => downloads.map(({ link }) => link);
+  ask.mockImplementation((request: { type: string; link: string }) => {
+    if (request.type === "TakeGameLink")
+      return Promise.resolve({ link: links.shift() ?? null });
+    if (request.type !== "OpenGameLink")
+      return Promise.resolve({
+        type: "RestoreBoards",
+        boards: [],
+        selected: null,
+      });
+    return new Promise((resolve) =>
+      downloads.push({
+        link: request.link,
+        refuse: (reason) => resolve({ answer: { type: "Refused", reason } }),
+      }),
+    );
+  });
+  effects.length = 0;
+  try {
+    renderToStaticMarkup(createElement(Frame));
+    const cleanup = effects.map((effect) => effect());
+    await settle();
+    await send("first");
+    await send("second");
+    expect(requested()).toEqual(["first"]);
+    downloads[0]?.refuse("No such game.");
+    await settle();
+    expect(requested()).toEqual(["first", "second"]);
+    downloads[1]?.refuse("No such game.");
+    await settle();
+    await send("third");
+    expect(requested()).toEqual(["first", "second", "third"]);
     for (const dispose of cleanup) dispose?.();
   } finally {
     vi.unstubAllGlobals();

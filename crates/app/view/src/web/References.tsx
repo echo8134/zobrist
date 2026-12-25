@@ -4,7 +4,7 @@ import {
   ChevronRight,
   NotebookPen,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ReadOnlyBoard } from "../board/Board";
 import {
@@ -14,6 +14,7 @@ import {
   moveSteps,
   PlayerBoard,
 } from "../board/PlayerBoard";
+import { RecordActivity } from "../controls/activityEvents";
 import {
   CloudCatalog,
   CloudCredit,
@@ -102,6 +103,8 @@ export function References({
   const query = JSON.stringify([source, page, target]);
   const matches = found?.query === query ? found.matches : undefined;
   const answered = matches !== undefined;
+  const record = use(RecordActivity);
+  const recorded = useRef<Props["search"]>(undefined);
   useEffect(() => {
     if (!shown || !source || !target || answered) return;
     const controller = new AbortController();
@@ -109,7 +112,17 @@ export function References({
     setError("");
     api.position(source, page, target, signal).then(
       (result) => {
-        if (!signal.aborted) setFound({ query, matches: result });
+        if (signal.aborted) return;
+        setFound({ query, matches: result });
+        // Only the search that the player started. One entry for each position after it would show
+        // when somebody moves.
+        if (recorded.current === search) return;
+        recorded.current = search;
+        record({
+          kind: "searched",
+          place: "position",
+          found: result.total > 0,
+        });
       },
       (error) => {
         if (signal.aborted) return;
@@ -120,7 +133,18 @@ export function References({
       },
     );
     return () => controller.abort();
-  }, [api, source, page, target, query, retry, shown, answered, search]);
+  }, [
+    api,
+    source,
+    page,
+    target,
+    query,
+    retry,
+    shown,
+    answered,
+    search,
+    record,
+  ]);
   // Going back to the matches or asking for another game leaves this request behind, so a late
   // answer never replaces what the player chose since.
   useEffect(() => {
@@ -321,7 +345,10 @@ export function References({
             <button
               type="button"
               className="primary"
-              onClick={() => analyze(opened.game, opened.ply)}
+              onClick={() => {
+                record({ kind: "clicked", button: "analyse-game" });
+                analyze(opened.game, opened.ply);
+              }}
             >
               <NotebookPen /> Analyse game
             </button>

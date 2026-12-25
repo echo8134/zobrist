@@ -10,6 +10,7 @@ use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
 use zobrist_core::game::{self, AnnotationSymbol, Game, MainLine, Move};
 use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::puzzle;
 
 use crate::drawing::BoardShapes;
 
@@ -106,16 +107,28 @@ wire_symbols! {
     }
 }
 
-/// Reads the first game of a text that the player pasted. A game that ends in damaged text comes
-/// with the sentence that tells what was kept.
+/// The first game of a text that the player pasted.
+pub struct PastedGame {
+    /// The game with the moves before its first problem.
+    pub game: Game,
+    /// What was kept of a game that ends in damaged text.
+    pub problem: Option<String>,
+    /// How many games the text holds after this one.
+    pub further: usize,
+}
+
+/// Reads the first game of a text that the player pasted and counts the games after it.
 #[must_use]
-pub fn first_game(text: &str) -> Option<(Game, Option<String>)> {
+pub fn first_game(text: &str) -> Option<PastedGame> {
     let mut first = None;
+    let mut further = 0;
     pgn::read_games(text.as_bytes(), |entry| {
-        if first.is_none()
-            && let Entry::Game { game, problem, .. } = entry
-        {
-            first = Some((game, problem));
+        if let Entry::Game { game, problem, .. } = entry {
+            if first.is_none() {
+                first = Some((game, problem));
+            } else {
+                further += 1;
+            }
         }
     })
     .ok()?;
@@ -125,7 +138,11 @@ pub fn first_game(text: &str) -> Option<(Game, Option<String>)> {
         let noun = if moves == 1 { "move" } else { "moves" };
         format!("{}, {moves} {noun} kept", problem.reason)
     });
-    Some((*game, problem))
+    Some(PastedGame {
+        game: *game,
+        problem,
+        further,
+    })
 }
 
 /// Writes one game as PGN, including its final newline.
@@ -279,9 +296,11 @@ impl MoveSquares {
 /// A move that the player can make on the board.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 pub struct LegalMove {
+    /// Where the piece starts and lands.
     #[serde(flatten)]
-    squares: MoveSquares,
-    promotion: bool,
+    pub squares: MoveSquares,
+    /// Whether the player has to choose a piece.
+    pub promotion: bool,
 }
 
 impl LegalMove {
@@ -304,6 +323,18 @@ impl LegalMove {
                 })
             })
             .collect()
+    }
+}
+
+impl From<puzzle::LegalMove> for LegalMove {
+    fn from(legal: puzzle::LegalMove) -> Self {
+        Self {
+            squares: MoveSquares {
+                from: legal.from,
+                to: legal.to,
+            },
+            promotion: legal.promotion,
+        }
     }
 }
 

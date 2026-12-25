@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   AnalysisTile,
+  Answered,
   BesideEngine,
   BoardIdentity,
   FaceIdentity,
@@ -62,18 +63,30 @@ const engine = {
   is_default: true,
 };
 
-function stoppedTile(entries: (typeof engine)[] | undefined, error = "") {
+function stoppedTile(
+  entries: (typeof engine)[] | undefined,
+  error = "",
+  answered = (_: string) => true,
+) {
   vi.mocked(useSyncExternalStore).mockReturnValueOnce({ entries, error });
+  const tile = createElement(EngineAnalysis, {
+    game: 7,
+    origin: { revision: 10, place: [] },
+    draw: vi.fn(),
+    inCheck: false,
+    focused: false,
+  });
   return renderToStaticMarkup(
-    createElement(EngineAnalysis, {
-      game: 7,
-      origin: { revision: 10, place: [] },
-      draw: vi.fn(),
-      inCheck: false,
-      focused: false,
-    }),
+    createElement(Answered, { value: answered }, tile),
   );
 }
+
+test("the tile of the web app has no cloud engine", () => {
+  const lichess = 'aria-label="Show Lichess line"';
+  expect(stoppedTile([engine])).toContain(lichess);
+  const web = stoppedTile([engine], "", (type) => type === "Analysis");
+  expect(web).not.toContain(lichess);
+});
 
 test("a download leaves analysis available on the board and toolbar", () => {
   const state = {
