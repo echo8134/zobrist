@@ -474,7 +474,6 @@ mod tests {
         "SetStartPosition",
         "OpenPgnText",
         "OpenGameLink",
-        "TakeGameLink",
         "OpenDatabaseGame",
         "AddDatabaseVariation",
         "InsertGame",
