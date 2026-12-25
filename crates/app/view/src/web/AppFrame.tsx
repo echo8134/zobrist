@@ -7,6 +7,7 @@ import styles from "./AppFrame.module.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
+import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
 import { takeSentGame } from "./sentGame";
@@ -57,12 +58,18 @@ export default function AppFrame({
       const refused = sent && (await openSent(sent));
       if (left) return;
       if (refused) setProblem(refused);
-      stop = answerWhileSignedIn({
+      const engine = engineAnswers(games);
+      const leave = answerWhileSignedIn({
         ...start,
         ...games.answers,
+        ...engine.answers,
         ...filesAnswers(api, account),
         ...answers,
       });
+      stop = () => {
+        leave();
+        engine.stop();
+      };
       setReady(true);
     }
     begin().catch(() =>
