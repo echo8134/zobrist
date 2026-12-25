@@ -85,6 +85,16 @@ test("a pasted game is a copy that has nothing to save before its first change",
   expect(none.opened).toBeNull();
 });
 
+test("a very large text is refused before anything reads it", async () => {
+  const { games, ask } = await setUp();
+  const text = `1. e4 *${" ".repeat(4_999_993)}`;
+  expect((await ask({ type: "OpenPgnText", text })).opened?.game).toBe(1);
+  await expect(ask({ type: "OpenPgnText", text: `${text} ` })).rejects.toBe(
+    "This text is too large. Zobrist in the browser opens up to 5 MB at once.",
+  );
+  expect(games.numbers()).toEqual([1]);
+});
+
 test("a saved game counts as changed until the server holds its text", async () => {
   const { games, ask } = await setUp();
   const { game, picture } = games.open({
