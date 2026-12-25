@@ -148,6 +148,8 @@ export function activityLog(api: Client, account: string) {
         }
         const stored = next && (await api.answerActivity(next));
         if (changes !== change) return;
+        // Another tab can have said no to everything since.
+        if (part === "topics" && unstored() === "log") return tryAgain();
         keep(undefined);
         show(stored);
       } catch (error) {
@@ -210,10 +212,15 @@ export function activityLog(api: Client, account: string) {
     change(next: ActivityAnswer) {
       changes += 1;
       const change = changes;
+      const topicsOnly =
+        next.log === "yes" &&
+        answer?.log === "yes" &&
+        next.topics !== answer.topics;
       const part =
-        next.log === "no"
+        // Another tab can wait to store a no that this one does not show yet.
+        next.log === "no" || (topicsOnly && unstored() === "log")
           ? "log"
-          : answer?.log === "yes" && answer.topics && !next.topics && "topics";
+          : topicsOnly && !next.topics && "topics";
       if (part) {
         // Kept before the request, so that a closed page cannot lose it.
         keep(part);

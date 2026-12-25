@@ -285,6 +285,45 @@ test("a second tab records nothing while the no of the first one is on its way",
   expect(batches()).toEqual([]);
 });
 
+test("a second tab that changes only the topics keeps the no that the first one could not store", async () => {
+  for (const [before, after] of [
+    [yes, topicsOff],
+    [topicsOff, yes],
+  ] as const) {
+    stored = before;
+    const first = await opened();
+    const second = await opened();
+    stuck = true;
+    await first.change(no);
+    await second.change(after);
+    expect([second.current(), second.unsaved()]).toEqual([no, true]);
+    stuck = false;
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect([stored, second.current(), second.unsaved()]).toEqual([
+      no,
+      no,
+      false,
+    ]);
+    first.close();
+    second.close();
+  }
+});
+
+test("a no from a second tab stays while the first one takes the topics back", async () => {
+  const first = await opened();
+  const second = await opened();
+  request.mockImplementationOnce(async () => {
+    stuck = true;
+    await second.change(no);
+    second.close();
+    stuck = false;
+    return Response.json(yes);
+  });
+  await first.change(topicsOff);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect([stored, first.current(), first.unsaved()]).toEqual([no, no, false]);
+});
+
 test("without storage a no still holds until the page is closed", async () => {
   vi.stubGlobal("window", {});
   const log = await opened();
