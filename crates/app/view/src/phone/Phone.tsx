@@ -91,16 +91,16 @@ function usePages() {
   };
 }
 
-/** Whether another game on the board would delete what the player entered there. */
-export const wouldLose = (
-  { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
-  identity: object,
-) => (unsaved && notation.length > 0) || hasDraft(identity, true);
-
 /** Whether the board has no game yet. A saved game stays one without its moves. */
 export const isUntouched = (
   picture: Pick<GamePicture, "file" | "databaseNumber" | "notation">,
 ) => picture.notation.length === 0 && !savesInPlace(picture);
+
+/** Whether another game on the board would delete what the player entered there. */
+export const wouldLose = (
+  picture: Parameters<typeof isUntouched>[0] & Pick<GamePicture, "unsaved">,
+  identity: object,
+) => (picture.unsaved && !isUntouched(picture)) || hasDraft(identity, true);
 
 /** What the player can put under the board. */
 const belowBoard = ["Notation", "Position search"] as const;
