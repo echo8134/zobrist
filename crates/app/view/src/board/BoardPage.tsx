@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import {
   type ReactNode,
+  use,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,7 @@ import {
 } from "react";
 import {
   type AnalysisControl,
+  Answered,
   type App,
   type Component,
   type DatabaseControls,
@@ -47,6 +49,7 @@ import { GameDataForm } from "./GameDataForm";
 import { GuessMoves } from "./GuessMoves";
 import { MiniSelection } from "./MiniSelection";
 import { placeToAskFor } from "./moveNavigation";
+import { PastedGames } from "./PastedGames";
 import { GameNavigation } from "./PlayerBoard";
 import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
@@ -153,6 +156,7 @@ export function BoardPage({
   focused: boolean;
 }) {
   const { change, now, app } = boards;
+  const answered = use(Answered);
   const { panel, picture } = tab;
   const guessing = panel?.type === "guess" ? panel.training : undefined;
   const { game, onMove, onShapes } = useMemo(() => {
@@ -542,6 +546,15 @@ export function BoardPage({
             {tab.gameData === "closed" && saveMessage}
             {openingMessage}
             {liveMessage}
+            {tab.pasted && (
+              <PastedGames
+                tab={tab}
+                pasted={tab.pasted}
+                savesDatabases={answered("ImportPgnText")}
+                change={change}
+                app={app}
+              />
+            )}
             {tab.opponent && (
               <EnginePlayBar
                 tab={tab}

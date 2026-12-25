@@ -467,7 +467,11 @@ change: PositionChange | null, } | { "type": "OpenPgnText",
 /**
  * Absent when the text contains no game.
  */
-opened: OpenedGame | null, } | { "type": "OpenGameLink", 
+opened: OpenedGame | null, 
+/**
+ * How many games the text holds after the opened one.
+ */
+further: number, } | { "type": "OpenGameLink", 
 /**
  * The outcome of the fetch.
  */
@@ -707,7 +711,7 @@ entries: Array<DatabaseEntry>,
 /**
  * The verified number of games, or none while an earlier format is being converted.
  */
-games: number | null, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
+games: number | null, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportPgnText" } & DatabaseImport | { "type": "ImportChessBase", 
 /**
  * The registered collections after the import.
  */

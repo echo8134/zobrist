@@ -97,8 +97,8 @@ use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, GameBuilder};
 
 use zobrist_board::{
-    BoardShapes, CurrentPlace, EditorPicture, LegalMove, MoveSquares, NotationMove, Side, Tag,
-    comment_texts, first_game, pgn_text, square, start_position,
+    BoardShapes, CurrentPlace, EditorPicture, LegalMove, MoveSquares, NotationMove, PastedGame,
+    Side, Tag, comment_texts, first_game, pgn_text, square, start_position,
 };
 pub use zobrist_board::{
     EditableTag, GameResult, MoveAction, MoveEdit, MoveSymbol, PositionDraft, PositionFields,
@@ -778,6 +778,8 @@ pub enum Response {
     OpenPgnText {
         /// Absent when the text contains no game.
         opened: Option<OpenedGame>,
+        /// How many games the text holds after the opened one.
+        further: usize,
     },
     /// The fetched game or the reason it could not be opened.
     OpenGameLink {
@@ -1070,6 +1072,8 @@ pub enum Response {
     },
     /// The published and registered PGN import.
     ImportDatabase(DatabaseImport),
+    /// The published and registered games of a pasted text.
+    ImportPgnText(DatabaseImport),
     /// A verified CBH or 2CBH import and its audit report.
     ImportChessBase {
         /// The registered collections after the import.
@@ -1333,15 +1337,29 @@ impl Games {
         number
     }
 
-    fn open_pgn(&mut self, text: &str) -> Option<OpenedGame> {
-        let (game, problem) = first_game(text)?;
+    fn open_pgn_text(&mut self, text: &str) -> Response {
+        let (opened, further) = self.open_pgn(text);
+        Response::OpenPgnText { opened, further }
+    }
+
+    /// Opens the first game of the text and counts the games after it.
+    fn open_pgn(&mut self, text: &str) -> (Option<OpenedGame>, usize) {
+        let Some(PastedGame {
+            game,
+            problem,
+            further,
+        }) = first_game(text)
+        else {
+            return (None, 0);
+        };
         let source = GameSource::copy_of(&game);
         let (game, picture) = self.open(game, source);
-        Some(OpenedGame {
+        let opened = OpenedGame {
             game,
             picture,
             problem,
-        })
+        };
+        (Some(opened), further)
     }
 
     fn edit_move(&mut self, edit: MoveEdit) -> Option<GamePicture> {
@@ -1426,9 +1444,7 @@ impl Games {
                 draft: input.describe(),
             },
             Request::SetStartPosition { game, fen } => self.set_start_position(game, fen),
-            Request::OpenPgnText { text } => Response::OpenPgnText {
-                opened: self.open_pgn(&text),
-            },
+            Request::OpenPgnText { text } => self.open_pgn_text(&text),
             Request::OpenGameLink { link } => return open_game_link(link),
             Request::OpenDatabaseGame(target) => return target.open(),
             Request::AddDatabaseVariation(line) => return line.insert(self),
