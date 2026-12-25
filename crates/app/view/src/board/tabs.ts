@@ -27,11 +27,14 @@ export function tagValue(picture: GamePicture, name: EditableTag) {
   return picture.tags.find((tag) => tag.name === name)?.value ?? "";
 }
 
+/** The name of a game until it has both players. */
+export const unnamedGame = "New game";
+
 /** The names of the two players as soon as the game has both. */
 export function tabName(picture: GamePicture) {
   const white = tagValue(picture, "White");
   const black = tagValue(picture, "Black");
-  return white !== "" && black !== "" ? `${white} - ${black}` : "New game";
+  return white !== "" && black !== "" ? `${white} - ${black}` : unnamedGame;
 }
 
 /** Why Rust did not save a game. */
@@ -50,6 +53,25 @@ export type RecentGame = {
   name: string;
   target: Extract<Request, { type: "OpenGame" | "OpenDatabaseGame" }>;
 };
+
+/** A pasted text whose first game is on the board, until its games are saved or dismissed. */
+export type PastedText = {
+  /** All games of the text, also the one on the board. */
+  games: number;
+  /** How many of them are in the account already. Only the web app saves them one by one. */
+  saved?: number;
+} & (
+  | { kind: "Offered"; text: string; problem?: string }
+  | { kind: "Saving"; stop?: () => void }
+  | { kind: "Saved"; path: string; problem: string | null }
+);
+
+/** What a board keeps of the text that it was opened from. */
+export function pastedText(text: string, further: number) {
+  return further > 0
+    ? ({ kind: "Offered", text, games: further + 1 } as const)
+    : undefined;
+}
 
 export type Tab = {
   /** The sample game of the guided tour, which a restart must not bring back. */
@@ -71,6 +93,7 @@ export type Tab = {
   /** The engine that this board plays against. */
   opponent?: Opponent | undefined;
   openingProblem?: string | null | undefined;
+  pasted?: PastedText | undefined;
   gameData: "closed" | "open" | "openToSave";
   /** The last save, when it was refused and the game has not changed since. */
   refusedSave?: SaveRefusal;
@@ -201,6 +224,7 @@ export type Change =
       replace?: number;
       fromDocument?: string;
       openingProblem?: string | null;
+      pasted?: PastedText | undefined;
       bottomSide?: Side;
       opponent?: Opponent;
     }
@@ -223,6 +247,7 @@ export type Change =
   | { type: "separate"; key: TabKey }
   | { type: "resizePair"; key: TabKey; share: number }
   | { type: "turnBoard"; game: number }
+  | { type: "setPasted"; game: number; pasted: PastedText | undefined }
   | { type: "setRepertoireHints"; game: number; shown: boolean }
   | { type: "setGameData"; game: number; gameData: Tab["gameData"] }
   | {
@@ -745,6 +770,7 @@ function withChange(shown: Shown, change: Change): Shown {
           bottomSide: change.opponent.side,
         }),
         openingProblem: change.openingProblem,
+        pasted: change.pasted,
         sequence: change.sequence,
         sourceView:
           change.target && "document" in change.target
@@ -899,6 +925,11 @@ function withChange(shown: Shown, change: Change): Shown {
       return withChangedTab(shown, change.game, (tab) => ({
         ...tab,
         bottomSide: tab.bottomSide === "white" ? "black" : "white",
+      }));
+    case "setPasted":
+      return withChangedTab(shown, change.game, (tab) => ({
+        ...tab,
+        pasted: change.pasted,
       }));
     case "setRepertoireHints":
       return withChangedTab(shown, change.game, (tab) => ({
@@ -1256,7 +1287,9 @@ export type SaveTool =
   | "ConfirmDatabase";
 
 /** Whether the game has a place in a PGN file or a database, which Save writes again. */
-export function savesInPlace(picture: GamePicture) {
+export function savesInPlace(
+  picture: Pick<GamePicture, "file" | "databaseNumber">,
+) {
   return picture.file !== null || picture.databaseNumber !== undefined;
 }
 

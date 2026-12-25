@@ -2,13 +2,25 @@ import { useEffect, useState } from "react";
 import { searchText } from "../controls/searchText";
 import { Accounts, clock } from "./Accounts";
 import { type Client, type Destination, type Feedback, message } from "./api";
+import { Errors } from "./Errors";
 import { Log } from "./Log";
+import { Overview } from "./Overview";
+import { Server } from "./Server";
 
-const parts = ["Sign-ups", "Accounts", "Feedback", "Log", "Email"] as const;
+const parts = [
+  "Overview",
+  "Sign-ups",
+  "Accounts",
+  "Feedback",
+  "Log",
+  "Email",
+  "Errors",
+  "Server",
+] as const;
 
 /** Everything that only administrators see. The server refuses these requests to anyone else. */
 export function Administration({ api }: { api: Client }) {
-  const [part, setPart] = useState<(typeof parts)[number]>("Sign-ups");
+  const [part, setPart] = useState<(typeof parts)[number]>("Overview");
   return (
     <>
       <nav className="parts" aria-label="Administration">
@@ -24,12 +36,15 @@ export function Administration({ api }: { api: Client }) {
           </button>
         ))}
       </nav>
+      {part === "Overview" && <Overview api={api} open={setPart} />}
       {(part === "Sign-ups" || part === "Accounts") && (
         <Accounts key={part} api={api} signUps={part === "Sign-ups"} />
       )}
       {part === "Feedback" && <Inbox api={api} />}
       {part === "Log" && <Log api={api} />}
       {part === "Email" && <Emails api={api} />}
+      {part === "Errors" && <Errors api={api} />}
+      {part === "Server" && <Server api={api} />}
     </>
   );
 }

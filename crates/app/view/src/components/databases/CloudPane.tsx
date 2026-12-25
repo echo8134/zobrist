@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  Answered,
   type App,
   BoardIdentity,
   FaceIdentity,
@@ -60,11 +61,12 @@ function openSignIn(app: App) {
 function reconnection(refused: CloudRefusal, app: App): Action | undefined {
   switch (refused) {
     case "Unavailable":
-    case "SignInUnused":
     case "Blocked":
       return undefined;
     case "SignedOut":
       return { name: "Sign in", run: () => openSignIn(app) };
+    case "SecondStep":
+      return { name: "Continue", run: () => openSignIn(app) };
     case "Waiting":
       return { name: "Check again", run: cloudSession.connect };
     case "Expired":
@@ -125,6 +127,7 @@ function useCloudSearch<Marker extends HTMLElement>(
 
 export function CloudPane({ game, app }: { game: Game; app: App }) {
   const board = use(BoardIdentity);
+  const compares = use(Answered)("CompareDatabasePosition");
   const view = positionSearch(use(FaceIdentity));
   const session = useSyncExternalStore(
     cloudSession.subscribe,
@@ -221,7 +224,7 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
               <ChevronLeft size={15} aria-hidden="true" />
               <span>Compare</span>
             </button>
-          ) : (
+          ) : compares ? (
             <button
               type="button"
               aria-label="Compare databases in this tile"
@@ -234,7 +237,7 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
               <Columns2 size={15} aria-hidden="true" />
               <span>Compare</span>
             </button>
-          )}
+          ) : null}
         </div>
       </div>
       {linkFailed && (
@@ -242,15 +245,16 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
           Could not open the browser.
         </p>
       )}
-      {session.type === "Refused" && session.refusal === "SignedOut" ? (
+      {session.type === "Refused" &&
+      (session.refusal === "SignedOut" || session.refusal === "SecondStep") ? (
         <div className={signIn} role="status">
-          <span>{cloudMessages.SignedOut}</span>
+          <span>{cloudMessages[session.refusal]}</span>
           <button
             type="button"
             className="actionButton"
             onClick={() => openSignIn(app)}
           >
-            Sign in
+            {session.refusal === "SignedOut" ? "Sign in" : "Continue"}
           </button>
         </div>
       ) : session.type === "Refused" ? (

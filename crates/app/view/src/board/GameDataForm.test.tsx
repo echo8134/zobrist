@@ -34,3 +34,15 @@ test("the save form offers a PGN file only where one can be picked", () => {
   const web = <Answered value={() => false}>{form}</Answered>;
   expect(buttons(renderToStaticMarkup(web))).toEqual(["Cancel", "Save"]);
 });
+
+test("the save form names a file only where one can be picked, and a new analysis elsewhere", () => {
+  const app = renderToStaticMarkup(form);
+  expect(app).toContain("Append game to");
+  expect(app).not.toContain("New analysis");
+  const web = renderToStaticMarkup(
+    <Answered value={() => false}>{form}</Answered>,
+  );
+  expect(web).toContain("New analysis");
+  expect(web).not.toContain("Append game to");
+  expect(web).not.toContain("Source");
+});

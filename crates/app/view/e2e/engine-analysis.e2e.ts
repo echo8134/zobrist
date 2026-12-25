@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool, clickSquare, play, showBoardTile } from "./board";
 import { withDesktopApp } from "./desktop-session";
-import { openEngines } from "./engine-session";
+import { openEngines, withoutLiveAnalysis } from "./engine-session";
 import { pick } from "./file-picker";
 import { nativeClick, nativeHover } from "./native-pointer";
 import { removeFolder, temporaryFolder } from "./remove-folder";
@@ -147,7 +147,7 @@ describe("the default engine on the board", () => {
         session.$('[role="menu"]').$("aria/Install engine…"),
       );
       await expect(
-        session.$('main:not([hidden]) section[aria-label="Public engines"]'),
+        session.$('main:not([hidden]) section[aria-label="Local engines"]'),
       ).toBeDisplayed();
     });
   }).timeout(60_000);
@@ -448,6 +448,7 @@ describe("the default engine on the board", () => {
         );
         chmodSync(executable, 0o700);
       }
+      withoutLiveAnalysis(work);
       await withDesktopApp(join(work, "data"), async (session) => {
         const panel = () => session.$('section[aria-label="Engine analysis"]');
         const control = (name: string) => panel().$(`aria/${name}`);

@@ -108,6 +108,17 @@ export function hasDraft(board: object, changedOnly = false) {
   );
 }
 
+/** The edit that saves the comment being written on this board, if there is anything to save. */
+export function commentEdit(board: object) {
+  const editor = editors.get(board);
+  if (!editor || editor.saving) return undefined;
+  const { place, side, index, editRevision, texts } = editor.draft;
+  const text = editor.draft.text.current.trim();
+  if (text === (texts[index] ?? "")) return undefined;
+  const type = side === "before" ? "SetCommentBefore" : "SetComment";
+  return { place, editRevision, action: { type, index, text } } as const;
+}
+
 function moveComments(move: NotationMove, side: CommentSide): Comments {
   return {
     place: move.place,
@@ -299,8 +310,8 @@ export function NotationFace({
   }
   async function saveComment() {
     if (!draft || saving || staleDraft) return;
-    const text = draft.text.current.trim();
-    if (text === (draft.texts[draft.index] ?? "")) {
+    const edit = commentEdit(board);
+    if (!edit) {
       cancelComment();
       return;
     }
@@ -308,14 +319,8 @@ export function NotationFace({
     try {
       const answer = await game.edit({
         type: "EditMove",
-        place: draft.place,
         revision: picture.revision,
-        editRevision: draft.editRevision,
-        action: {
-          type: draft.side === "before" ? "SetCommentBefore" : "SetComment",
-          index: draft.index,
-          text,
-        },
+        ...edit,
       });
       if (answer) {
         keepExpanded(answer);

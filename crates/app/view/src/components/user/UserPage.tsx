@@ -1,6 +1,5 @@
 import { ChessKnight, Globe, Mail, Monitor, User } from "lucide-react";
 import {
-  type ReactNode,
   useContext,
   useEffect,
   useId,
@@ -9,6 +8,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AccountRevision } from "../../component";
+import { Entry } from "../../controls/Cards";
+import cardStyles from "../../controls/Cards.module.css";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
 import type { ZobristAction } from "../../generated/ZobristAction";
@@ -21,21 +22,8 @@ import {
 } from "../../ipc";
 import styles from "./UserPage.module.css";
 
-const {
-  content,
-  title,
-  card,
-  entry,
-  piece,
-  words,
-  name,
-  description,
-  refusal,
-  action,
-  methods,
-  google: googleArtwork,
-  badge,
-} = styles;
+const { content, title, card, name, description, refusal, action } = cardStyles;
+const { methods, google: googleArtwork, badge, step, codeField } = styles;
 
 // On returning to User, the first read must follow the player's last action.
 const lichessAccount = {
@@ -165,37 +153,23 @@ function AppleLogo() {
   );
 }
 
-/** One row of a card, with what the player can do about it at its end. */
-function Entry({
-  icon,
-  children,
-  end,
-}: {
-  icon: ReactNode;
-  children: ReactNode;
-  end?: ReactNode;
-}) {
-  return (
-    <div className={entry}>
-      <span className={piece}>{icon}</span>
-      <div className={words}>{children}</div>
-      {end}
-    </div>
-  );
-}
-
 function ZobristProfile({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
     zobristAccount,
     active,
     onAccountChange,
   );
-  const google = useId();
-  const others = useId();
+  const offered = useId();
+  const apple = useId();
   const signedOut = account
     ? account.state === "SignedOut" || account.state === "Disabled"
     : error !== "";
-  const message = error || (account?.state === "SignedOut" && account.message);
+  const unfinished =
+    account?.state === "CodeNeeded" || account?.state === "SetUpNeeded";
+  const message =
+    error ||
+    ((account?.state === "SignedOut" || unfinished) && account.message);
+  const [code, setCode] = useState("");
   return (
     <section aria-labelledby="zobrist-account">
       <h2 className={title} id="zobrist-account">
@@ -215,16 +189,21 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                   type="button"
                   className={googleArtwork}
                   disabled={busy || account?.state !== "SignedOut"}
-                  aria-describedby={google}
-                  onClick={() => void change("SignIn")}
+                  aria-describedby={offered}
+                  onClick={() => void change({ SignIn: "Google" })}
                 >
                   Sign in with Google
                 </button>
-                <button type="button" disabled aria-describedby={others}>
+                <button type="button" disabled aria-describedby={apple}>
                   <AppleLogo />
                   Sign in with Apple
                 </button>
-                <button type="button" disabled aria-describedby={others}>
+                <button
+                  type="button"
+                  disabled={busy || account?.state !== "SignedOut"}
+                  aria-describedby={offered}
+                  onClick={() => void change({ SignIn: "Email" })}
+                >
                   <Mail aria-hidden="true" />
                   Sign in with email
                 </button>
@@ -240,7 +219,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                 {account.state === "Waiting" ? "Cancel" : "Stop waiting"}
               </button>
             ) : (
-              account?.state === "SignedIn" && (
+              (account?.state === "SignedIn" || unfinished) && (
                 <button
                   type="button"
                   className={action}
@@ -259,24 +238,84 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                 Signed in as <bdi>{account.name}</bdi>
               </>
             ) : account?.state === "Waiting" ? (
-              "Waiting for Google in your browser"
+              "Waiting for your sign-in in the browser"
             ) : account?.state === "Finishing" ? (
               "Finishing sign-in…"
             ) : account?.state === "SigningOut" ? (
               "Signed out here. Waiting for WorkOS…"
+            ) : unfinished ? (
+              "One more step to sign in"
             ) : (
               account && "Signed out"
             )}
           </p>
+          {account?.state === "SignedIn" && account.tier && (
+            <p>Plan: {account.tier === "free" ? "Free" : "Plus"}</p>
+          )}
+          {account?.state === "CodeNeeded" && (
+            <form
+              className={step}
+              aria-label="Second step"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void change({ EnterCode: { code } });
+                setCode("");
+              }}
+            >
+              <label className={codeField}>
+                Code from your authenticator app, or a recovery code
+                <input
+                  autoComplete="one-time-code"
+                  maxLength={64}
+                  spellCheck={false}
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                />
+              </label>
+              <button
+                type="submit"
+                className={action}
+                disabled={busy || !code.trim()}
+              >
+                Continue
+              </button>
+            </form>
+          )}
+          {account?.state === "SetUpNeeded" && (
+            <>
+              <p className={description}>
+                This account needs a second step to sign in. Set it up on the
+                website and come back.
+              </p>
+              <div className={step}>
+                <button
+                  type="button"
+                  className={action}
+                  disabled={busy}
+                  onClick={() => void change("OpenWebsite")}
+                >
+                  Open zobrist.app
+                </button>
+                <button
+                  type="button"
+                  className={action}
+                  disabled={busy}
+                  onClick={() => void change("Check")}
+                >
+                  Check again
+                </button>
+              </div>
+            </>
+          )}
           <p className={description}>
             {signedOut && (
               <>
-                <span id={google}>
+                <span id={offered}>
                   {account?.state === "Disabled"
-                    ? "Google is unavailable because sign-in is not set up in this copy of Zobrist."
-                    : "Use Google to sign in or create an account."}
+                    ? "Google and email are unavailable because sign-in is not set up in this copy of Zobrist."
+                    : "Use Google or email to sign in or create an account."}
                 </span>{" "}
-                <span id={others}>Apple and email are unavailable.</span>{" "}
+                <span id={apple}>Apple is unavailable.</span>{" "}
               </>
             )}
             Closed beta access is granted separately.
@@ -294,7 +333,11 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
 
 type AccountProps = { active: boolean; onAccountChange: () => void };
 
-export function UserPage({ active, onAccountChange }: AccountProps) {
+export function UserPage({
+  active,
+  onAccountChange,
+  onZobristChange,
+}: AccountProps & { onZobristChange: () => void }) {
   const { account, busy, error, change } = useAccount(
     lichessAccount,
     active,
@@ -308,7 +351,7 @@ export function UserPage({ active, onAccountChange }: AccountProps) {
   const message = error || (account?.state === "Refused" && account.message);
   return (
     <div className={content}>
-      <ZobristProfile active={active} onAccountChange={onAccountChange} />
+      <ZobristProfile active={active} onAccountChange={onZobristChange} />
       <section aria-labelledby="chess-accounts">
         <h2 className={title} id="chess-accounts">
           Connected accounts

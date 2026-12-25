@@ -1,12 +1,14 @@
 import { ArrowLeft, FilePlus2, Save, Share2 } from "lucide-react";
 import {
   type ReactNode,
+  use,
   useCallback,
   useEffect,
   useEffectEvent,
   useRef,
   useState,
 } from "react";
+import { Answered } from "../component";
 import { firstPage } from "../controls/gameQuery";
 import { IconButton } from "../controls/IconButton";
 import { PgnProgress } from "../controls/PgnProgress";
@@ -55,6 +57,8 @@ export const exportReport = (receiver: PgnReceiver, games: number | null) =>
 /** The databases of the phone. An import goes on while the player is back at the board. A file that
     another app sends starts one as well, and `show` brings its page to the player. */
 export function useDatabases(show: () => void) {
+  /** No other app sends a file to the web app. */
+  const receives = use(Answered)("TakeReceivedFile");
   const [databases, setDatabases] = useState<readonly Listed[]>();
   /** Where the player searches positions. It stays while other games come to the board. */
   const [searched, search] = useState<string>();
@@ -156,7 +160,7 @@ export function useDatabases(show: () => void) {
   /** Imports the next file from another app. It waits for the end of an import and for the choice
       from a ZIP, because the next file replaces the copy that they read. */
   async function receive() {
-    if (importing.current || offering.current) return;
+    if (!receives || importing.current || offering.current) return;
     importing.current = true;
     const before = heard.current;
     const received = ask({ type: "TakeReceivedFile" });
@@ -197,7 +201,8 @@ export function useDatabases(show: () => void) {
   };
 }
 
-function Page({
+/** A page over the board. */
+export function Page({
   title,
   back,
   tools,
@@ -217,6 +222,39 @@ function Page({
       </header>
       {children}
     </section>
+  );
+}
+
+/** A row for each database. One that cannot be read cannot be chosen. */
+export function DatabaseRows({
+  databases,
+  off = false,
+  open,
+}: {
+  databases: readonly Listed[];
+  off?: boolean;
+  open: (database: DatabaseEntry) => void;
+}) {
+  return (
+    <ul className={rows}>
+      {databases.map((database) => (
+        <li key={database.path}>
+          <button
+            type="button"
+            className={row}
+            disabled={off || database.games === null}
+            onClick={() => open(database)}
+          >
+            <span>{titleOf(database.name)}</span>
+            <span className={detail}>
+              {database.games === null
+                ? "Cannot be read"
+                : counted(database.games, "game")}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -299,25 +337,7 @@ export function DatabaseList({
           </button>
         </div>
       )}
-      <ul className={rows} hidden={archive !== undefined}>
-        {databases?.map((database) => (
-          <li key={database.path}>
-            <button
-              type="button"
-              className={row}
-              disabled={database.games === null}
-              onClick={() => open(database)}
-            >
-              <span>{titleOf(database.name)}</span>
-              <span className={detail}>
-                {database.games === null
-                  ? "Cannot be read"
-                  : counted(database.games, "game")}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {!archive && <DatabaseRows databases={databases ?? []} open={open} />}
     </Page>
   );
 }

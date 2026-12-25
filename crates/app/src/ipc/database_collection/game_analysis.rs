@@ -9,11 +9,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::Color;
 use ts_rs::TS;
-use zobrist_core::editor::{GameEditor, MoveSymbol, PlayError};
+use zobrist_board::Evaluated;
+use zobrist_core::editor::GameEditor;
 use zobrist_core::game::Game;
-use zobrist_engine::{AnalysedGame, GameAnalyser, Mistake};
+use zobrist_engine::GameAnalyser;
 use zobrist_store::{DatabaseWriter, Novelty, PendingWrite, PgnGameRow};
 
 use super::{RunningWrite, database_error, open_database, selection};
@@ -90,59 +90,6 @@ struct AnalysedRow {
     evaluated: Option<Evaluated>,
     /// Absent if there was no reference.
     opening: Option<Opening>,
-}
-
-/// What the engine found out about the two sides of a game.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-pub struct Evaluated {
-    /// Centipawns lost per move on average. A side without a move has no loss.
-    white_loss: Option<u32>,
-    black_loss: Option<u32>,
-    /// Absent if the player did not ask for them.
-    mistakes: Option<Mistakes>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-struct Mistakes {
-    white: MistakeCount,
-    black: MistakeCount,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-struct MistakeCount {
-    blunders: usize,
-    mistakes: usize,
-    dubious: usize,
-}
-
-impl Evaluated {
-    pub(in crate::ipc) fn of(analysed: &AnalysedGame, with_mistakes: bool) -> Self {
-        Self {
-            white_loss: analysed.white_loss,
-            black_loss: analysed.black_loss,
-            mistakes: with_mistakes.then(|| Mistakes::count(&analysed.mistakes)),
-        }
-    }
-}
-
-impl Mistakes {
-    fn count(found: &[Mistake]) -> Self {
-        let of = |side, symbol| {
-            found
-                .iter()
-                .filter(|mistake| mistake.side == side && mistake.symbol == symbol)
-                .count()
-        };
-        let count = |side| MistakeCount {
-            blunders: of(side, MoveSymbol::Blunder),
-            mistakes: of(side, MoveSymbol::Mistake),
-            dubious: of(side, MoveSymbol::Dubious),
-        };
-        Self {
-            white: count(Color::White),
-            black: count(Color::Black),
-        }
-    }
 }
 
 /// Where a game left the earlier games of the reference.
@@ -475,9 +422,10 @@ impl GamesToAnalyse {
             })?;
             let Some(analysed) = analysed else { break };
             let evaluated = Evaluated::of(&analysed, work.mark_mistakes);
-            let mut editor = GameEditor::new(analysed.game);
+            let mut editor = GameEditor::new(analysed.game.clone());
             if work.mark_mistakes {
-                mark_mistakes(&mut editor, &analysed.mistakes)
+                analysed
+                    .mark_mistakes(&mut editor)
                     .map_err(|_| io::Error::other("A mistake could not be marked."))?;
             }
             let game = editor.into_game();
@@ -486,21 +434,6 @@ impl GamesToAnalyse {
         }
         Ok(())
     }
-}
-
-/// Gives each mistake its symbol and the better line.
-pub(in crate::ipc) fn mark_mistakes(
-    editor: &mut GameEditor,
-    mistakes: &[Mistake],
-) -> Result<(), PlayError> {
-    mistakes.iter().try_for_each(|mistake| {
-        editor.mark_mistake(
-            mistake.ply,
-            mistake.symbol,
-            &mistake.better,
-            mistake.evaluation,
-        )
-    })
 }
 
 #[cfg(all(test, unix))]

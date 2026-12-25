@@ -10,6 +10,7 @@ use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
 use zobrist_core::game::{self, AnnotationSymbol, Game, MainLine, Move};
 use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::puzzle;
 
 use crate::drawing::BoardShapes;
 
@@ -106,26 +107,50 @@ wire_symbols! {
     }
 }
 
-/// Reads the first game of a text that the player pasted. A game that ends in damaged text comes
-/// with the sentence that tells what was kept.
-#[must_use]
-pub fn first_game(text: &str) -> Option<(Game, Option<String>)> {
-    let mut first = None;
+/// The first game of a text that the player pasted.
+pub struct PastedGame {
+    /// The game with the moves before its first problem.
+    pub game: Game,
+    /// What was kept of a game that ends in damaged text.
+    pub problem: Option<String>,
+    /// How many games the text holds after this one.
+    pub further: usize,
+}
+
+/// Reads the games of a text that the player pasted. A game that ends in damaged text comes with
+/// the sentence that tells what was kept.
+pub fn pasted_games(text: &str, mut take: impl FnMut(Game, Option<String>)) -> io::Result<()> {
     pgn::read_games(text.as_bytes(), |entry| {
-        if first.is_none()
-            && let Entry::Game { game, problem, .. } = entry
-        {
+        if let Entry::Game { game, problem, .. } = entry {
+            let problem = problem.map(|problem| {
+                let moves = game.counts().main_line_moves;
+                let noun = if moves == 1 { "move" } else { "moves" };
+                format!("{}, {moves} {noun} kept", problem.reason)
+            });
+            take(*game, problem);
+        }
+    })
+}
+
+/// Reads the first game of a text that the player pasted and counts the games after it.
+#[must_use]
+pub fn first_game(text: &str) -> Option<PastedGame> {
+    let mut first = None;
+    let mut further = 0;
+    pasted_games(text, |game, problem| {
+        if first.is_none() {
             first = Some((game, problem));
+        } else {
+            further += 1;
         }
     })
     .ok()?;
     let (game, problem) = first?;
-    let problem = problem.map(|problem| {
-        let moves = game.counts().main_line_moves;
-        let noun = if moves == 1 { "move" } else { "moves" };
-        format!("{}, {moves} {noun} kept", problem.reason)
-    });
-    Some((*game, problem))
+    Some(PastedGame {
+        game,
+        problem,
+        further,
+    })
 }
 
 /// Writes one game as PGN, including its final newline.
@@ -279,9 +304,11 @@ impl MoveSquares {
 /// A move that the player can make on the board.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 pub struct LegalMove {
+    /// Where the piece starts and lands.
     #[serde(flatten)]
-    squares: MoveSquares,
-    promotion: bool,
+    pub squares: MoveSquares,
+    /// Whether the player has to choose a piece.
+    pub promotion: bool,
 }
 
 impl LegalMove {
@@ -304,6 +331,18 @@ impl LegalMove {
                 })
             })
             .collect()
+    }
+}
+
+impl From<puzzle::LegalMove> for LegalMove {
+    fn from(legal: puzzle::LegalMove) -> Self {
+        Self {
+            squares: MoveSquares {
+                from: legal.from,
+                to: legal.to,
+            },
+            promotion: legal.promotion,
+        }
     }
 }
 

@@ -1370,7 +1370,7 @@ fn opening_pgn_text_gives_the_first_game_and_export_keeps_its_variation() -> ser
     ask(&mut games, json!({"type": "NewGame"}))?;
     assert_eq!(
         ask(&mut games, json!({"type": "OpenPgnText", "text": ""}))?,
-        json!({"type": "OpenPgnText", "opened": null})
+        json!({"type": "OpenPgnText", "opened": null, "further": 0})
     );
     let first = "[White \"Alpha\"]\n\n1. e4 e5 (1... c5) 2. Nf3 *\n";
     let source = format!("{first}\n[White \"Beta\"]\n\n1. d4 *");
@@ -1386,7 +1386,7 @@ fn opening_pgn_text_gives_the_first_game_and_export_keeps_its_variation() -> ser
     }]]);
     assert_eq!(
         ask(&mut games, json!({"type": "OpenPgnText", "text": source}))?,
-        json!({"type": "OpenPgnText", "opened": {"game": 2, "picture": imported, "problem": null}})
+        json!({"type": "OpenPgnText", "opened": {"game": 2, "picture": imported, "problem": null}, "further": 1})
     );
     assert_eq!(
         ask(&mut games, json!({"type": "GamePgn", "game": 2}))?,
@@ -1436,7 +1436,7 @@ fn opening_pgn_text_reports_the_first_problem_and_keeps_the_moves_before_it()
                 &mut Games::default(),
                 json!({"type": "OpenPgnText", "text": source})
             )?,
-            json!({"type": "OpenPgnText", "opened": {"game": 1, "picture": picture, "problem": problem}})
+            json!({"type": "OpenPgnText", "opened": {"game": 1, "picture": picture, "problem": problem}, "further": 0})
         );
     }
     Ok(())
@@ -1456,7 +1456,7 @@ fn exporting_an_open_game_reports_a_writer_error() -> serde_json::Result<()> {
         )?,
         json!({"type": "OpenPgnText", "opened": {
             "game": 1, "picture": picture, "problem": "FEN tag is not a legal position, 0 moves kept"
-        }})
+        }, "further": 0})
     );
     let mut played = after_e4();
     played["tags"] = tags;

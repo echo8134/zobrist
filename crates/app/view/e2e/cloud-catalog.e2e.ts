@@ -1,11 +1,12 @@
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { cleanupWdioSession, startWdioSession } from "@wdio/tauri-service";
+import { accountServer, browserAddress, sessionToken } from "./account-server";
 import { expectMove, play, showBoardTile } from "./board";
 import { freePort, makeProfile, withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
@@ -48,15 +49,18 @@ const accountCollections = [
 function syntheticCloud(
   collections: readonly object[] = accountCollections,
   granted: Promise<void> = Promise.resolve(),
+  account?: ReturnType<typeof accountServer>,
 ) {
   const positions: string[] = [];
   const fetched: string[] = [];
   const revoked = new Set<string>();
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
+    if (await account?.handle(request, response)) return;
+    const allowed = account ? account.isOpen() && sessionToken : code;
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const [, searched] =
       /^\/api\/collections\/(\w+)\/position$/.exec(url.pathname) ?? [];
-    if (request.headers.authorization !== `Bearer ${code}`)
+    if (request.headers.authorization !== `Bearer ${allowed}`)
       response.writeHead(401).end();
     else if (url.pathname === "/api/me")
       void granted.then(() =>
@@ -316,13 +320,18 @@ describe("the Cloud panel of a board", () => {
       await app.setWindowSize(1280, 800);
       await expect(panel(app).$(named("Alpha Games"))).toBeEnabled();
       await expect(panel(app).$(named("Gamma Games (Planned)"))).toBeDisabled();
+      const opened = (count: number) =>
+        app.waitUntil(
+          () =>
+            readFileSync(join(work, "browser-addresses"), "utf8").split("\n")
+              .length ===
+            count + 1,
+        );
       await panel(app).$("a=Lumbra’s Gigabase").click();
+      // Rust answers requests side by side, so a second link could overtake this one.
+      await opened(1);
       await panel(app).$("a=CC BY-NC 4.0").click();
-      await app.waitUntil(
-        () =>
-          readFileSync(join(work, "browser-addresses"), "utf8").split("\n")
-            .length === 3,
-      );
+      await opened(2);
       expect(readFileSync(join(work, "browser-addresses"), "utf8")).toBe(
         "https://lumbrasgigabase.com/\nhttps://creativecommons.org/licenses/by-nc/4.0/\n",
       );
@@ -661,28 +670,90 @@ describe("the Cloud panel of a board", () => {
     });
   }).timeout(60000);
 
-  it("leads a signed-out player to the sign-in and notices when it is done", async () => {
-    const provider = createServer((_, response) => {
-      const claims = {
-        client_id: "client_fixture",
-        sub: "user_One",
-        sid: "session_One",
-        exp: Math.floor(Date.now() / 1000) + 300,
-      };
-      const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
-      response.end(
-        JSON.stringify({
-          user: { id: "user_One", first_name: "Alice" },
-          authentication_method: "GoogleOAuth",
-          access_token: `header.${payload}.signature`,
-        }),
-      );
-    });
-    provider.listen(0, "127.0.0.1");
-    await once(provider, "listening");
-    const address = provider.address();
+  it("opens the Cloud databases with a sign-in, also after a restart, until the player signs out", async () => {
+    let origin = "";
+    const account = accountServer(() => origin);
+    const cloud = syntheticCloud(
+      accountCollections,
+      Promise.resolve(),
+      account,
+    );
+    cloud.server.listen(0, "127.0.0.1");
+    await once(cloud.server, "listening");
+    const address = cloud.server.address();
     if (!address || typeof address === "string")
       throw Error("Missing test port");
+    origin = `http://127.0.0.1:${address.port}`;
+    const visit = (check: (app: WebdriverIO.Browser) => Promise<void>) =>
+      withDesktopApp(join(work, "data"), check, {
+        ZOBRIST_TEST_ACCOUNT_PORT: String(address.port),
+        ZOBRIST_TEST_BROWSER_DIR: work,
+      });
+    const invitation = (app: WebdriverIO.Browser) =>
+      panel(app).$('[role="status"] span');
+    const complete = (app: WebdriverIO.Browser) =>
+      expect(panel(app).$('button[aria-label="Play Nf3"]')).toBeDisplayed();
+    try {
+      await visit(async (app) => {
+        await app.setWindowSize(1280, 800);
+        await app.$("header").$("aria/New board").click();
+        await cloudButton(app).click();
+        await expect(invitation(app)).toHaveText(
+          "Sign in to Zobrist to use the Cloud databases.",
+        );
+        await nativeClick(app, panel(app).$("button=Sign in"));
+        const { searchParams } = await browserAddress(app, work, () =>
+          app.$("button=Sign in with Google").click(),
+        );
+        account.expectChallenge(searchParams.get("code_challenge") ?? "");
+        // The tile notices the end of the sign-in although User is not shown.
+        await app.$("header [data-board-tab]").click();
+        await expect(panel(app).$("button=Sign in")).toBeDisplayed();
+        await fetch(
+          `${searchParams.get("redirect_uri")}?state=${searchParams.get("state")}&code=fixture`,
+        );
+        await complete(app);
+        await cloud.expectPositions(app, [`archive ${start}`]);
+      });
+      await visit(async (app) => {
+        await app.setWindowSize(1280, 800);
+        await app.$("header").$("aria/New board").click();
+        await cloudButton(app).click();
+        await complete(app);
+        await app.$("nav").$("aria/User").click();
+        await expect(
+          app.$('section[aria-labelledby="zobrist-account"] [role="status"]'),
+        ).toHaveText("Signed in as Alice");
+        await browserAddress(app, work, () => app.$("button=Sign out").click());
+        expect(account.isOpen()).toBe(false);
+        await app.$('header [data-board-tab][aria-selected="false"]').click();
+        await cloudOptions(app).click();
+        await expect(
+          cloudMenu(app).$(
+            "button=Sign in to Zobrist to use the Cloud databases.",
+          ),
+        ).toBeDisabled();
+      });
+    } finally {
+      cloud.server.close();
+      cloud.server.closeAllConnections();
+    }
+  }).timeout(60000);
+
+  it("asks for the second step of a sign-in and then goes on with the click on Cloud", async () => {
+    let origin = "";
+    const account = accountServer(() => origin, "code");
+    const cloud = syntheticCloud(
+      accountCollections,
+      Promise.resolve(),
+      account,
+    );
+    cloud.server.listen(0, "127.0.0.1");
+    await once(cloud.server, "listening");
+    const address = cloud.server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing test port");
+    origin = `http://127.0.0.1:${address.port}`;
     try {
       await withDesktopApp(
         join(work, "data"),
@@ -690,35 +761,45 @@ describe("the Cloud panel of a board", () => {
           await app.setWindowSize(1280, 800);
           await app.$("header").$("aria/New board").click();
           await cloudButton(app).click();
-          await expect(panel(app).$('[role="status"] span')).toHaveText(
-            "Sign in to Zobrist to use the Cloud databases.",
-          );
           await nativeClick(app, panel(app).$("button=Sign in"));
-          await app.$("button=Sign in with Google").click();
-          const opened = join(work, "browser-addresses");
-          await app.waitUntil(() => existsSync(opened));
-          // The tile notices the end of the sign-in although User is not shown.
+          const { searchParams } = await browserAddress(app, work, () =>
+            app.$("button=Sign in with Google").click(),
+          );
+          account.expectChallenge(searchParams.get("code_challenge") ?? "");
           await app.$("header [data-board-tab]").click();
-          await expect(panel(app).$("button=Sign in")).toBeDisplayed();
-          const { searchParams } = new URL(readFileSync(opened, "utf8").trim());
           await fetch(
             `${searchParams.get("redirect_uri")}?state=${searchParams.get("state")}&code=fixture`,
           );
-          await expect(panel(app).$('[role="alert"]')).toHaveText(
-            "You are signed in, but Zobrist Cloud does not accept sign-ins from the app yet.",
+          await expect(panel(app).$('[role="status"] span')).toHaveText(
+            "Finish your sign-in to use the Cloud databases.",
           );
-          await app.$("nav").$("aria/User").click();
+          await nativeClick(app, panel(app).$("button=Continue"));
+          const form = app.$('form[aria-label="Second step"]');
+          await form.$("input").setValue("000000");
+          await form.$("button=Continue").click();
+          await expect(
+            app.$('section[aria-labelledby="zobrist-account"] [role="alert"]'),
+          ).toHaveText("This code is not right. Try again.");
+          await expect(form.$("input")).toHaveValue("");
+          await form.$("input").setValue("123456");
+          await form.$("button=Continue").click();
           await expect(
             app.$('section[aria-labelledby="zobrist-account"] [role="status"]'),
           ).toHaveText("Signed in as Alice");
+          await app.$("header [data-board-tab]").click();
+          await expect(
+            panel(app).$('button[aria-label="Play Nf3"]'),
+          ).toBeDisplayed();
+          await cloud.expectPositions(app, [`archive ${start}`]);
         },
         {
-          ZOBRIST_TEST_WORKOS_PORT: String(address.port),
+          ZOBRIST_TEST_ACCOUNT_PORT: String(address.port),
           ZOBRIST_TEST_BROWSER_DIR: work,
         },
       );
     } finally {
-      provider.close();
+      cloud.server.close();
+      cloud.server.closeAllConnections();
     }
   }).timeout(60000);
 
