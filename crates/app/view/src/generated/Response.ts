@@ -449,11 +449,11 @@ opened: OpenedGame | null, } | { "type": "OpenGameLink",
 /**
  * The outcome of the fetch.
  */
-answer: OpenGameLinkAnswer, } | { "type": "TakeGameLink", 
+answer: OpenGameLinkAnswer, } | { "type": "OpenSentGame", 
 /**
- * Absent when no link is left.
+ * Absent when no game is left.
  */
-link: string | null, } | { "type": "OpenDatabaseGame", 
+answer: OpenGameLinkAnswer | null, } | { "type": "OpenDatabaseGame", 
 /**
  * Opening a native game never attaches a PGN save target.
  */

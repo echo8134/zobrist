@@ -23,7 +23,9 @@ pub use assistant::{
 pub use broadcasts::{
     BroadcastEvent, BroadcastRound, broadcast_events, broadcast_games, broadcast_rounds,
 };
-pub use chess_com::{CHESS_COM_GAME, chess_com_games_for_import, chess_com_username};
+pub use chess_com::{
+    CHESS_COM_GAME, chess_com_game, chess_com_games_for_import, chess_com_username,
+};
 pub use cloud::{CloudEvaluation, CloudProvider, CloudScore, lookup_cloud};
 pub use explorer::{
     ExplorerFilters, ExplorerGame, ExplorerGameId, ExplorerMove, ExplorerResult, ExplorerSource,
