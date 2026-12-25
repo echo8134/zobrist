@@ -257,7 +257,7 @@ export const Answered = createContext<
 export const Site = createContext<
   | {
       /** Its own pages by their names in the icon bar. Null hides a page from this account. */
-      pages: Readonly<Record<string, ReactNode>>;
+      pages: { Feedback: ReactNode } & Readonly<Record<string, ReactNode>>;
       /** More categories of Settings by their names. */
       settings: Readonly<Record<string, ReactNode>>;
     }
