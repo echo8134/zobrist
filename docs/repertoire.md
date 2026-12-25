@@ -45,6 +45,8 @@ When positions are waiting, you see **Train your repertoire** on the page **File
 
 In a repertoire for both colors, choose the side under **Play**. If a line is for one side only, open the database and click the line. Then choose **White** or **Black** in the menu **Actions**.
 
+To go through a single line, for example before a game, open the database and right-click the line. Then choose **Train this line**. Zobrist asks for all its positions in their order, also for those that you know. Your right answers there do not change when a known position comes back, but a mistake brings it back soon. With several lines selected, the entry is called **Train selected lines**.
+
 ## 4. Change a line
 
 1. Open the line from your database and go to the position where you want to add something.
