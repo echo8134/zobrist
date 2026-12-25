@@ -16,6 +16,7 @@ use super::exercises::{
     EXERCISES, ExerciseMove, ExercisePosition, GAMES, judged_wrong, line_text, numbered_move,
 };
 use super::training::{Recall, random_id};
+use super::training_account::{Entry, Results, Saved};
 use super::{database_error, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{MoveSquares, Response, comment_texts};
@@ -76,7 +77,7 @@ pub enum PuzzleResult {
 /// The first try of one visit to a puzzle. It is never changed, so the tries of several devices can
 /// be put together.
 #[derive(Debug, Deserialize, Serialize)]
-struct Try {
+pub(super) struct Try {
     /// Chosen at random.
     id: String,
     /// In seconds since 1970.
@@ -86,7 +87,7 @@ struct Try {
 
 /// The tries in their order by puzzle. A puzzle is its position, because it is the same one in every
 /// collection.
-type Results = BTreeMap<String, Vec<Try>>;
+pub(super) type PuzzleResults = BTreeMap<String, Vec<Try>>;
 
 /// What became of a move in a puzzle.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -198,7 +199,7 @@ fn key(start: &Chess) -> String {
     Epd::from_position(start, EnPassantMode::Legal).to_string()
 }
 
-fn read_results(directory: &Path) -> io::Result<Results> {
+fn read_results(directory: &Path) -> io::Result<PuzzleResults> {
     read_list(
         &directory.join(RESULTS),
         "your puzzle results",
@@ -209,7 +210,7 @@ fn read_results(directory: &Path) -> io::Result<Results> {
 
 fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<()> {
     let id = random_id()?;
-    let _lock = lock_collection(directory, "puzzle-training.lock")?;
+    let _lock = lock_collection(directory, PuzzleResults::LOCK)?;
     let mut results = read_results(directory)?;
     results.entry(key).or_default().push(Try {
         id,
@@ -219,13 +220,63 @@ fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<(
     publish_collection(&directory.join(RESULTS), &results)
 }
 
-/// How well the player knows a puzzle. Solving it again before it comes back changes nothing.
+/// How well the player knows a puzzle.
 fn recall(tries: &[Try]) -> Option<Recall> {
     tries.iter().fold(None, |earlier, Try { at, solved, .. }| {
-        let early =
-            earlier.filter(|recall: &Recall| *solved && recall.streak > 0 && *at < recall.due);
-        early.or_else(|| Some(Recall::after(earlier, *solved, *at)))
+        Some(Recall::tried(earlier, *solved, *at))
     })
+}
+
+impl Results for PuzzleResults {
+    const FILE: &str = RESULTS;
+    const LOCK: &str = "puzzle-training.lock";
+
+    fn read(directory: &Path) -> io::Result<Self> {
+        read_results(directory)
+    }
+
+    fn name(&mut self, _now: u64) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn list(&self) -> Vec<Entry> {
+        self.iter()
+            .flat_map(|(position, tries)| {
+                tries.iter().map(|Try { id, at, solved }| {
+                    Entry::new(
+                        id,
+                        Saved::Puzzle {
+                            position: position.clone(),
+                            at: *at,
+                            solved: *solved,
+                        },
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn take(&mut self, id: &str, saved: &Saved, _now: u64) -> io::Result<bool> {
+        let Saved::Puzzle {
+            position,
+            at,
+            solved,
+        } = saved
+        else {
+            return Ok(false);
+        };
+        let tries = self.entry(position.clone()).or_default();
+        if tries.iter().any(|earlier| earlier.id == id) {
+            return Ok(false);
+        }
+        tries.push(Try {
+            id: id.to_owned(),
+            at: *at,
+            solved: *solved,
+        });
+        tries.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+        Ok(true)
+    }
 }
 
 impl PuzzleQuery {

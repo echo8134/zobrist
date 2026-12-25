@@ -83,6 +83,25 @@
   line-height: 1.5;
 }
 
+.saving {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  width: fit-content;
+  cursor: pointer;
+}
+
+.saving input {
+  margin: 0;
+  accent-color: var(--analysis-accent);
+}
+
+.answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--files-toolbar-gap);
+}
+
 .words .refusal {
   color: var(--refusal-color);
 }

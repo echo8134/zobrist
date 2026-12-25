@@ -8,6 +8,7 @@ mod open_files;
 mod puzzles;
 mod selection;
 mod training;
+pub(super) mod training_account;
 mod upgrades;
 
 pub(super) use open_files::with_position_source;

@@ -47,6 +47,7 @@ pub use broadcasts::{
     BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
 };
 pub use database_collection::library::prepare_demo;
+pub use database_collection::training_account::TrainingAccount;
 pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
@@ -958,6 +959,16 @@ pub enum Response {
     ZobristAccount {
         /// The row shown on User.
         row: ZobristRow,
+    },
+    /// The training results of this computer and of the account are the same, as far as possible.
+    SyncTraining {
+        /// Whether this computer got or lost results.
+        changed: bool,
+    },
+    /// What the Zobrist account keeps of the training.
+    TrainingAccount {
+        /// Nothing without a sign-in or with a server that keeps no results.
+        training: Option<TrainingAccount>,
     },
     /// The state of the linked Lichess account.
     LichessAccount {

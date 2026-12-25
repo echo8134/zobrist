@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use shakmaty::san::SanPlus;
 use shakmaty::{Chess, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
+use ureq::AsSendBody;
+use ureq::http::Request;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::{Host, Url};
 use zobrist_core::editor::{GameEditor, Place};
@@ -144,6 +146,56 @@ impl CloudAccess {
         address
     }
 
+    pub(super) fn server(&self) -> String {
+        self.origin.origin().ascii_serialization()
+    }
+
+    /// Ends the session after a 401.
+    pub(super) fn refused_by(&self, account: &ZobristAccount) {
+        account.refused(&self.code);
+    }
+
+    /// Takes over when the server ends the session.
+    pub(super) fn ends_at(&self, account: &ZobristAccount, expires: u64) {
+        account.ends(&self.code, expires);
+    }
+
+    /// Sends JSON, or nothing, under the session. The server wants to see its own origin on every
+    /// change.
+    pub(super) fn send(
+        &self,
+        method: &str,
+        path: &[&str],
+        body: Option<Vec<u8>>,
+        limit: u64,
+    ) -> Result<(u16, Vec<u8>), CloudRefusal> {
+        let request = Request::builder()
+            .method(method)
+            .uri(self.address(path).as_str())
+            .header("Authorization", format!("Bearer {}", self.code))
+            .header("Origin", self.server());
+        let response = match body {
+            Some(body) => request
+                .header("Content-Type", "application/json")
+                .body(body)
+                .map(|request| self.agent.run(self.patient(request))),
+            None => request
+                .body(())
+                .map(|request| self.agent.run(self.patient(request))),
+        };
+        let response = response
+            .map_err(|_| CloudRefusal::Failed)?
+            .map_err(|_| CloudRefusal::Offline)?;
+        read_answer(response, limit)
+    }
+
+    fn patient<Content: AsSendBody>(&self, request: Request<Content>) -> Request<Content> {
+        self.agent
+            .configure_request(request)
+            .timeout_global(Some(REPLY_WAIT))
+            .build()
+    }
+
     /// Sends one authorized request. A good body must fit `limit`, and of any other body only
     /// the first bytes are kept.
     fn fetch(
@@ -161,22 +213,29 @@ impl CloudAccess {
             .build()
             .call()
             .map_err(|_| CloudRefusal::Offline)?;
-        let status = response.status().as_u16();
-        let kept = if status == 200 {
-            limit + 1
-        } else {
-            REFUSAL_LIMIT
-        };
-        let mut reader = response.into_body().into_reader().take(kept);
-        let mut body = Vec::new();
-        reader
-            .read_to_end(&mut body)
-            .map_err(|_| CloudRefusal::Offline)?;
-        if status == 200 && reader.limit() == 0 {
-            return Err(CloudRefusal::Failed);
-        }
-        Ok((status, body))
+        read_answer(response, limit)
     }
+}
+
+fn read_answer(
+    response: ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> Result<(u16, Vec<u8>), CloudRefusal> {
+    let status = response.status().as_u16();
+    let kept = if status == 200 {
+        limit + 1
+    } else {
+        REFUSAL_LIMIT
+    };
+    let mut reader = response.into_body().into_reader().take(kept);
+    let mut body = Vec::new();
+    reader
+        .read_to_end(&mut body)
+        .map_err(|_| CloudRefusal::Offline)?;
+    if status == 200 && reader.limit() == 0 {
+        return Err(CloudRefusal::Failed);
+    }
+    Ok((status, body))
 }
 
 /// What the view can ask of Zobrist Cloud.

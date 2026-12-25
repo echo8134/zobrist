@@ -1,6 +1,5 @@
 import { ChessKnight, Globe, Mail, Monitor, User } from "lucide-react";
 import {
-  type ReactNode,
   useContext,
   useEffect,
   useId,
@@ -19,15 +18,14 @@ import {
   lichessTransferPending,
   subscribeLichessTransfer,
 } from "../../ipc";
+import { Entry } from "./Entry";
+import { TrainingInAccount } from "./TrainingInAccount";
 import styles from "./UserPage.module.css";
 
 const {
   content,
   title,
   card,
-  entry,
-  piece,
-  words,
   name,
   description,
   refusal,
@@ -165,25 +163,6 @@ function AppleLogo() {
   );
 }
 
-/** One row of a card, with what the player can do about it at its end. */
-function Entry({
-  icon,
-  children,
-  end,
-}: {
-  icon: ReactNode;
-  children: ReactNode;
-  end?: ReactNode;
-}) {
-  return (
-    <div className={entry}>
-      <span className={piece}>{icon}</span>
-      <div className={words}>{children}</div>
-      {end}
-    </div>
-  );
-}
-
 function ZobristProfile({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
     zobristAccount,
@@ -287,6 +266,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
             </p>
           )}
         </Entry>
+        {account?.state === "SignedIn" && <TrainingInAccount active={active} />}
       </div>
     </section>
   );
