@@ -303,10 +303,9 @@ impl Copies {
 /// Why a download stops for something that Zobrist Cloud said.
 const fn explain(refusal: CloudRefusal) -> &'static str {
     match refusal {
-        CloudRefusal::Unavailable
-        | CloudRefusal::SignedOut
-        | CloudRefusal::SignInUnused
-        | CloudRefusal::Expired => "Sign in to Zobrist to go on with the download.",
+        CloudRefusal::Unavailable | CloudRefusal::SignedOut | CloudRefusal::Expired => {
+            "Sign in to Zobrist to go on with the download."
+        }
         CloudRefusal::Waiting => "Your Zobrist account is waiting for approval.",
         CloudRefusal::Blocked => "Your Zobrist account is blocked.",
         CloudRefusal::Offline => LOST,
@@ -486,7 +485,7 @@ impl CloudState {
                         && digest.is_none_or(|digest| digest == described.file.sha256)
                 })
                 .ok_or(CloudRefusal::Failed),
-            (401, _) => Err(self.expire(epoch)),
+            (401, _) => Err(self.expire(&access, epoch)),
             (403, _) => Err(match self.connect() {
                 CloudConnection::Refused { refusal } => refusal,
                 CloudConnection::Connected { .. } => CloudRefusal::Failed,

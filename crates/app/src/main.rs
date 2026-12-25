@@ -129,7 +129,7 @@ fn main() -> tauri::Result<ExitCode> {
     };
     prepare_demo(&directory, std::path::Path::new("demo"))?;
 
-    let account = ZobristAccount::from_environment();
+    let account = ZobristAccount::open(directory.clone());
     let builder = one_app(tauri::Builder::default())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
