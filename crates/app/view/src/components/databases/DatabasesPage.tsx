@@ -85,6 +85,8 @@ type Kept = {
   cards: Cards;
   tags: CollectionTag[];
   message: string | null;
+  /** The database that was removed last, until the next action. */
+  removed: { path: string; name: string } | null;
   selected: Selection | null;
   error: { source: "Import" | "Page"; message: string } | null;
   activity: "Ready" | "Busy" | { source: string; destination: string };
@@ -99,6 +101,7 @@ let kept: Kept = {
   cards: {},
   tags: [],
   message: null,
+  removed: null,
   selected: null,
   error: null,
   activity: "Ready",
@@ -133,6 +136,7 @@ function run(action: () => Promise<void>, refresh = false) {
     activity: "Busy",
     error: importError,
     message: refresh ? kept.message : null,
+    removed: refresh ? kept.removed : null,
   });
   void action()
     .catch((cause: unknown) => {
@@ -425,7 +429,7 @@ export function DatabasesPage({
   active: boolean;
 }) {
   const state = useDatabases(active, false);
-  const { error, activity, cards, tags, message } = state;
+  const { error, activity, cards, tags, message, removed } = state;
   const entries = state.cardsLoaded ? state.entries : null;
   const { tell } = app;
   useEffect(() => {
@@ -532,14 +536,25 @@ export function DatabasesPage({
   }
 
   function remove(path: string) {
+    const entry = entries?.find((entry) => entry.path === path);
+    if (!entry) return;
+    const name = displayName(entry, cards[path] ?? blankCard);
     run(async () => {
       const { entries } = await ask({ type: "RemoveDatabase", path });
       keep({
         entries,
         ...(kept.selected?.path === path ? { selected: null } : {}),
         error: null,
+        removed: { path, name },
       });
       app.closeDocument(path);
+    });
+  }
+
+  function restore(path: string) {
+    run(async () => {
+      const { entries } = await ask({ type: "AddDatabase", path });
+      keep({ entries, error: null });
     });
   }
 
@@ -625,6 +640,21 @@ export function DatabasesPage({
         <p className={progress} role="status">
           {message}
         </p>
+      )}
+      {!listing.repertoire && removed && (
+        <div className={progress} role="status">
+          <span>
+            Removed {removed.name} from Files. The file stays in place.
+          </span>
+          <button
+            type="button"
+            className={button}
+            disabled={busy}
+            onClick={() => restore(removed.path)}
+          >
+            Undo
+          </button>
+        </div>
       )}
       {!listing.repertoire && importing && (
         <div className={progress} role="status">
