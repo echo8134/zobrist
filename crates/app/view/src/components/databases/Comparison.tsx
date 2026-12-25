@@ -184,7 +184,12 @@ export function Comparison({
       {Array.from([...names.keys(), cloudSource], (path) => {
         if (path === cloudSource)
           return (
-            <CloudChoices key={path} selected={selected} compare={compare} />
+            <CloudChoices
+              key={path}
+              app={app}
+              selected={selected}
+              compare={compare}
+            />
           );
         const checked = selected.includes(path);
         return (

@@ -565,6 +565,20 @@ body:has(.themeEditor:modal) .area {
   line-height: 1.45;
   color: var(--analysis-muted);
 }
+.sidebarChoice {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  width: fit-content;
+}
+.sidebarChoice input {
+  margin: 0;
+  accent-color: var(--analysis-accent);
+}
+.sidebarChoice input:focus-visible {
+  outline: 2px solid var(--analysis-accent);
+  outline-offset: 2px;
+}
 .library fieldset {
   margin: 0;
   padding: 0;
