@@ -39,7 +39,7 @@ impl Preview {
             .unwrap()
     }
 
-    async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
+    pub(super) async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
         self.api(self.decision(id, standing), status).await
     }
 }

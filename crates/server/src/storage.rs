@@ -18,6 +18,8 @@ const MAX_WAITING: usize = 10_000;
 const BLOCK: u64 = 4096;
 /// The folder of an account that holds its feedback, which does not count as used storage.
 pub(super) const FEEDBACK: &str = "feedback";
+/// Whether the account shares what it uses. This does not count as used storage either.
+pub(super) const ACTIVITY: &str = "activity.json";
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -349,6 +351,15 @@ impl Storage {
         self.accounts().values().map(Person::from).collect()
     }
 
+    /// The IDs of the blocked accounts.
+    pub(super) fn blocked(&self) -> Vec<String> {
+        self.accounts()
+            .values()
+            .filter(|account| matches!(account.record.standing, Standing::Blocked { .. }))
+            .map(|account| account.record.id.clone())
+            .collect()
+    }
+
     pub(super) fn register(&self) -> Register {
         let accounts = self.accounts();
         Register {
@@ -461,7 +472,7 @@ fn blocks(length: u64) -> u64 {
     length.div_ceil(BLOCK).saturating_mul(BLOCK)
 }
 
-/// Everything in the folder of an account except its record and its feedback.
+/// Everything in the folder of an account that it saved itself.
 fn used(folder: &Path) -> io::Result<u64> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -474,7 +485,7 @@ fn used(folder: &Path) -> io::Result<u64> {
         let file = entry.metadata()?;
         bytes = bytes.saturating_add(if file.is_dir() && entry.file_name() != FEEDBACK {
             used(&entry.path())?
-        } else if file.is_dir() || entry.file_name() == RECORD {
+        } else if file.is_dir() || entry.file_name() == RECORD || entry.file_name() == ACTIVITY {
             0
         } else {
             blocks(file.len())
