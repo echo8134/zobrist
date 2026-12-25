@@ -57,6 +57,34 @@
   padding: 0 var(--page-content-inset);
   border-left: 1px solid var(--list-line-color);
 }
+.switcher {
+  display: flex;
+  align-self: start;
+  gap: 2px;
+  margin: var(--page-content-gap) 0 0;
+  padding: 2px;
+  border: 1px solid var(--list-line-color);
+  border-radius: var(--entry-corner-radius);
+}
+.switcher button {
+  padding: 5px 10px;
+  border: none;
+  border-radius: var(--button-corner-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.switcher button:is(:hover, [aria-pressed="true"]) {
+  background: var(--analysis-tint);
+}
+.switcher button[aria-pressed="true"] {
+  color: var(--analysis-accent);
+  font-weight: var(--top-bar-name-weight);
+}
+.switcher button:focus-visible {
+  outline: 2px solid var(--analysis-accent);
+}
 .folder {
   position: sticky;
   bottom: 0;
