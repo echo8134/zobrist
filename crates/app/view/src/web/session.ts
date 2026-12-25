@@ -245,9 +245,11 @@ export function boardKeeper(games: OpenGames, shelf: Shelf) {
     },
     /**
      * The session has ended or the account was blocked. Call this before the page takes the
-     * boards away. The games stay open out of sight for the same account.
+     * boards away. The games stay open out of sight for the same account. A client whose session
+     * was already replaced changes nothing.
      */
-    async leave() {
+    async leave(api: Client) {
+      if (session?.api !== api) return;
       const kept = settle();
       session?.abort();
       session = undefined;

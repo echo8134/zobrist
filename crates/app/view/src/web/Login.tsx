@@ -54,12 +54,15 @@ export function NoAccess({
   nonce,
   dirty,
   check,
+  forget,
   signOut,
 }: {
   user: User;
   nonce: string | null;
   dirty: boolean;
   check: () => Promise<void>;
+  /** Deletes the open games from the browser before the player signs out. */
+  forget?: (() => Promise<void>) | undefined;
   signOut: () => void;
 }) {
   const [pending, setPending] = useState(false);
@@ -97,14 +100,18 @@ export function NoAccess({
           action="/auth/logout"
           method="post"
           onSubmit={(event) => {
-            if (nonce) return;
+            if (nonce && !forget) return;
             event.preventDefault();
             if (
               dirty &&
               !window.confirm("Discard unsaved changes and sign out?")
             )
               return;
-            signOut();
+            const form = event.currentTarget;
+            // This submit asks no further questions here.
+            const leave = () => (nonce ? form.submit() : signOut());
+            if (forget) void forget().then(leave);
+            else leave();
           }}
         >
           {nonce && <input type="hidden" name="nonce" value={nonce} />}

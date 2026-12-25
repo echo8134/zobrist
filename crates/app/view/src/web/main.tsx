@@ -10,6 +10,7 @@ import { AccountDetails } from "./Accounts";
 import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { type Client, message, readSession, type User } from "./api";
+import { keeperOfBoards, leaveBoards, openBoards } from "./boards";
 import { type Draft, FeedbackForm } from "./Feedback";
 import {
   type LockedDraft,
@@ -28,6 +29,7 @@ const codeRequested = address.has("access-code");
 /** The frame of the desktop app, until it can take the place of this page. */
 const frameRequested = address.has("frame");
 const AppFrame = lazy(() => import("./AppFrame"));
+if (frameRequested) void openBoards().catch(() => {});
 const initialError = loginMessage(address.get("login"));
 keepSentGame();
 if (initialError) history.replaceState(null, "", location.pathname);
@@ -46,6 +48,7 @@ function App() {
   const draft = session && "draft" in session ? session.draft : undefined;
   const signOut = useCallback(() => setSession({ error: "" }), []);
   const expired = useCallback((api: Client, error: string) => {
+    leaveBoards(api);
     setSession((current) => {
       if (!current || !("api" in current) || current.api !== api)
         return current;
@@ -73,6 +76,7 @@ function App() {
 
   const update = useCallback(
     (user: User) => {
+      if (api && user.state !== "active") leaveBoards(api);
       setSession((current) =>
         current && "api" in current && current.api === api
           ? { ...current, user }
@@ -124,7 +128,8 @@ function App() {
         <NoAccess
           user={user}
           nonce={api.nonce}
-          dirty={locked}
+          dirty={locked || !!keeperOfBoards()?.unsaved()}
+          forget={keeperOfBoards()?.signOut}
           check={async () => update(await api.me())}
           signOut={signOut}
         />
@@ -205,7 +210,10 @@ function Workspace({
   useEffect(() => api.watchSession(() => setExpiring(true)), [api]);
   useEffect(() => {
     if (!api.nonce) {
-      const leave = () => flushSync(signOut);
+      const leave = () => {
+        leaveBoards(api);
+        flushSync(signOut);
+      };
       window.addEventListener("pagehide", leave);
       return () => window.removeEventListener("pagehide", leave);
     }
@@ -265,7 +273,7 @@ function Workspace({
       <>
         {offline}
         <div hidden={status !== "ready"}>
-          <AppFrame />
+          <AppFrame api={api} account={user.id} />
         </div>
       </>
     );

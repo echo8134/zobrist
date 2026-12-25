@@ -195,7 +195,7 @@ test("leaving takes the comment that is still being typed", async () => {
     }),
   );
   vi.stubGlobal("document", { activeElement: field });
-  await keeper.leave();
+  await keeper.leave(api);
   expect(records.get("one")).toMatchObject({
     owner: "ann",
     boards: [{ pgn: pgn("1. e4 {Best by test}") }],
@@ -209,11 +209,11 @@ test("the same account finds its games after the session, another one finds none
   await restore();
   games.open(fresh("1. e4"));
   await checkpoint([1], 1);
-  await keeper.leave();
+  await keeper.leave(api);
 
   signIn(await keeper.signIn(api, "ann"));
   expect(await restore()).toMatchObject({ boards: [{ game: 1 }], selected: 1 });
-  await keeper.leave();
+  await keeper.leave(api);
 
   const bob = keeper.signIn(api, "bob");
   expect(games.numbers()).toEqual([]);
@@ -410,7 +410,7 @@ test("a save that ends after the session still counts, but not for another accou
   const answer = later();
   save.mockReturnValueOnce(answer.promise);
   const saved = ask({ type: "SaveGame", game: 1 });
-  await keeper.leave();
+  await keeper.leave(api);
   expect(records.get("one")?.boards[0]?.held?.version).toBe(1);
   answer.resolve(analysis(2, "1. e4"));
   await saved;
@@ -480,7 +480,7 @@ test("an analysis that arrives after the session does not open", async () => {
     path: `/${id}/Late.pgn`,
     number: 1,
   });
-  await keeper.leave();
+  await keeper.leave(api);
   answer.resolve(analysis(1, "1. e4"));
   await expect(opening).rejects.toThrow();
   expect(games.numbers()).toEqual([]);
@@ -501,7 +501,7 @@ test("closing the page warns about unsaved games until they are kept after the s
   games.open(fresh("1. d4"));
   expect(keeper.unsaved()).toBe(1);
   expect(warned()).toBe(true);
-  await keeper.leave();
+  await keeper.leave(api);
   expect(warned()).toBe(false);
   stop();
 });
@@ -519,17 +519,19 @@ test("signing out removes the games from the browser, also those of another open
   }
   expect([...records.keys()]).toEqual(["one", "two"]);
   // A record that is still on its way must not come after the end.
-  const late = one.keeper.leave();
+  const late = one.keeper.leave(api);
   await one.keeper.signOut();
   await late;
   expect(one.games.numbers()).toEqual([]);
-  await two.keeper.leave();
+  await two.keeper.leave(api);
   await vi.waitFor(() => expect(records.size).toBe(0));
   // The other tab still has its game, but only as long as it is open.
   expect(
     closing.dispatchEvent(new Event("beforeunload", { cancelable: true })),
   ).toBe(false);
   signIn(await two.keeper.signIn(api, "ann"));
+  // The end of an older session changes nothing.
+  await two.keeper.leave({ ...api });
   expect(await restore()).toMatchObject({ boards: [{ game: 1 }] });
   expect([...records.keys()]).toEqual(["two"]);
   stop();
@@ -544,7 +546,7 @@ test("another account in a second tab deletes the games of the first for good", 
   const two = await page("two");
   signIn(await two.keeper.signIn(api, "bob"));
   expect(records.size).toBe(0);
-  await one.keeper.leave();
+  await one.keeper.leave(api);
   expect(records.size).toBe(0);
 });
 
@@ -593,6 +595,6 @@ test("saving everything stops at the first game that the server refuses", async 
   save.mockResolvedValueOnce(analysis(2, "Cid-Dan", otherId));
   expect(await keeper.saveAll()).toBeUndefined();
   expect(keeper.unsaved()).toBe(0);
-  await keeper.leave();
+  await keeper.leave(api);
   expect(await keeper.saveAll()).toBe("Your session has ended.");
 });

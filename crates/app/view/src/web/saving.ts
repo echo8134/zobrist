@@ -180,6 +180,8 @@ export function gameSaving(games: OpenGames, saved: () => void) {
           }
           return { type, answer: { type: "Game", ...found } };
         },
+        // An analysis is the only place for a game, so the form to save one offers no databases.
+        ListDatabases: ({ type }) => ({ type, entries: [] }),
         SaveGame: async ({ type, game }) => ({
           type,
           answer: await inTurn(() => save(api, game, false)),
