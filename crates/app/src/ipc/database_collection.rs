@@ -22,10 +22,12 @@ pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CitedGame, CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult};
-pub use selection::SelectionAction;
+#[cfg(target_os = "android")]
+pub(super) use selection::write_pgn;
+pub use selection::{PgnReceiver, SelectionAction};
 pub(super) use selection::{check_new_collection, chosen, publish_listed};
 pub use training::{
-    ColorChoice, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    ColorChoice, NewPositions, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 
 use std::collections::BTreeSet;
@@ -83,6 +85,8 @@ pub struct DatabaseMember {
 pub enum DatabaseRequest {
     /// Personal labels and saved filters for collections.
     LibraryCards,
+    /// Find the Lichess studies that a database of the library holds.
+    ListLibraryStudies,
     /// How comments name the games in Reference Games.
     ListCitations,
     /// Save a collection title, role and named views in this profile.
@@ -249,6 +253,13 @@ pub enum DatabaseRequest {
         /// The exact location selected in Files.
         path: PathBuf,
     },
+    /// Give all games of a database as one PGN to another place on a phone.
+    ExportDatabase {
+        /// The database to read.
+        path: PathBuf,
+        /// Who gets the PGN.
+        receiver: PgnReceiver,
+    },
     /// Forget a reference to a database.
     RemoveDatabase {
         /// The saved location to forget.
@@ -264,6 +275,11 @@ impl DatabaseRequest {
             .app_local_data_dir()
             .map_err(io::Error::other)?;
         #[cfg(target_os = "android")]
+        if let Self::ExportDatabase { path, receiver } = self {
+            return super::picked_files::export(window, &path, receiver)
+                .map(|games| Response::ExportDatabase { games });
+        }
+        #[cfg(target_os = "android")]
         let imports = matches!(self, Self::ImportDatabase { .. });
         let answer = self.apply(&directory, write);
         #[cfg(target_os = "android")]
@@ -278,6 +294,7 @@ impl DatabaseRequest {
         let catalog = directory.join("databases.json");
         match self {
             Self::LibraryCards => library::list(directory),
+            Self::ListLibraryStudies => library::studies(directory),
             Self::ListCitations => library::citations(directory),
             Self::SaveCollectionCard { path, card } => library::save(directory, path, card),
             Self::EditCollectionTags { edit } => library::edit_tags(directory, edit),
@@ -317,14 +334,7 @@ impl DatabaseRequest {
             Self::ListDatabases => Ok(Response::ListDatabases {
                 entries: entries(&paths(&catalog)?)?,
             }),
-            Self::ListDatabaseMembers { path } => {
-                file_name(&path)?;
-                let members = zip_pgns(&path)?
-                    .into_iter()
-                    .map(|(name, crc32)| DatabaseMember { name, crc32 })
-                    .collect();
-                Ok(Response::ListDatabaseMembers { members })
-            }
+            Self::ListDatabaseMembers { path } => members(&path),
             Self::ListDatabaseGames { path, query } => query.list(&path),
             Self::ListDatabaseNames { path, query } => query.list(&path),
             Self::PreparePlayer { path, query } => query.answer(&path),
@@ -366,6 +376,8 @@ impl DatabaseRequest {
                 games: paths.iter().map(|path| listed_games(path)).collect(),
             }),
             Self::RevealDatabase { path } => reveal(&catalog, &path),
+            // A computer exports the games that the player selects.
+            Self::ExportDatabase { .. } => Err(ErrorKind::Unsupported.into()),
             Self::RemoveDatabase { path } => {
                 file_name(&path)?;
                 open_files::forget(&path);
@@ -376,6 +388,15 @@ impl DatabaseRequest {
             }
         }
     }
+}
+
+fn members(path: &Path) -> io::Result<Response> {
+    file_name(path)?;
+    let members = zip_pgns(path)?
+        .into_iter()
+        .map(|(name, crc32)| DatabaseMember { name, crc32 })
+        .collect();
+    Ok(Response::ListDatabaseMembers { members })
 }
 
 fn reveal(catalog: &Path, path: &Path) -> io::Result<Response> {
@@ -619,6 +640,8 @@ impl<'a> CatalogEdit<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+    use std::time::Duration;
     use std::{env, fs, process, thread};
 
     use serde_json::json;
@@ -814,6 +837,60 @@ mod tests {
             Some("Second")
         );
         assert!(chapters.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn the_library_knows_the_study_whose_chapters_a_database_holds() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let directory = folder.path();
+        let chapter = |study: &str, chapter: &str| {
+            format!(
+                "[Event \"{chapter}\"]\n[ChapterURL \"https://lichess.org/study/{study}/{chapter}\"]\n\n1. e4 *\n\n"
+            )
+        };
+        let own = "[Event \"Club evening\"]\n\n1. d4 *\n\n";
+        let rook = chapter("a12Cd3E4", "Chapter1") + own + &chapter("a12Cd3E4", "Chapter2");
+        let import = |name: &str, pgn: &str| {
+            let destination = directory.join(name);
+            import_database(
+                directory,
+                ImportSource::Study(pgn.as_bytes()),
+                destination.clone(),
+                None,
+            )?;
+            Ok::<_, io::Error>(destination)
+        };
+        let earlier = import("Rook.zobrist", &rook)?;
+        let later = import("Again.zobrist", &rook)?;
+        import(
+            "Begins with a chapter.zobrist",
+            &(chapter("Bishop01", "Chapter1") + own),
+        )?;
+        import("Own.zobrist", own)?;
+        import("Damaged.zobrist", &chapter("Knight01", "Chapter1"))?;
+        fs::write(directory.join("Damaged.zobrist"), "damaged")?;
+        import("Gone.zobrist", &chapter("Queen001", "Chapter1"))?;
+        fs::remove_file(directory.join("Gone.zobrist"))?;
+        let saved = fs::metadata(&earlier)?.modified()?;
+        File::options()
+            .write(true)
+            .open(&later)?
+            .set_modified(saved + Duration::from_secs(60))?;
+
+        let studies = || {
+            Ok::<_, io::Error>(json!(
+                DatabaseRequest::ListLibraryStudies.apply(directory, None)?
+            ))
+        };
+        assert_eq!(
+            studies()?,
+            json!({"type":"ListLibraryStudies", "studies":{"a12Cd3E4":later}})
+        );
+        for (removed, left) in [(later, json!({"a12Cd3E4":earlier})), (earlier, json!({}))] {
+            DatabaseRequest::RemoveDatabase { path: removed }.apply(directory, None)?;
+            assert_eq!(studies()?["studies"], left);
+        }
         Ok(())
     }
 

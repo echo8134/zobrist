@@ -11,6 +11,14 @@ import type { Training } from "../../generated/Training";
 import type { TrainingAnswer } from "../../generated/TrainingAnswer";
 import type { TrainingStep } from "../../generated/TrainingStep";
 import { ask, errorText } from "../../ipc";
+import {
+  chooseDaily,
+  type Daily,
+  dailyChoices,
+  newPositions,
+  readDaily,
+  useDaily,
+} from "./newPositions";
 
 const { page, choices, exercise, board, panel, actions } = exercisePage;
 
@@ -29,6 +37,7 @@ export function RepertoireTraining({
   close: () => void;
 }) {
   const [side, play] = useState<Side | null>(null);
+  const daily = useDaily();
   return (
     <div className={page}>
       <div className={choices}>
@@ -53,13 +62,39 @@ export function RepertoireTraining({
             </select>
           </label>
         )}
+        <label>
+          New positions
+          <select
+            value={daily}
+            onChange={({ target: { value } }) => chooseDaily(readDaily(value))}
+          >
+            {dailyChoices.map((choice) => (
+              <option key={choice} value={choice}>
+                {choice === "All" ? "All at once" : `${choice} a day`}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
-      <Questions key={side} path={path} side={side} />
+      <Questions
+        key={`${side} ${daily}`}
+        path={path}
+        side={side}
+        daily={daily}
+      />
     </div>
   );
 }
 
-function Questions({ path, side }: { path: string; side: Side | null }) {
+function Questions({
+  path,
+  side,
+  daily,
+}: {
+  path: string;
+  side: Side | null;
+  daily: Daily;
+}) {
   const [training, setTraining] = useState<Training>();
   const [problem, report] = useState<string>();
   const [verdict, setVerdict] = useState<Verdict>();
@@ -68,7 +103,12 @@ function Questions({ path, side }: { path: string; side: Side | null }) {
   const start = useCallback(() => {
     let current = true;
     report(undefined);
-    ask({ type: "TrainRepertoire", path, side }).then(
+    ask({
+      type: "TrainRepertoire",
+      path,
+      side,
+      new: newPositions(daily),
+    }).then(
       ({ training }) => {
         if (current) setTraining(training);
       },
@@ -79,7 +119,7 @@ function Questions({ path, side }: { path: string; side: Side | null }) {
     return () => {
       current = false;
     };
-  }, [path, side]);
+  }, [path, side, daily]);
   useEffect(start, [start]);
 
   if (!training)
@@ -95,13 +135,18 @@ function Questions({ path, side }: { path: string; side: Side | null }) {
     );
   if (training.next.type === "Done")
     return (
-      <NothingLeft positions={training.positions} due={training.next.due} />
+      <NothingLeft
+        positions={training.positions}
+        waiting={training.waiting}
+        due={training.next.due}
+      />
     );
   return (
     <Question
       key={round}
       path={path}
       side={side}
+      daily={daily}
       training={training}
       question={training.next}
       earlier={verdict}
@@ -116,11 +161,24 @@ function Questions({ path, side }: { path: string; side: Side | null }) {
 
 export function NothingLeft({
   positions,
+  waiting,
   due,
 }: {
   positions: number;
+  /** The new positions left for later days. */
+  waiting: number;
   due: number | null;
 }) {
+  if (waiting)
+    return (
+      <p role="status">
+        You are done for today.{" "}
+        {waiting === 1
+          ? "1 new position waits"
+          : `${waiting.toLocaleString("en")} new positions wait`}{" "}
+        for the next days.
+      </p>
+    );
   if (due === null)
     return <p>This repertoire has no moves to train for this side.</p>;
   return <KnownForNow count={positions} kind="position" due={due} />;
@@ -136,6 +194,7 @@ export type Verdict = {
 function Question({
   path,
   side,
+  daily,
   training,
   question,
   earlier,
@@ -143,6 +202,7 @@ function Question({
 }: {
   path: string;
   side: Side | null;
+  daily: Daily;
   training: Training;
   question: Question;
   /** The verdict on the move before the reply. */
@@ -168,7 +228,7 @@ function Question({
       try {
         const { answer } = await ask({
           type: "AnswerTraining",
-          training: { path, side },
+          training: { path, side, new: newPositions(daily) },
           key,
           played,
           missed,
@@ -188,7 +248,7 @@ function Question({
         setBusy(false);
       }
     },
-    [path, side, key, missed, question],
+    [path, side, daily, key, missed, question],
   );
   const onMove = useCallback(
     (move: ExerciseMove) => void answer(move),

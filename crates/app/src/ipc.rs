@@ -51,8 +51,8 @@ pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
     ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training,
-    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    NewPositions, PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult,
+    Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -757,6 +757,11 @@ pub enum Response {
         /// Every game with something to cite, in the order of the collection.
         games: Vec<CitedGame>,
     },
+    /// The Lichess studies in the library.
+    ListLibraryStudies {
+        /// The database of each study, by the ID of the study.
+        studies: BTreeMap<String, PathBuf>,
+    },
     /// Current profile metadata by path.
     LibraryCards {
         /// Personal collection settings.
@@ -1445,6 +1450,12 @@ pub enum Response {
     },
     /// The file manager received the selected location.
     RevealDatabase,
+    /// The whole database left the app as PGN.
+    ExportDatabase {
+        /// How many games it holds, or none if the player closed the dialog.
+        #[ts(type = "number | null")]
+        games: Option<u64>,
+    },
     /// The remaining databases after forgetting an entry.
     RemoveDatabase {
         /// Names and locations after removal.

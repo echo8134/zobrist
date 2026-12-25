@@ -425,15 +425,57 @@ await page.play("a7", "a6");
 await page.pressText("Position search");
 await says("no games", search, /No game reaches this position/);
 photograph("11-none");
+
+await page.press("Databases");
+await page.pressText("club");
+const exportable = async () =>
+  (await page.count('button[aria-label="Save as PGN"]:enabled')) === 1;
+await page.press("Save as PGN");
+await closePicker();
+await until("the games after the closed picker", exportable);
+assert.doesNotMatch(await page.text(found), /Saved/);
+assert.equal(await page.count('[role="alert"]'), 0);
+// The pushed file has the suggested name, and the picker would choose another one.
+adb("shell", "rm", "/sdcard/Download/club.pgn");
+await page.press("Save as PGN");
+await until(
+  "the button of the picker",
+  async () => tapOutside("Save") || tapOutside("SAVE"),
+);
+await says("the saved file", found, /Saved 3 games as PGN\./);
+photograph("12-saved");
+const saved = adb("shell", "cat", "/sdcard/Download/club.pgn");
+assert.equal(saved.match(/^\[Event "Club"\]$/gm)?.length, 3);
+assert.match(saved, /1\. d4 d5 2\. c4 1-0/);
+await page.press("Share");
+await until("the apps that take a file", async () =>
+  /ChooserActivity/.test(front()),
+);
+photograph("13-share");
+adb("shell", "input", "keyevent", "KEYCODE_BACK");
+await until("the games after the closed list of apps", exportable);
+await page.press("Back");
+await page.press("Import PGN");
+await choose("club.pgn");
+await says("the import of the export", list, /Imported 3 games into club 3\./);
+page.close();
+
+adb("shell", "am", "force-stop", app);
+page = await open();
+await until(
+  "a board after the last restart",
+  async () => (await page.count("cg-board piece")) > 0,
+);
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(
   kept
     .split("\n")
-    .filter((path) => /\.zobrist$|\/picked\//.test(path))
+    .filter((path) => /\.zobrist$|\.pgn$/.test(path))
     .sort(),
   [
     "./Zobrist/Databases/club 2.zobrist",
+    "./Zobrist/Databases/club 3.zobrist",
     "./Zobrist/Databases/club.zobrist",
     "./Zobrist/Databases/league.zobrist",
   ],

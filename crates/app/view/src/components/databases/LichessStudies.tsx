@@ -1,11 +1,11 @@
-import { Download, FolderInput, RefreshCw } from "lucide-react";
+import { Check, Download, FolderInput, RefreshCw } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 import { AccountRevision, type PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import { searchText } from "../../controls/searchText";
 import type { LichessStudy } from "../../generated/LichessStudy";
 import { ask, errorText } from "../../ipc";
-import { importGames, useDatabases } from "./DatabasesPage";
+import { importGames, openCollection, useDatabases } from "./DatabasesPage";
 import page from "./Imports.module.css";
 import { LatestImport } from "./LatestImport";
 
@@ -20,6 +20,7 @@ const {
   studyName,
   studyId,
   hint,
+  present,
 } = page;
 
 type Account = { name: string | null } | { error: string };
@@ -108,10 +109,24 @@ async function readStudies(name: string, show: (listing: Listing) => void) {
 }
 
 function Studies({ name, app }: { name: string; app: PageApp }) {
-  const busy = useDatabases(false, false).activity !== "Ready";
+  const { activity, entries } = useDatabases(false, false);
+  const busy = activity !== "Ready";
   const [listing, setListing] = useState<Listing>({ kind: "Loading" });
   const [title, setTitle] = useState("");
+  const [library, setLibrary] = useState<Record<string, string>>({});
   useEffect(() => void readStudies(name, setListing), [name]);
+  // Every import and every removed database changes the entries.
+  useEffect(() => {
+    let current = true;
+    ask({ type: "ListLibraryStudies" }).then(
+      ({ studies }) => current && setLibrary(studies),
+      // Without the marks every study can still be imported.
+      () => current && setLibrary({}),
+    );
+    return () => {
+      current = false;
+    };
+  }, [entries, listing]);
   const term = searchText(title.trim());
   const visible =
     listing.kind === "Ready"
@@ -167,7 +182,9 @@ function Studies({ name, app }: { name: string; app: PageApp }) {
       {visible && (
         <StudyList
           studies={visible}
+          library={library}
           busy={busy}
+          onOpen={(path) => openCollection(app, path)}
           onImport={(study) => start(study, false)}
           onChoosePlace={(study) => start(study, true)}
         />
@@ -178,12 +195,17 @@ function Studies({ name, app }: { name: string; app: PageApp }) {
 
 export function StudyList({
   studies,
+  library,
   busy,
+  onOpen,
   onImport,
   onChoosePlace,
 }: {
   studies: LichessStudy[];
+  /** The databases of the studies that were imported before, by the ID of the study. */
+  library: Record<string, string>;
   busy: boolean;
+  onOpen: (path: string) => void;
   onImport: (study: LichessStudy) => void;
   onChoosePlace: (study: LichessStudy) => void;
 }) {
@@ -195,6 +217,40 @@ export function StudyList({
         const { name, id } = study;
         const duplicate = (names.get(name) ?? 0) > 1;
         const label = duplicate ? `${name} (${id})` : name;
+        const title = (
+          <span className={studyName}>
+            {name}
+            {duplicate && <small className={studyId}>{id}</small>}
+          </span>
+        );
+        const path = library[id];
+        if (path)
+          return (
+            <li key={id}>
+              <span className={present}>
+                <Check aria-hidden="true" />
+                {title}
+                <small className={hint}>In your library</small>
+              </span>
+              <button
+                type="button"
+                aria-label={`Open ${label}`}
+                title={path}
+                onClick={() => onOpen(path)}
+              >
+                Open
+              </button>
+              <button
+                type="button"
+                aria-label={`Import ${label} again`}
+                title={`Import ${label} as another database`}
+                disabled={busy}
+                onClick={() => onImport(study)}
+              >
+                Import again
+              </button>
+            </li>
+          );
         return (
           <li key={id}>
             <button
@@ -206,10 +262,7 @@ export function StudyList({
               onClick={() => onImport(study)}
             >
               <Download aria-hidden="true" />
-              <span className={studyName}>
-                {name}
-                {duplicate && <small className={studyId}>{id}</small>}
-              </span>
+              {title}
               <small className={hint}>Import</small>
             </button>
             <button
