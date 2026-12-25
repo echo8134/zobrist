@@ -1,8 +1,10 @@
 import { expect, test, vi } from "vitest";
 import type { DesktopRequest } from "../generated/DesktopRequest";
+import type { GamePicture } from "../generated/GamePicture";
 import type { Response } from "../generated/Response";
 import { answer } from "./answers";
 import { type Games, openGames } from "./games";
+import type { BrowserGame } from "./rust/zobrist_browser";
 import program from "./rust/zobrist_browser_bg.wasm?url&inline";
 
 type Rust = typeof import("./rust/zobrist_browser");
@@ -179,19 +181,57 @@ test("a closed game answers nothing, and signing out closes all", async () => {
   expect(games.numbers()).toEqual([]);
 });
 
-test("a crash keeps the text of every game", async () => {
-  const { games, tell, ask } = await setUp();
-  const { game } = games.openCopy({ pgn: petrov, place: [0] });
-  const { BrowserGame } = await import("./rust/zobrist_browser");
-  vi.spyOn(BrowserGame.prototype, "edit").mockImplementationOnce(() => {
+async function crashOnce() {
+  const rust = await import("./rust/zobrist_browser");
+  vi.spyOn(rust.BrowserGame.prototype, "edit").mockImplementationOnce(function (
+    this: BrowserGame,
+  ) {
+    // The game stays borrowed, as after a crash in the middle of a change.
+    this.edit = () => {
+      throw new Error("recursive use of an object detected");
+    };
     throw new WebAssembly.RuntimeError("unreachable");
   });
+}
+
+test("after a crash the game goes on from its text", async () => {
+  const { games, tell, ask } = await setUp();
+  const { game } = games.openCopy({ pgn: petrov, place: [0] });
+  await crashOnce();
   const { picture } = await ask({ type: "DeleteRest", game });
   expect(picture?.notation).toHaveLength(4);
   expect(games.text(game)?.pgn).toBe(petrov);
   expect(tell.mock.calls).toEqual([
-    ["Zobrist could not finish your last change. Reload the page to go on."],
+    [
+      "Zobrist could not finish your last change. The game is as it was before, but earlier changes can no longer be undone.",
+    ],
   ]);
+  const next = await ask({ type: "DeleteRest", game });
+  expect(next.picture?.notation).toHaveLength(1);
+  expect(games.text(game)?.pgn).toBe("1. e4 *\n");
+});
+
+test("a change that was taken back does not block the next one", async () => {
+  const { games, tell, ask } = await setUp();
+  const full = `1. e4 {${"x".repeat(1_048_000)}} 1... e5 *`;
+  const { game, picture } = games.openCopy({ pgn: full, place: [0, 0] });
+  const comment = (from: GamePicture, text: string) =>
+    ask({
+      type: "EditMove",
+      game,
+      revision: from.revision,
+      editRevision: from.editRevision,
+      place: [0, 0],
+      action: { type: "SetComment", text },
+    });
+  const refused = await comment(picture, "x".repeat(1_048_500));
+  expect(tell.mock.calls).toEqual([
+    ["Your last change would make this game too large to save. It was undone."],
+  ]);
+  expect(refused.picture?.comment).toBe("");
+  if (!refused.picture) throw new Error("The page needs the current picture.");
+  const next = await comment(refused.picture, "Open game");
+  expect(next.picture?.comment).toBe("Open game");
 });
 
 test("signing out closes every game even after a crash", async () => {

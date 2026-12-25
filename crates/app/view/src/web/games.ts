@@ -39,6 +39,8 @@ type Edit = Extract<
   }
 >;
 
+const crashed =
+  "Zobrist could not finish your last change. The game is as it was before, but earlier changes can no longer be undone.";
 const stopped =
   "Zobrist could not finish your last change. Reload the page to go on.";
 
@@ -76,7 +78,10 @@ export async function openGames(tell: (reason: string) => void) {
     return new rust.BrowserGame(pgn, Uint32Array.from(place));
   }
 
-  /** Carries out one change. After a crash the texts still hold every game as it was before. */
+  /**
+   * Carries out one change. After a crash the texts still hold every game as it was before, and
+   * this one goes on from its text.
+   */
   function change<Result>(
     open: OpenGame,
     carry: (game: BrowserGame) => Result,
@@ -96,7 +101,13 @@ export async function openGames(tell: (reason: string) => void) {
       open.text = text;
       return result;
     } catch {
-      tell(stopped);
+      try {
+        open.rust = read(open.text.pgn, open.text.place);
+        open.picture = draw(open.rust, open.text);
+        tell(crashed);
+      } catch {
+        tell(stopped);
+      }
       return undefined;
     }
   }
@@ -160,7 +171,9 @@ export async function openGames(tell: (reason: string) => void) {
       const open = games.get(request.game);
       const taken =
         open && change(open, (game) => game.edit(JSON.stringify(request)));
-      return { type: request.type, picture: taken ? open.picture : null };
+      // A change that was taken back moved the revisions on, so the view needs the new picture.
+      const current = taken !== false && open?.picture;
+      return { type: request.type, picture: current || null };
     },
     SetTag: edit,
     SetResult: edit,
