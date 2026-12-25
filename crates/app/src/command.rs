@@ -1,6 +1,7 @@
 //! The one command that the view calls.
 
 use std::io;
+use std::path::PathBuf;
 
 use tauri::async_runtime::{block_on, spawn_blocking};
 use tauri::{Manager as _, State, Window};
@@ -16,12 +17,6 @@ pub(crate) async fn answer(
     games: State<'_, SharedGames>,
     window: Window,
 ) -> Result<Response, String> {
-    let data_directory = |window: &Window| {
-        window
-            .path()
-            .app_local_data_dir()
-            .map_err(std::io::Error::other)
-    };
     let write = games
         .start_write(&request)
         .map_err(|error| error.to_string())?;
@@ -116,4 +111,8 @@ pub(crate) async fn answer(
     task.await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
+}
+
+fn data_directory(window: &Window) -> io::Result<PathBuf> {
+    window.path().app_local_data_dir().map_err(io::Error::other)
 }

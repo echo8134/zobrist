@@ -104,8 +104,7 @@ pub use zobrist_board::{
     PuzzlePackage, PuzzlePackageRequest, PuzzleResult, PuzzleStart, ShapeEdit,
 };
 use zobrist_board::{
-    EditorPicture, MoveSquares, Side, comment_texts, first_game, pgn_text, square,
-    start_position,
+    EditorPicture, MoveSquares, Side, comment_texts, first_game, pgn_text, square, start_position,
 };
 
 mod cloud;
