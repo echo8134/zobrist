@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { clock } from "./Accounts";
-import type { Account, Case, CasePage, Register } from "./api";
+import type {
+  Account,
+  Case,
+  CasePage,
+  ErrorCount,
+  Register,
+  ServerStatus,
+} from "./api";
 import { OverviewCards } from "./Overview";
 
 const first = 1_766_584_800;
@@ -45,11 +52,18 @@ const opened = (state: Case["state"], ...times: number[]): Case => ({
   })),
 });
 
-function cards(accounts: Account[], feedback: CasePage | undefined) {
+function cards(
+  accounts: Account[],
+  feedback: CasePage | undefined,
+  status?: ServerStatus,
+  failures?: ErrorCount[],
+) {
   const html = renderToStaticMarkup(
     <OverviewCards
       register={{ ...register, accounts }}
       feedback={feedback}
+      status={status}
+      failures={failures}
       open={vi.fn()}
     />,
   );
@@ -115,5 +129,49 @@ test("the overview leaves out what the server did not answer", () => {
   expect(cards([ada], undefined).map(([name]) => name)).toEqual([
     "Sign-ups",
     "Storage",
+  ]);
+});
+
+test("the card of the server warns when the disk cannot hold what accounts may store", () => {
+  const disk = { totalBytes: 200 * 1024 ** 3, freeBytes: 9.5 * 1024 ** 3 };
+  const status = { version: "0.5.0", started: first, disk };
+  // Ada uses 0.5 GB of the 10 GB that all accounts may store.
+  expect(cards([ada], undefined, status).at(-1)).toEqual([
+    "Server",
+    `Version 0.5.0, running since ${clock.format(first * 1000)}`,
+    "9.5 GB of 200 GB free on the disk",
+  ]);
+  const full = { ...status, disk: { ...disk, freeBytes: 9.4 * 1024 ** 3 } };
+  expect(cards([ada], undefined, full).at(-1)).toEqual([
+    "Server",
+    "The disk is too small for the 10 GB that accounts may store",
+    "9.4 GB of 200 GB free on the disk",
+  ]);
+});
+
+test("the card of the errors counts only the last seven days", () => {
+  const failure = (week: number, last: number): ErrorCount => ({
+    kind: "request",
+    week,
+    count: 9,
+    first,
+    last,
+  });
+  const card = (...failures: ErrorCount[]) =>
+    cards([ada], undefined, undefined, failures).at(-1);
+  expect(card()).toEqual(["Errors", "None in the last 7 days"]);
+  expect(card(failure(0, first))).toEqual([
+    "Errors",
+    "None in the last 7 days",
+  ]);
+  expect(card(failure(1, second))).toEqual([
+    "Errors",
+    "1 in the last 7 days",
+    `The last on ${clock.format(second * 1000)}`,
+  ]);
+  expect(card(failure(2, first), failure(3, second))).toEqual([
+    "Errors",
+    "5 in the last 7 days",
+    `The last on ${clock.format(second * 1000)}`,
   ]);
 });

@@ -433,6 +433,10 @@ impl Storage {
         self.0.root.join(hex::encode(Sha256::digest(id.as_bytes())))
     }
 
+    pub(super) fn root(&self) -> &Path {
+        &self.0.root
+    }
+
     /// A file for the whole server, which is backed up together with the accounts.
     pub(super) fn shared_file(&self, name: &str) -> PathBuf {
         self.0.root.join(name)

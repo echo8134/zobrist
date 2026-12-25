@@ -827,6 +827,19 @@ pre {
 .overview .card[data-waiting="true"] > strong + span {
   color: inherit;
 }
+.status {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--gap) var(--inset);
+  margin: 0;
+  padding: var(--inset);
+}
+.status dt {
+  color: var(--muted);
+}
+.status dd {
+  margin: 0;
+}
 .parts {
   border-bottom: 1px solid var(--list-line-color);
 }
