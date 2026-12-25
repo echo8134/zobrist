@@ -286,6 +286,20 @@ fn a_cited_game_is_named_once_at_the_current_place() -> io::Result<()> {
 }
 
 #[test]
+fn a_citation_that_begins_like_another_one_is_still_added() -> io::Result<()> {
+    let mut editor = open("*\n")?;
+    for black in ["Ben Jr.", "Ben"] {
+        let cited = game(
+            &format!("[White \"Ada\"]\n[Black \"{black}\"]\n"),
+            "1. d4 *",
+        )?;
+        assert!(editor.cite_game(&cited));
+        assert!(!editor.cite_game(&cited));
+    }
+    assert_state(&editor, &[], "{Ada – Ben Jr.} {Ada – Ben} *\n")
+}
+
+#[test]
 fn a_refused_game_leaves_the_board_as_it_was() -> io::Result<()> {
     let before = "1. e4 *\n";
     let mut editor = open(before)?;

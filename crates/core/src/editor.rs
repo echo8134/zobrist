@@ -572,7 +572,7 @@ impl GameEditor {
     pub fn cite_game(&mut self, cited: &Game) -> bool {
         let citation = cited.citation();
         self.change(|state| match state.comments_here() {
-            Ok(comments) if !comments.iter().any(|earlier| earlier.contains(&citation)) => {
+            Ok(comments) if !comments.contains(&citation) => {
                 comments.push(citation);
                 true
             }
