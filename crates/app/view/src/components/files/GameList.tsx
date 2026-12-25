@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { use, useLayoutEffect, useRef, useState } from "react";
+import { Answered } from "../../component";
 import { AnalyseGames } from "../../controls/AnalyseGames";
 import styles from "../../controls/CollectionPage.module.css";
 import page from "../../controls/DocumentPage.module.css";
@@ -290,6 +291,7 @@ export function ChosenGameActions({
 }: {
   chosen: ReturnType<typeof useChosenGames>;
 }) {
+  const answered = use(Answered);
   const current = selection?.current;
   return (
     <GameActions
@@ -298,6 +300,7 @@ export function ChosenGameActions({
         current
           ? gameEntries({
               selected: true,
+              answered,
               boards: boards(current),
               act: (action) => act(current, action),
               copy: () => copy(current),
@@ -341,6 +344,7 @@ export function GameList({
   selectBeforeOpen = false,
   openDatabase,
 }: Props) {
+  const answered = use(Answered);
   const { sort, descending } = query;
   const { page, visible } = pageOf(matches, query);
   const table = useRef<HTMLDivElement>(null);
@@ -362,13 +366,15 @@ export function GameList({
       {printed && (
         <PrintGames path={path} {...printed} onClose={chosen.closePrinted} />
       )}
-      <AnalyseGames
-        path={path}
-        {...(analysed ?? { numbers: undefined })}
-        onClose={chosen.closeAnalysed}
-        created={chosen.created}
-        openDatabase={openDatabase}
-      />
+      {answered("AnalyseDatabaseGames") && (
+        <AnalyseGames
+          path={path}
+          {...(analysed ?? { numbers: undefined })}
+          onClose={chosen.closeAnalysed}
+          created={chosen.created}
+          openDatabase={openDatabase}
+        />
+      )}
       <GamePreview
         game={
           preview

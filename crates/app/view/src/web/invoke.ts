@@ -2,6 +2,7 @@ import type { BoardAppearance } from "../generated/BoardAppearance";
 import type { BoardPalette } from "../generated/BoardPalette";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { PieceSet } from "../generated/PieceSet";
+import { type Answers, answer, answers } from "./answers";
 
 const key = "zobrist.board";
 
@@ -12,7 +13,7 @@ const start: BoardAppearance = {
   showCoordinates: true,
   pieceSize: 100,
   highlightRepertoire: false,
-  liveAnalysis: false,
+  ratedMoves: "none",
 };
 const pieceSets: Record<PieceSet, true> = {
   cburnett: true,
@@ -63,21 +64,28 @@ function savedBoard(): BoardAppearance {
   return start;
 }
 
-/** Takes the place of the Tauri command in the build of the web app, so shared parts ask alike. */
-export async function invoke(
-  _command: "answer",
-  { request }: { request: DesktopRequest },
-): Promise<unknown> {
-  const { type } = request;
-  if (type === "GetBoardAppearance") return { type, appearance: savedBoard() };
-  if (type === "SetBoardAppearance") {
-    const { appearance } = request;
+/** The answers that need no account. The sign-in page already shows the board of the player. */
+const page: Answers = {
+  GetBoardAppearance: ({ type }) => ({ type, appearance: savedBoard() }),
+  SetBoardAppearance: ({ type, appearance }) => {
     try {
       window.localStorage.setItem(key, JSON.stringify(appearance));
     } catch {
       // When storage is unavailable the choice lasts until the page is closed.
     }
     return { type, appearance };
-  }
-  throw new Error(`The web app cannot answer ${type}.`);
+  },
+};
+
+/** Takes the place of the Tauri command in the build of the web app, so shared parts ask alike. */
+export function invoke(
+  _command: "answer",
+  { request }: { request: DesktopRequest },
+): Promise<unknown> {
+  return answer(page, request);
+}
+
+/** The value of `Answered` in the web app. The answers of the session stand before a page asks. */
+export function answered(type: DesktopRequest["type"]) {
+  return answers(page, type);
 }

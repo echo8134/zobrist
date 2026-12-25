@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { PageApp } from "../../component";
+import { Answered, type PageApp } from "../../component";
 import type { GamePicture } from "../../generated/GamePicture";
 import type { Response } from "../../generated/Response";
 import { ask } from "../../ipc";
@@ -545,4 +545,46 @@ test("files and folders keep their order until the player sorts them by name", (
     root,
     other,
   ]);
+});
+
+test("a file and a folder show no control that nothing can answer", async () => {
+  const folder = { kind: "Folder", name: "Saved", path: "/Saved" } as const;
+  const file = { kind: "File", name: "Cup", path: "/Saved/Cup.pgn" } as const;
+  vi.mocked(ask)
+    .mockResolvedValueOnce({ type: "ReadPgnFolder", entries: [file] })
+    .mockResolvedValueOnce({
+      type: "OpenListedPgnFile",
+      answer: {
+        type: "File",
+        path: file.path,
+        rows: games.slice(0, 1),
+        problems: 0,
+        version: "1",
+      },
+    });
+  await openListed(folder, app);
+  await openListed(file, app);
+  const labels = (documentPath: string, answered: boolean) => {
+    const page = renderToStaticMarkup(
+      createElement(
+        Answered,
+        { value: () => answered },
+        createElement(files.page.view, { app, documentPath }),
+      ),
+    );
+    return [
+      "New PGN…",
+      "Convert to database…",
+      "Delete game 1",
+      "Refresh",
+    ].filter((label) => page.includes(label));
+  };
+  expect(labels(folder.path, true)).toEqual(["New PGN…", "Refresh"]);
+  expect(labels(folder.path, false)).toEqual(["Refresh"]);
+  expect(labels(file.path, true)).toEqual([
+    "Convert to database…",
+    "Delete game 1",
+    "Refresh",
+  ]);
+  expect(labels(file.path, false)).toEqual(["Refresh"]);
 });
