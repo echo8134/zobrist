@@ -88,6 +88,12 @@
   border-top: 1px solid var(--analysis-line);
 }
 
+/* In the place of the hint that the notation draws itself. */
+.hint {
+  margin: 0;
+  color: var(--analysis-muted);
+}
+
 /* Held sideways, a phone in a browser has the room beside the board. The players and the move
    controls stand there too, as in BoardPage.module.css. */
 @media (min-aspect-ratio: 8 / 5) and (max-height: 500px) and (pointer: coarse) {

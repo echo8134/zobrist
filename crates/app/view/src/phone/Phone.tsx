@@ -77,7 +77,7 @@ const {
   message,
   question,
   refusedSave,
-  text,
+  hint,
 } = styles;
 const { iconButton } = iconButtons;
 
@@ -756,7 +756,7 @@ function PhoneBoard({
             focused={focused}
             newGameActions={
               moreActions && (
-                <p className={text}>
+                <p className={hint}>
                   Play a move or paste a PGN from the menu More.
                 </p>
               )
