@@ -77,7 +77,7 @@ pub(super) fn routes(storage: Storage, mail: Mail) -> Router {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum App {
+pub(super) enum App {
     Web,
     Desktop,
 }
@@ -125,6 +125,12 @@ struct Mark {
     done: bool,
 }
 
+pub(super) fn valid_version(version: Option<&str>) -> bool {
+    version.is_none_or(|version| {
+        version.chars().count() <= VERSION_CHARS && !version.contains(char::is_control)
+    })
+}
+
 async fn send(
     State(feedback): State<Feedback>,
     Extension(user): Extension<User>,
@@ -141,9 +147,7 @@ async fn send(
     if text.chars().count() > TEXT_CHARS {
         return Err(TOO_LONG);
     }
-    if message.version.as_ref().is_some_and(|version| {
-        version.chars().count() > VERSION_CHARS || version.contains(char::is_control)
-    }) {
+    if !valid_version(message.version.as_deref()) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid version."));
     }
     let record = Record {
