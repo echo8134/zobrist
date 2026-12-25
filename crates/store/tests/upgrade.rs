@@ -1,9 +1,11 @@
 //! Collections that Zobrist wrote up to version 0.3.0, as the callers that upgrade them see them.
 
 use std::error::Error;
+use std::fs::{self, File};
+use std::io::{self, Read as _, Seek as _};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::{env, fs, io, process};
+use std::{env, process, thread};
 
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
@@ -341,6 +343,31 @@ fn an_old_collection_is_neither_copied_nor_extended_before_its_upgrade() -> Resu
     let sources = [path.clone()];
     assert!(compose_collection(&sources, &copy, &PendingWrite::default()).is_err());
     assert_eq!(fs::read(&path)?, FIXTURE);
+    assert_eq!(directory.files()?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_collection_stays_readable_while_its_upgrade_replaces_it() -> Result<()> {
+    let directory = Directory::new("readable")?;
+    let path = directory.0.join("games.zobrist");
+    for _ in 0..20 {
+        fs::write(&path, FIXTURE)?;
+        let mut opened_before = File::open(&path)?;
+        thread::scope(|scope| -> io::Result<()> {
+            let upgrading = scope.spawn(|| upgrade(&path));
+            while !upgrading.is_finished() {
+                let mut start = [0; 8];
+                opened_before.rewind()?;
+                opened_before.read_exact(&mut start)?;
+                assert_eq!(start, *b"ZOBRIST\0");
+                File::open(&path)?.read_exact(&mut start)?;
+                assert_eq!(start, *b"ZOBRIST\0");
+            }
+            upgrading.join().unwrap()
+        })?;
+        assert_eq!(Database::open(&path)?.game_count(), 2);
+    }
     assert_eq!(directory.files()?, 1);
     Ok(())
 }
