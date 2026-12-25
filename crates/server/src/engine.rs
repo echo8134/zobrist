@@ -247,15 +247,21 @@ impl Remote {
             Err(reason) => return Some(reason),
         };
         let seconds = meter.seconds();
+        let mut failed_start = false;
         // The limits run beside the conversation and beside each other, so neither a player who
         // accepts nothing nor a slow disk can hold them up.
         let reason = tokio::select! {
             reason = meter.run() => Some(reason),
             reason = self.watch(&account, sign_in) => Some(reason),
             _ = &mut seat.replaced => Some(Reason::Replaced),
-            reason = self.converse(socket, seconds) => reason,
+            reason = self.converse(socket, seconds, &mut failed_start) => reason,
         };
-        meter.stop();
+        // Nothing that a player does can make a start fail, so nobody gets time for free this way.
+        if failed_start {
+            meter.cancel();
+        } else {
+            meter.stop();
+        }
         reason
     }
 
@@ -278,9 +284,15 @@ impl Remote {
         }
     }
 
-    async fn converse(&self, socket: &mut WebSocket, seconds: u64) -> Option<Reason> {
+    async fn converse(
+        &self,
+        socket: &mut WebSocket,
+        seconds: u64,
+        failed_start: &mut bool,
+    ) -> Option<Reason> {
         let start = Instant::now();
         let Some((program, mut ears, mouth)) = program::call(&self.0.socket).await else {
+            *failed_start = true;
             return Some(Reason::Unavailable);
         };
         let started = Answer::Started {

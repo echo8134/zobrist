@@ -280,7 +280,7 @@ impl Meter {
             Ok(Ok(())) => Ok(meter),
             Ok(Err(reason)) => Err(reason),
             Err(_) => {
-                meter.stop();
+                meter.cancel();
                 Err(Reason::Unavailable)
             }
         }
@@ -325,9 +325,19 @@ impl Meter {
         Ok(())
     }
 
-    /// Settles the time, without holding up the player for it. A second that has begun counts.
-    pub(super) fn stop(mut self) {
+    /// Counts the time since the start. A second that has begun counts.
+    pub(super) fn stop(self) {
         let time = self.start.elapsed();
+        self.settle(time);
+    }
+
+    /// Counts nothing, because the engine never began to work.
+    pub(super) fn cancel(self) {
+        self.settle(Duration::ZERO);
+    }
+
+    /// Writes down the time that counts, without holding up the player for it.
+    fn settle(mut self, time: Duration) {
         tokio::spawn(async move {
             if self.next.is_some() {
                 self.extend().await.ok();
