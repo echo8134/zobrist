@@ -11,8 +11,9 @@ import { pieceSets } from "../board/BoardSettings";
 import { type Component, Site } from "../component";
 import { Entry } from "../controls/Cards";
 import cards from "../controls/Cards.module.css";
-import { answersOnTheirWay } from "../ipc";
+import { answersOnTheirWay, errorText } from "../ipc";
 import { AccountDetails } from "./Accounts";
+import { Administration } from "./Administration";
 import type { Client, User } from "./api";
 import { keeperOfBoards, openBoards } from "./boards";
 import { hasUnfinishedComment } from "./drafts";
@@ -25,8 +26,9 @@ const { plan, licenses } = styles;
 type Pages = NonNullable<ComponentProps<typeof Site>["value"]>;
 
 function pageOf(name: string): Component["page"] & object {
-  function View() {
-    return use(Site)?.pages[name];
+  // The frame keeps a page that is out of sight. Opening it again asks the server again.
+  function View({ active }: { active?: boolean }) {
+    return active && use(Site)?.pages[name];
   }
   return { icon: name === "User" ? UserIcon : ShieldCheck, view: View };
 }
@@ -40,25 +42,28 @@ export const administration = {
 
 /** Puts the parts of the website that belong to an account into the frame. */
 export function sitePages({
-  administration,
+  api,
+  account,
+  signingOut,
   feedback,
   privacy,
-  user,
 }: {
-  user: ReactNode;
+  api: Client;
+  account: User;
+  signingOut: SigningOut;
   feedback: ReactNode;
-  /** Nothing for a player who is no administrator. */
-  administration: ReactNode;
   /** Nothing without a log of what players use. */
   privacy: ReactNode;
 }): Pages {
   return {
     pages: {
-      User: user,
+      User: <UserPage api={api} user={account} signingOut={signingOut} />,
       // The class brings the controls of the website, which these two are made of.
       Feedback: <div className="page">{feedback}</div>,
-      Administration: administration ? (
-        <div className="page">{administration}</div>
+      Administration: account.administrator ? (
+        <div className="page">
+          <Administration api={api} />
+        </div>
       ) : null,
     },
     settings: {
@@ -92,17 +97,19 @@ function Licenses() {
   );
 }
 
-type AccountProps = {
-  api: Client;
-  user: User;
-  /** Shows the sign-in page to a player who came with an access code. */
-  signOut: () => void;
-  /** Draws the open games again, after some of them were saved here. */
-  reopen: () => void;
-};
+/** What the page User shows about signing out. */
+type SigningOut = { start: () => void; busy: boolean; notice: string };
 
 /** The page User of the website, with the cards of the one in the desktop app. */
-export function UserPage({ api, user, signOut, reopen }: AccountProps) {
+export function UserPage({
+  api,
+  user,
+  signingOut: { start, busy, notice },
+}: {
+  api: Client;
+  user: User;
+  signingOut: SigningOut;
+}) {
   return (
     <div className={content}>
       <section aria-labelledby="zobrist-account">
@@ -110,7 +117,34 @@ export function UserPage({ api, user, signOut, reopen }: AccountProps) {
           Zobrist account
         </h2>
         <div className={card}>
-          <SignedIn api={api} user={user} signOut={signOut} reopen={reopen} />
+          <Entry
+            icon={<UserIcon aria-hidden="true" />}
+            end={
+              <button
+                type="button"
+                className={action}
+                disabled={busy}
+                onClick={start}
+              >
+                Sign out
+              </button>
+            }
+          >
+            <p className={name}>
+              Signed in as <bdi>{user.name}</bdi>
+            </p>
+            {user.email && user.email !== user.name && (
+              <p className={description}>{user.email}</p>
+            )}
+            <div className={plan}>
+              <AccountDetails api={api} />
+            </div>
+            {notice && (
+              <p role="alert" className={refusal}>
+                {notice}
+              </p>
+            )}
+          </Entry>
         </div>
       </section>
       <section aria-labelledby="this-browser">
@@ -131,8 +165,10 @@ export function UserPage({ api, user, signOut, reopen }: AccountProps) {
   );
 }
 
-/** Why the player cannot sign out yet, or how many open games have unsaved changes. */
-export async function signOutObstacle(): Promise<string | number> {
+/** Why the player cannot sign out yet, or how many games of the account would lose changes. */
+export async function signOutObstacle(
+  account: string,
+): Promise<string | number> {
   // The press on the button can have sent the text of a field.
   await answersOnTheirWay("boards");
   const { games, keeper } = await openBoards();
@@ -140,17 +176,34 @@ export async function signOutObstacle(): Promise<string | number> {
     return "A game is still being saved. Try again in a moment.";
   if (hasUnfinishedComment(games.numbers()))
     return "You have not finished a comment. Go back to its game and save or cancel it before you sign out.";
-  return keeper.unsaved();
+  return keeper.unsavedBeforeSignOut(account);
 }
 
-function SignedIn({ api, user, signOut, reopen }: AccountProps) {
+/**
+ * Signs the player out of the frame. The page around the frame calls this, because the page User
+ * can go while a game is still being saved, and the games may only go together with the session.
+ */
+export function useSignOut({
+  api,
+  account,
+  signOut,
+  reopen,
+}: {
+  api: Client;
+  account: string;
+  /** Shows the sign-in page to a player who came with an access code. */
+  signOut: () => void;
+  /** Draws the open games again, after some of them were saved or opened here. */
+  reopen: () => void;
+}) {
   const [unsaved, setUnsaved] = useState<number>();
-  const [leaving, setLeaving] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  /** Whether the frame still shows the games as they were before the question. */
+  const [outdated, setOutdated] = useState(false);
   const form = useRef<HTMLFormElement>(null);
 
   async function leave() {
-    setLeaving(true);
     // The games leave the browser first, because the form leaves this page.
     await keeperOfBoards()?.signOut();
     if (!api.nonce) return signOut();
@@ -158,60 +211,59 @@ function SignedIn({ api, user, signOut, reopen }: AccountProps) {
     form.current?.submit();
   }
 
-  async function ask() {
+  async function start() {
+    setBusy(true);
     setNotice("");
-    const found = await signOutObstacle();
+    const { games } = await openBoards();
+    const open = games.numbers().length;
+    const found = await signOutObstacle(account);
+    if (found === 0) return leave();
     if (typeof found === "string") setNotice(found);
-    else if (found) setUnsaved(found);
-    else await leave();
+    else {
+      setUnsaved(found);
+      // The games of closed tabs open here before the question.
+      setOutdated(games.numbers().length !== open);
+    }
+    setBusy(false);
   }
 
-  return (
-    <Entry
-      icon={<UserIcon aria-hidden="true" />}
-      end={
+  async function save() {
+    setOutdated(true);
+    const reason = await keeperOfBoards()?.saveAll().catch(errorText);
+    // What changed since the question needs an answer of its own.
+    const found = await signOutObstacle(account);
+    if (typeof found === "string") return reason ?? found;
+    if (found) setUnsaved(found);
+    return reason ?? (found ? "A game has changed since." : undefined);
+  }
+
+  const signingOut: SigningOut = { start: () => void start(), busy, notice };
+  return {
+    signingOut,
+    /** Stands beside the frame, so that nothing in the frame can hide or close it. */
+    question: (
+      <>
         <form
           ref={form}
           action="/auth/logout"
           method="post"
           autoComplete="off"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void ask();
-          }}
+          hidden
         >
           {api.nonce && <input type="hidden" name="nonce" value={api.nonce} />}
-          <button type="submit" className={action} disabled={leaving}>
-            Sign out
-          </button>
         </form>
-      }
-    >
-      <p className={name}>
-        Signed in as <bdi>{user.name}</bdi>
-      </p>
-      {user.email && user.email !== user.name && (
-        <p className={description}>{user.email}</p>
-      )}
-      <div className={plan}>
-        <AccountDetails api={api} />
-      </div>
-      {notice && (
-        <p role="alert" className={refusal}>
-          {notice}
-        </p>
-      )}
-      {unsaved !== undefined && (
-        <SignOutQuestion
-          unsaved={unsaved}
-          save={async () => keeperOfBoards()?.saveAll()}
-          signOut={() => void leave()}
-          stay={() => {
-            setUnsaved(undefined);
-            if (keeperOfBoards()?.unsaved() !== unsaved) reopen();
-          }}
-        />
-      )}
-    </Entry>
-  );
+        {unsaved !== undefined && (
+          <SignOutQuestion
+            unsaved={unsaved}
+            save={save}
+            signOut={() => void leave()}
+            stay={() => {
+              setUnsaved(undefined);
+              if (outdated) reopen();
+            }}
+          />
+        )}
+      </>
+    ),
+  };
 }

@@ -341,21 +341,29 @@ export function boardKeeper(games: Games, shelf: Shelf) {
     async saveAll() {
       if (!session) return ended;
       const { api, signal } = session;
-      const refused = finishComments(games);
+      // Those of an earlier page are told once here. The others stay open in their notation.
+      const refused = [
+        ...(account?.comments.splice(0) ?? []),
+        ...finishComments(games),
+      ];
       if (refused.length) return refusedComments(refused);
       const reason = await saving.saveAll(api);
       return signal.aborted ? ended : reason;
     },
     /**
-     * How many games a sign-out of this account would lose. First opens the games of its closed
-     * tabs here, so that they can be saved too. Draw the boards again if the player stays.
+     * How many games and refused comments a sign-out of this account would lose. First opens the
+     * games of its closed tabs here, so that they can be saved too. Draw the boards again if the
+     * player stays.
      */
     async unsavedBeforeSignOut(owner: string) {
       const into = account;
       if (into?.owner !== owner) {
         // An account without access gets no boards.
         const records = await recordsOf(owner).catch(() => []);
-        return records.flatMap(({ boards }) => boards).filter(isUnsaved).length;
+        return records.flatMap(({ boards, comments = [] }) => [
+          ...boards.filter(isUnsaved),
+          ...comments,
+        ]).length;
       }
       if (into.readable && !into.forgotten) {
         try {
@@ -373,7 +381,11 @@ export function boardKeeper(games: Games, shelf: Shelf) {
           // What this page has open still counts.
         }
       }
-      return unsaved() + into.unopened.filter(isUnsaved).length;
+      return (
+        unsaved() +
+        into.unopened.filter(isUnsaved).length +
+        into.comments.length
+      );
     },
     /**
      * The player signs out, or their account is deleted. Closes all games and deletes them from

@@ -349,17 +349,19 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// Begins the exchange with a program that goes by this name until it tells its own.
+    /// Begins the exchange with a program that goes by this name until it tells its own. The
+    /// values override the program's own settings.
     #[must_use]
     pub fn start(
         name: &str,
         revision: usize,
         position: Position,
         line_count: LineCount,
+        values: BTreeMap<String, String>,
     ) -> (Self, Vec<String>) {
         let conversation = Self {
             analysis: Analysis::new(Path::new(name), revision, position, line_count),
-            exchange: Exchange::new(BTreeMap::new(), None),
+            exchange: Exchange::new(values, None),
         };
         (conversation, vec!["uci".to_owned()])
     }
