@@ -110,11 +110,13 @@ fn seal(bytes: &mut [u8], content: Range<usize>) -> Option<()> {
 }
 
 const MAGIC: &[u8] = b"ZOBRIST\0";
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 const DATABASE_HEADER: usize = 28;
 const STATE_START: usize = 44;
-const SEGMENT_ENTRY: usize = 60;
+const SEGMENT_ENTRY: usize = 68;
 const BLOCK: usize = 16 * 1024;
+/// The first byte of a block that is not packed.
+const AS_IT_IS: u8 = 0;
 
 /// What the newest state of a game database names.
 #[derive(Clone, Default)]
@@ -124,6 +126,26 @@ pub struct Collection {
     /// The number of tag values.
     pub values: u64,
     pub indexes: Vec<Vec<u8>>,
+}
+
+/// The five parts of a segment, from its packed blocks.
+fn unpack(file: &[u8], start: usize, packed: usize, lengths: [usize; 5]) -> Option<Vec<u8>> {
+    let length = lengths.into_iter().try_fold(0, usize::checked_add)?;
+    let table = start.checked_add(packed)?;
+    let mut content = Vec::new();
+    let mut first = start;
+    for block in 0..length.div_ceil(BLOCK) {
+        let end = u32::from_le_bytes(number(file, table.checked_add(block * 4)?)?);
+        let end = start.checked_add(end as usize)?;
+        let (way, bytes) = file.get(first..end)?.split_first()?;
+        if *way == AS_IT_IS {
+            content.extend_from_slice(bytes);
+        } else {
+            content.extend(zstd::bulk::decompress(bytes, BLOCK).ok()?);
+        }
+        first = end;
+    }
+    Some(content)
 }
 
 impl Collection {
@@ -146,11 +168,15 @@ impl Collection {
         };
         let mut entry = state + STATE_START;
         for _ in 0..count(36)? {
-            let mut offset = u64_at(file, entry)?;
+            let mut lengths = [0; 5];
+            for (index, length) in lengths.iter_mut().enumerate() {
+                *length = u64_at(file, entry + 16 + index * 8)?;
+            }
+            let bytes = unpack(file, u64_at(file, entry)?, u64_at(file, entry + 56)?, lengths)?;
+            let mut bytes = bytes.as_slice();
             let mut parts = <[Vec<u8>; 5]>::default();
-            for (index, bytes) in parts.iter_mut().enumerate() {
-                *bytes = part(offset, u64_at(file, entry + 16 + index * 8)?)?;
-                offset += bytes.len();
+            for (part, length) in parts.iter_mut().zip(lengths) {
+                *part = bytes.split_off(..length)?.to_vec();
             }
             let games = u64_at(file, entry + 8)? as u64;
             collection.segments.push((games, parts));
@@ -193,18 +219,27 @@ impl Collection {
         let mut entries = Vec::new();
         for (games, parts) in &self.segments {
             let start = file.len();
+            let mut content = Vec::new();
             entries.extend((start as u64).to_le_bytes());
             entries.extend(games.to_le_bytes());
             for part in parts {
                 entries.extend((part.len() as u64).to_le_bytes());
-                file.extend_from_slice(part);
+                content.extend_from_slice(part);
             }
-            let blocks = file[start..].chunks(BLOCK);
-            let checksums: Vec<_> = blocks
-                .flat_map(|block| crc32fast::hash(block).to_le_bytes())
-                .collect();
-            entries.extend(crc32fast::hash(&checksums).to_le_bytes());
-            file.extend(checksums);
+            // Blocks that stay as they are let the mutator see the content.
+            let mut table = Vec::new();
+            let mut checksums = Vec::new();
+            for block in content.chunks(BLOCK) {
+                let first = file.len();
+                file.push(AS_IT_IS);
+                file.extend_from_slice(block);
+                table.extend(((file.len() - start) as u32).to_le_bytes());
+                checksums.extend(crc32fast::hash(&file[first..]).to_le_bytes());
+            }
+            table.extend(checksums);
+            entries.extend(((file.len() - start) as u64).to_le_bytes());
+            entries.extend(crc32fast::hash(&table).to_le_bytes());
+            file.extend(table);
         }
         for index in &self.indexes {
             entries.extend((file.len() as u64).to_le_bytes());
@@ -285,9 +320,8 @@ pub fn seal_index(file: &mut [u8]) -> Option<()> {
     let values = u64_at(file, footer + 64)?;
     let directory = u64_at(file, footer + 72)?;
     let buckets = u64_at(file, footer + 80)?;
-    let blocks = games.div_ceil(32) + 1;
+    let blocks = games.div_ceil(128) + 1;
     let bucket_directory = directory.checked_add(blocks.checked_mul(8)?)?;
-    let width = if games <= 1 << 24 { 5 } else { 6 };
 
     for block in 1..blocks {
         let start = u64_at(file, directory + (block - 1) * 8)?;
@@ -311,7 +345,7 @@ pub fn seal_index(file: &mut [u8]) -> Option<()> {
             bytes[..5].copy_from_slice(&distance);
             let distance = u64::from_le_bytes(bytes) as usize;
             if let Some(list) = start.checked_sub(distance) {
-                seal_list(file, list, width);
+                seal_list(file, list);
             }
         }
         seal(file, start..start + length);
@@ -374,16 +408,27 @@ fn seal_lists(file: &mut [u8], tables: usize, games: usize) -> Option<()> {
     Some(())
 }
 
-fn seal_list(file: &mut [u8], start: usize, width: usize) -> Option<()> {
-    let count = u32::from_le_bytes(number(file, start + 10)?) as usize;
-    let moves = usize::from(u16::from_le_bytes(number(file, start + 14)?));
-    let head = start + 16 + moves * 18;
-    seal(file, start..head)?;
-    let mut group = head + 4;
-    for first in (0..count).step_by(512) {
-        let end = group + (count - first).min(512) * width;
-        seal(file, group..end)?;
-        group = end + 4;
+fn seal_list(file: &mut [u8], start: usize) -> Option<()> {
+    let head = usize::from(u16::from_le_bytes(number(file, start + 10)?));
+    let checksum = start + head.checked_sub(4).filter(|head| *head > 12)?;
+    // The number of games is written with seven bits per byte.
+    let mut count = 0;
+    for index in 0..4 {
+        let byte = usize::from(*file.get(start + 12 + index)?);
+        count |= (byte & 0x7f) << (7 * index);
+        if byte < 0x80 {
+            break;
+        }
+    }
+    seal(file, start..checksum)?;
+    let groups = count.div_ceil(512);
+    let first = start + head + groups * 4;
+    let mut group = first;
+    for index in 0..groups {
+        let end = u32::from_le_bytes(number(file, start + head + index * 4)?);
+        let end = first + end as usize;
+        seal(file, group..end.checked_sub(4).filter(|end| *end >= group)?)?;
+        group = end;
     }
     Some(())
 }

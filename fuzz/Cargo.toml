@@ -16,6 +16,7 @@ cargo-fuzz = true
 crc32fast = "1.5"
 libfuzzer-sys = "0.4"
 shakmaty = "0.30.2"
+zstd = { version = "0.13", default-features = false }
 zobrist-core = { path = "../crates/core" }
 zobrist-engine = { path = "../crates/engine" }
 zobrist-store = { path = "../crates/store" }

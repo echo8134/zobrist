@@ -103,3 +103,77 @@ pub(super) fn word_of(code: u8, position: &Chess) -> io::Result<u16> {
     }
     Err(damaged())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use shakmaty::CastlingMode;
+    use shakmaty::fen::Fen;
+
+    use super::*;
+    use crate::codec::{legal_move, write_move};
+
+    #[test]
+    fn every_legal_move_comes_back_from_its_own_code() -> Result<(), Box<dyn Error>> {
+        let standard = CastlingMode::Standard;
+        for (fen, mode, moves) in [
+            (
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                standard,
+                20,
+            ),
+            (
+                "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+                standard,
+                48,
+            ),
+            // En passant, for either side, and once with a pinned pawn.
+            ("4k3/8/8/3pPp2/8/8/8/4K3 w - f6 0 1", standard, 7),
+            ("4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 1", standard, 7),
+            ("8/8/8/K2pP2r/8/8/8/4k3 w - d6 0 1", standard, 6),
+            // Promotions with and without a capture.
+            ("1n2k3/P7/8/8/8/8/6p1/4K2R b K - 0 1", standard, 16),
+            ("1n2k3/P7/8/8/8/8/6p1/4K2R w K - 0 1", standard, 21),
+            // In Chess960, the king may stand beside its rook or castle without moving.
+            (
+                "1rk1r3/pppppppp/8/8/8/8/PPPPPPPP/1RK1R3 w EBeb - 0 1",
+                CastlingMode::Chess960,
+                24,
+            ),
+            ("k7/8/8/8/8/8/8/5K1R w H - 0 1", CastlingMode::Chess960, 14),
+            // The most moves that any known position has.
+            (
+                "R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1",
+                standard,
+                218,
+            ),
+        ] {
+            let position: Chess = fen.parse::<Fen>()?.into_position(mode)?;
+            let legal = position.legal_moves();
+            assert_eq!(legal.len(), moves, "{fen}");
+            let mut codes = Vec::new();
+            for played in legal.into_iter().map(Some).chain([None]) {
+                write_move(&mut codes, played, &position)?;
+                let word = word_of(codes[codes.len() - 1], &position)?;
+                assert_eq!(legal_move(word, &position)?, played, "{fen}");
+            }
+            assert_eq!(codes.last(), Some(&255));
+            codes.sort_unstable();
+            codes.dedup();
+            assert_eq!(codes.len(), moves + 1, "{fen}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_code_beyond_the_moves_of_the_position_is_damage() {
+        // The king reaches its two rooks, so there are two more codes than moves.
+        let start = Chess::new();
+        assert_eq!(word_of(0, &start).unwrap(), 1 | 16 << 6);
+        assert_eq!(word_of(21, &start).unwrap(), 15 | 31 << 6);
+        for code in [22, 254] {
+            assert!(word_of(code, &start).is_err());
+        }
+    }
+}

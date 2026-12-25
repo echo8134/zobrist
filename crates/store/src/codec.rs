@@ -975,9 +975,8 @@ fn skip_annotations(annotations: &mut impl BufRead) -> io::Result<()> {
         let operand = match read_bytes(annotations)? {
             [END_GAME] => return Ok(()),
             [MAIN_MOVE | BEGIN_VARIATION | END_VARIATION] => 0,
-            [VARIATION_MOVE] => 1,
+            [VARIATION_MOVE | SYMBOL] => 1,
             [COMMENT] => read_number(annotations)?,
-            [SYMBOL] => 1,
             _ => return Err(damaged()),
         };
         skip(annotations, operand)?;
@@ -1217,7 +1216,9 @@ mod tests {
         let added = super::Dictionary::of_added(&database, 0, 0).unwrap();
         assert!(added.value(&database, &mut reader, last).is_ok());
         for dictionary in [dictionary, &added] {
-            let missing = dictionary.value(&database, &mut reader, last + 1).unwrap_err();
+            let missing = dictionary
+                .value(&database, &mut reader, last + 1)
+                .unwrap_err();
             assert_eq!(missing.kind(), std::io::ErrorKind::InvalidData);
         }
     }

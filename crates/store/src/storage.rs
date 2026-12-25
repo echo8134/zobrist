@@ -32,6 +32,7 @@ const STATE_START: usize = 44;
 #[derive(Debug)]
 pub(super) struct Source {
     pub file: File,
+    /// Counts a packed block with all its bytes.
     #[cfg(test)]
     pub bytes_read: AtomicU64,
 }
@@ -271,6 +272,11 @@ impl StoredSegment {
             *buffer = bytes;
         } else {
             packing::unpack(&bytes, length, buffer)?;
+            #[cfg(test)]
+            source.bytes_read.fetch_add(
+                (length + 1).saturating_sub(stored) as u64,
+                Ordering::Relaxed,
+            );
         }
         if buffer.len() != length {
             return Err(damaged());

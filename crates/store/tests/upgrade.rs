@@ -323,7 +323,7 @@ fn a_collection_of_version_3_keeps_every_kind_of_move() -> Result<()> {
         .saves()
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let games: Vec<_> = saves.iter().map(|(_, games)| *games).collect();
-    assert_eq!(games, [201, 201, 200, 200]);
+    assert_eq!(games, [201, 201, 200]);
     assert_eq!(directory.files()?, 1);
     Ok(())
 }

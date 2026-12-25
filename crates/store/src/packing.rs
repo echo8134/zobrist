@@ -70,11 +70,6 @@ pub(super) fn unpack(packed: &[u8], most: usize, output: &mut Vec<u8>) -> io::Re
     Ok(())
 }
 
-/// How many bits a number takes.
-pub(super) fn bits(number: u64) -> u32 {
-    u64::BITS - number.leading_zeros()
-}
-
 /// Writes numbers bit by bit, the lowest bits first.
 pub(super) struct BitWriter<'a> {
     output: &'a mut Vec<u8>,

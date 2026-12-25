@@ -1,6 +1,6 @@
 //! Reads, creates and extends game databases. Reads, adds and replaces games in PGN files.
 //!
-//! # File format, version 3
+//! # File format, version 4
 //!
 //! A file only grows. Everything that was written stays where it is, and what is new follows it.
 //! All integers are little-endian unless a table says that they are numbers. A number holds seven
@@ -27,7 +27,7 @@
 //! | 28–35 | Number of tag values, a `u64` |
 //! | 36–39 | Number of segments, a `u32` |
 //! | 40–43 | Number of position indexes, a `u32` |
-//! | 60 each | For each segment its file offset, its games and the lengths of its five parts, all `u64`, and the checksum of its block checksums, a `u32` |
+//! | 68 each | For each segment its file offset, its games, the lengths of its five parts and that of its packed blocks, all `u64`, and the checksum of its block table, a `u32` |
 //! | 16 each | For each position index its file offset and its length, both `u64` |
 //!
 //! Earlier states keep at least their first 28 bytes. The segments and indexes that they name may
@@ -39,15 +39,20 @@
 //!
 //! ## Segments
 //!
-//! A segment holds five parts without padding, and then a `u32` checksum for every 16 KiB of them,
-//! counted from the start of the segment. Each part of the collection consists of that part of
+//! A segment holds five parts without padding. They are cut into blocks of 16 KiB, and the file
+//! holds each of these packed. The first byte of a packed block tells how: after 0 its bytes
+//! follow as they are, after 1 as a zstd frame that names its length. A table follows the packed
+//! blocks. For each it has a `u32` with its end, counted from the start of the segment, and then
+//! for each a `u32` with the checksum of its packed bytes.
+//!
+//! Each part of the collection consists of that part of
 //! all segments, one after the other. Indexes into a part count from the start of the first
 //! segment. A tag value may occur again in a later segment, with an index of its own.
 //!
 //! | Part | Fields in file order |
 //! | --- | --- |
 //! | Games | For each game a byte of flags, the number of its main-line moves, its start position if it has one, the number of its tags, and for each tag the numbers that are the indexes of its name and its value. |
-//! | Moves | One `u16` per main-line move. Bits 0–5 give the start square and 6–11 the target square (a1 = 0, h1 = 7, h8 = 63). Bits 12–15 give the promotion (0 none, 2 knight, 3 bishop, 4 rook, 5 queen). Castling targets the rook's square. The whole word `0xffff` is a null move. |
+//! | Moves | One byte per main-line move, its number among those that the pieces can reach (see `move_codes.rs`). 255 is a null move. |
 //! | Annotations | For each game with annotations, a sequence of the instructions below ending with byte 0. |
 //! | Tag names | Strings in order of first appearance. |
 //! | Tag values | Strings in order of first appearance. |
@@ -65,7 +70,7 @@
 //! | --- | --- |
 //! | 0 | End game. |
 //! | 1 | Play the next move from this game's main line in Moves. |
-//! | 2 | Play the following `u16` move inside a variation, encoded as in Moves. |
+//! | 2 | Play the following move inside a variation, one byte as in Moves. |
 //! | 3 | Begin a variation of the preceding move. |
 //! | 4 | End the current variation. |
 //! | 5 | Add the following string as a comment. |

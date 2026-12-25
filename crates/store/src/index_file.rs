@@ -6,13 +6,12 @@
 //! # Layout
 //!
 //! All integers are little-endian. A number has a variable length, as in the games. The game
-//! numbers of an index count from its first game and take three bytes if it covers at most 2²⁴
-//! games, otherwise four. Offsets of regions count from the start of the index. Every checksum is
+//! numbers of an index count from its first game. Offsets of regions count from the start of the index. Every checksum is
 //! an IEEE CRC-32 of the bytes named before it.
 //!
 //! | Region | Content |
 //! | --- | --- |
-//! | Cards | Blocks of 32 games, each followed by its checksum. A block starts with where its first game lies: the `u64` byte offset in Games, the index in Moves and the byte offset in Annotations. |
+//! | Cards | Blocks of 128 games, each followed by its checksum. A block starts with where its first game lies: the `u64` byte offset in Games, the index in Moves and the byte offset in Annotations. Its cards follow, packed as the blocks of a segment are. |
 //! | Years | A `u16` per game. Bits 0–13 are the year of its date or `0x3fff`, bits 14–15 its result as in the games. |
 //! | Lists | The tables of `list_tables.rs`. |
 //! | Tag values | The `u64` offset in Tag values of every 32nd string from the first that no earlier index covers, in groups of 512, each followed by its checksum. |
@@ -34,15 +33,31 @@
 //! them. Each game counts once, where it first reaches the position in its main line.
 //!
 //! A bucket has a `u16` number of common positions, then for each its tag and the distance of its
-//! list before the bucket in five bytes. The tag and game number of every game with a less common
-//! position follow, and the checksum. Tags can agree by chance, so a reader replays those games.
+//! list before the bucket in five bytes. The games with less common positions follow, and the
+//! checksum. Only the first 12 bits of their tags are kept. Tags can agree by chance, so a reader
+//! replays those games.
+//!
+//! These games start with their number and a byte that gives the low bits of the next distances.
+//! Bits follow, the lowest of each byte first. The tag of every game comes as its distance from
+//! the one before. Then come the games of each tag: the first with as many bits as the last game
+//! of the index needs, each other as its distance from the one before, less one. The low bits of
+//! these distances are as many, less the bits that the number of games with the tag needs. The
+//! part of a distance above its low bits comes first, as that many zeros and a one.
 //!
 //! A list belongs to a position that at least 32 games share. It starts with the ten bytes of the
-//! key, a `u32` number of games and a `u16` number of moves. Each move has its `u16` code from
-//! Moves (`0xfffe` for the end of the game) and four `u32` counts: games, White wins, Black wins
-//! and draws. The checksum follows. The games come in order, in groups of 512, each followed by
-//! its checksum. A game is its number, the ply of the position (255 means replay the game to find
-//! it) and the index of its next move in this list.
+//! key, the `u16` number of bytes up to and with the next checksum, and the number of games. Then
+//! each move has a `u16` (`0xffff` for a null move, `0xfffe` for the end of the game) and four
+//! numbers that count games, White wins, Black wins and draws. Bits 0–5 of a move give its start
+//! square and 6–11 its target square (a1 = 0, h1 = 7, h8 = 63, castling targets the rook's
+//! square), bits 12–15 the promotion (0 none, 2 knight, 3 bishop, 4 rook, 5 queen). The checksum
+//! follows. The games come in order, in groups of 512, each followed by its checksum. Before the
+//! first group stands a `u32` for each with its end, counted from the start of the first.
+//!
+//! A group starts with the `u32` number of its first game and four bytes: the bits of a distance
+//! between games, the least ply, and the bits of a ply and of a move. Then come bits as above. A
+//! game has its distance from the one before, less one, unless it is the first, the ply of the
+//! position above the least (255 in all means replay the game to find it), and the index of its
+//! next move in this list.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -61,7 +76,7 @@ use crate::codec::{
     write_number,
 };
 use crate::list_tables::{ListFields, ListTables, Selection};
-use crate::packing::{self, BitReader, BitWriter, bits};
+use crate::packing::{self, BitReader, BitWriter};
 use crate::query::Filter;
 use crate::storage::{PartReader, Source, VALUES};
 use crate::writer::Output;
@@ -181,7 +196,7 @@ fn head_length(list: &[u8]) -> io::Result<usize> {
 
 /// How far the games of a run are apart that shares a tag, as the number of low bits to store.
 fn game_bits(all: u32, run: usize) -> u32 {
-    all.saturating_sub(bits(run as u64))
+    all.saturating_sub((run as u64).bit_width())
 }
 
 fn read_fixed(bytes: &[u8]) -> u64 {
@@ -523,7 +538,9 @@ impl Partition<'_> {
         rare.sort_unstable();
         rare.dedup();
         write_number(output, rare.len() as u64);
-        let apart = bits((1 << TAG_BITS) / rare.len().max(1) as u64).saturating_sub(1);
+        let apart = ((1 << TAG_BITS) / rare.len().max(1) as u64)
+            .bit_width()
+            .saturating_sub(1);
         let apart_byte = apart.to_le_bytes()[0];
         output.push(apart_byte);
         let mut writer = BitWriter::new(output);
@@ -532,7 +549,7 @@ impl Partition<'_> {
             writer.write_mostly_small(tag - before, apart);
             before = *tag;
         }
-        let all = bits(self.years.len() as u64 - 1);
+        let all = (self.years.len() as u64 - 1).bit_width();
         for run in rare.chunk_by(|a, b| a.0 == b.0) {
             writer.write(run[0].1, all);
             let low = game_bits(all, run.len());
@@ -590,11 +607,11 @@ impl Partition<'_> {
 /// Writes the games of a group with as many bits as the largest number needs.
 fn write_group(output: &mut Vec<u8>, group: &[Entry], nexts: &[u8]) {
     let apart = |pair: &[Entry]| u64::from(pair[1].game - pair[0].game - 1);
-    let widest = bits(group.windows(2).map(apart).max().unwrap_or(0));
+    let widest = group.windows(2).map(apart).max().unwrap_or(0).bit_width();
     let least = group.iter().map(|entry| entry.ply).min().unwrap_or(0);
     let most = group.iter().map(|entry| entry.ply).max().unwrap_or(0);
-    let ply_bits = bits(u64::from(most - least));
-    let next_bits = bits(u64::from(nexts.iter().copied().max().unwrap_or(0)));
+    let ply_bits = u64::from(most - least).bit_width();
+    let next_bits = u64::from(nexts.iter().copied().max().unwrap_or(0)).bit_width();
     output.extend_from_slice(&group[0].game.to_le_bytes());
     let [widest_byte, ..] = widest.to_le_bytes();
     let [ply_byte, ..] = ply_bits.to_le_bytes();
@@ -781,7 +798,7 @@ impl Database {
         Ok((covered.values + values, part.position))
     }
 
-    /// Where every 32nd game lies that these indexes leave, and the end of the last game.
+    /// Where every 128th game lies that these indexes leave, and the end of the last game.
     fn block_locations(&self, covered: Covered) -> io::Result<(Vec<Location>, Location)> {
         let mut decoder = Decoder::for_few_games(self, covered.games, covered.location)?;
         let mut locations = Vec::new();
@@ -1107,7 +1124,7 @@ impl IndexPiece {
                     let lists = (place >> 24).checked_sub(offset).ok_or_else(damaged)?;
                     let lists = usize::try_from(lists).map_err(|_| damaged())?;
                     let (lists, bucket) = bytes.split_at_checked(lists).ok_or_else(damaged)?;
-                    self.verify_stored_lists(lists)?;
+                    Self::verify_stored_lists(lists)?;
                     unseal(bucket)?;
                     offset = end;
                 }
@@ -1120,7 +1137,7 @@ impl IndexPiece {
         )
     }
 
-    fn verify_stored_lists(&self, mut lists: &[u8]) -> io::Result<()> {
+    fn verify_stored_lists(mut lists: &[u8]) -> io::Result<()> {
         while !lists.is_empty() {
             let (head, after) = lists
                 .split_at_checked(head_length(lists)?)
@@ -1372,7 +1389,7 @@ impl IndexPiece {
                 _ => runs.push((tag, 1)),
             }
         }
-        let all = bits(self.games().checked_sub(1).ok_or_else(damaged)?);
+        let all = self.games().checked_sub(1).ok_or_else(damaged)?.bit_width();
         for (tag, run) in runs {
             if tag > wanted {
                 break;
@@ -1571,8 +1588,8 @@ impl IndexPiece {
         };
         let directory = list.count.div_ceil(GROUP) * 4;
         let before_first = skipped.min(1);
-        let last = skipped + count.div_ceil(GROUP);
-        let ends = read_part((skipped - before_first) * 4, last * 4)?;
+        let after_last = skipped + count.div_ceil(GROUP);
+        let ends = read_part((skipped - before_first) * 4, after_last * 4)?;
         let mut ends = ends.as_chunks().0.iter();
         let mut next_end = || {
             let end = ends.next().ok_or_else(damaged)?;
@@ -1792,7 +1809,7 @@ mod tests {
             }
             Ok(game)
         };
-        let shuffle = "Nf3 Nf6 Ng1 Ng8 ".repeat(20);
+        let shuffle = "Nf3 Nf6 Ng1 Ng8 ".repeat(40);
         let common = play(&shuffle)?.finish(Outcome::Unknown);
         let rare = play(&format!("a3 h6 {shuffle}"))?.finish(Outcome::Unknown);
         let mut writer = DatabaseWriter::create(&path)?;

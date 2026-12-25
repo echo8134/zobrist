@@ -1,5 +1,6 @@
 //! The database format as seen by a writer and a new reader.
 
+use std::error::Error;
 use std::io::{Cursor, Seek, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
@@ -68,26 +69,65 @@ fn number(bytes: &[u8], start: usize) -> usize {
     usize::from_le_bytes(array::from_fn(|index| bytes[start + index]))
 }
 
-/// Where a part of the only segment starts.
-fn part(bytes: &[u8], part: usize) -> usize {
-    let segment = number(bytes, 12) + 44;
-    let lengths = (0..part).map(|part| number(bytes, segment + 16 + 8 * part));
-    number(bytes, segment) + lengths.sum::<usize>()
+/// Changes the only segment of a collection without an index and makes all checksums fit. The
+/// change gets the segment without its packing, and where each of the five parts starts.
+fn changed(
+    bytes: &[u8],
+    change: impl FnOnce(&mut [u8], [usize; 5]),
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let state = number(bytes, 12);
+    let segment = state + 44;
+    let start = number(bytes, segment);
+    let table = start + number(bytes, segment + 56);
+    let ends = bytes[table..table + (state - table) / 2].chunks(4);
+    let mut content = Vec::new();
+    let mut from = start;
+    for end in ends {
+        let to = start + u32::from_le_bytes(end.try_into()?) as usize;
+        match bytes[from] {
+            0 => content.extend(&bytes[from + 1..to]),
+            _ => content.extend(zstd::bulk::decompress(&bytes[from + 1..to], 16 * 1024)?),
+        }
+        from = to;
+    }
+    let lengths: [usize; 5] = array::from_fn(|part| number(bytes, segment + 16 + 8 * part));
+    change(
+        &mut content,
+        array::from_fn(|part| lengths[..part].iter().sum()),
+    );
+
+    // A block may also be stored as it is.
+    let mut file = bytes[..start].to_vec();
+    let (mut ends, mut checksums) = (Vec::new(), Vec::new());
+    for block in content.chunks(16 * 1024) {
+        let block = [&[0], block].concat();
+        file.extend(&block);
+        ends.extend(u32::try_from(file.len() - start)?.to_le_bytes());
+        checksums.extend(crc32fast::hash(&block).to_le_bytes());
+    }
+    let packed = (file.len() - start).to_le_bytes();
+    let table = [ends, checksums].concat();
+    file.extend(&table);
+    let moved = file.len();
+    file.extend(&bytes[state..]);
+    file[moved + 100..moved + 108].copy_from_slice(&packed);
+    file[moved + 108..moved + 112].copy_from_slice(&crc32fast::hash(&table).to_le_bytes());
+    file[12..20].copy_from_slice(&moved.to_le_bytes());
+    let checksum = crc32fast::hash(&file[moved..]).to_le_bytes();
+    file[24..28].copy_from_slice(&checksum);
+    Ok(file)
 }
 
-/// Makes the checksums of the only segment and of the state behind it fit a change.
-fn seal(bytes: &mut [u8]) {
-    let state = number(bytes, 12);
-    let (start, end) = (part(bytes, 0), part(bytes, 5));
-    let blocks = bytes[start..end].chunks(16 * 1024);
-    let checksums: Vec<_> = blocks
-        .flat_map(|block| crc32fast::hash(block).to_le_bytes())
-        .collect();
-    bytes[end..end + checksums.len()].copy_from_slice(&checksums);
-    let checksum = crc32fast::hash(&checksums).to_le_bytes();
-    bytes[state + 100..state + 104].copy_from_slice(&checksum);
-    let checksum = crc32fast::hash(&bytes[state..]).to_le_bytes();
-    bytes[24..28].copy_from_slice(&checksum);
+/// Text that hardly gets shorter when it is packed.
+fn noise(length: usize) -> String {
+    let mut state = 1_u64;
+    let characters = std::iter::repeat_with(|| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        char::from(b'0' + (state >> 58) as u8)
+    });
+    characters.take(length).collect()
 }
 
 /// The bytes of a collection without the time of its save and the checksums that depend on it.
@@ -472,7 +512,7 @@ fn an_append_that_was_interrupted_anywhere_leaves_the_earlier_games() {
 fn a_changed_byte_after_games_were_added_never_changes_a_game() {
     let directory = Directory::new("grown-damage").unwrap();
     let path = directory.0.join("games");
-    let games: Vec<_> = (0..6).map(|number| small_game(number).unwrap()).collect();
+    let games: Vec<_> = (0..10).map(|number| small_game(number).unwrap()).collect();
     store(&path, &games[..2]).unwrap();
     for game in &games[2..] {
         append_database_game(&path, game).unwrap();
@@ -530,7 +570,7 @@ fn a_collection_is_written_again_when_its_old_bytes_must_go_or_stay() {
     for expected in [false, false, true] {
         let before = identity();
         let mut long = GameBuilder::new(Vec::new(), Chess::new());
-        long.comment("9876543210".repeat(300_000));
+        long.comment(noise(3_000_000));
         games.push(long.finish(Outcome::Unknown));
         append_database_game(&path, games.last().unwrap()).unwrap();
         assert_eq!(identity() != before, expected);
@@ -658,7 +698,7 @@ fn a_replacement_writes_the_file_again_when_its_old_bytes_must_go_or_stay() {
     let path = directory.0.join("games");
     let mut games: Vec<_> = (0..3).map(|number| small_game(number).unwrap()).collect();
     let mut long = GameBuilder::new(Vec::new(), Chess::new());
-    long.comment("9876543210".repeat(300_000));
+    long.comment(noise(3_000_000));
     games.push(long.finish(Outcome::Unknown));
     store(&path, &games).unwrap();
     let length = fs::metadata(&path).unwrap().len();
@@ -1940,7 +1980,7 @@ fn open_distinguishes_read_failure_file_type_and_format_version() {
         Database::open(&path),
         Err(OpenError::Version {
             found: 27,
-            expected: 3
+            expected: 4
         })
     ));
 }
@@ -1969,7 +2009,7 @@ fn a_changed_byte_far_inside_a_large_part_is_noticed() {
     let directory = Directory::new("large-part").unwrap();
     let path = directory.0.join("games");
     let mut builder = GameBuilder::new(Vec::new(), Chess::new());
-    builder.comment("0123456789".repeat(2_000_000));
+    builder.comment(noise(20_000_000));
     let games = [builder.finish(Outcome::Unknown)];
     store(&path, &games).unwrap();
     assert_eq!(read(&path).unwrap(), games);
@@ -1980,7 +2020,7 @@ fn a_changed_byte_far_inside_a_large_part_is_noticed() {
         file.seek(io::SeekFrom::Start(offset as u64)).unwrap();
         file.write_all(&[byte]).unwrap();
     };
-    for offset in [1_000, 10_000_000, 19_999_000] {
+    for offset in [1_000, 10_000_000, bytes.len() - 100_000] {
         write(offset, bytes[offset] ^ 1);
         let mut database = Database::open(&path).unwrap();
         assert!(matches!(database.verify(), Err(OpenError::Damaged)));
@@ -1995,29 +2035,33 @@ fn a_changed_byte_far_inside_a_large_part_is_noticed() {
 fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     let directory = Directory::new("illegal").unwrap();
     let path = directory.0.join("games.zobrist");
-    let mut bytes = include_bytes!("fixtures/clean.zobrist").to_vec();
-    // e2 to e5, with checksums that fit, so the move reaches the builder.
-    let moves = part(&bytes, 1);
-    bytes[moves..moves + 2].copy_from_slice(&0x090c_u16.to_le_bytes());
-    seal(&mut bytes);
-    fs::write(&path, &bytes).unwrap();
+    // First a move that no piece can reach. Then the sixth move, after 1. e4 e5 2. Bc4 Nc6
+    // 3. Qh5: the pawn on f7 goes to f6, but the queen would give check.
+    let before = ["e4", "e5", "Bc4", "Nc6", "Qh5", "g6"];
+    for (place, code, searched) in [(0, 22, &[][..]), (5, 11, &before)] {
+        let fixture = include_bytes!("fixtures/clean.zobrist");
+        let bytes = changed(fixture, |content, parts| content[parts[1] + place] = code).unwrap();
+        fs::write(&path, &bytes).unwrap();
 
-    let mut database = Database::open(&path).unwrap();
-    for _ in 0..2 {
+        let mut target = GameBuilder::new(Vec::new(), Chess::new());
+        play(&mut target, searched).unwrap();
+        let mut database = Database::open(&path).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(
+                database.search_position(target.position(), None, NonZeroUsize::MIN),
+                Err(OpenError::Damaged)
+            ));
+        }
         assert!(matches!(
-            database.search_position(&Chess::new(), None, NonZeroUsize::MIN),
+            database.game(NonZeroU64::MIN),
             Err(OpenError::Damaged)
         ));
+        let second = database.game(NonZeroU64::new(2).unwrap()).unwrap();
+        assert_eq!(second.unwrap().tag("White"), Some("Gamma"));
+        let mut games = database.games().unwrap();
+        assert!(matches!(games.next(), Some(Err(OpenError::Damaged))));
+        assert!(games.next().is_none());
     }
-    assert!(matches!(
-        database.game(NonZeroU64::MIN),
-        Err(OpenError::Damaged)
-    ));
-    let second = database.game(NonZeroU64::new(2).unwrap()).unwrap();
-    assert_eq!(second.unwrap().tag("White"), Some("Gamma"));
-    let mut games = database.games().unwrap();
-    assert!(matches!(games.next(), Some(Err(OpenError::Damaged))));
-    assert!(games.next().is_none());
 }
 
 #[test]
@@ -2480,10 +2524,11 @@ fn an_illegal_move_refuses_only_its_own_game() {
     play(&mut builder, &["e4"]).unwrap();
     let game = builder.finish(Outcome::Unknown);
     store(&path, &vec![game.clone(); 66]).unwrap();
-    let mut bytes = fs::read(&path).unwrap();
-    let moves = part(&bytes, 1);
-    bytes[moves + 64..moves + 66].copy_from_slice(&0x090c_u16.to_le_bytes());
-    seal(&mut bytes);
+    // White has twenty first moves, and the king reaches two rooks. No move has this number.
+    let bytes = changed(&fs::read(&path).unwrap(), |content, parts| {
+        content[parts[1] + 32] = 22;
+    })
+    .unwrap();
     fs::write(&path, bytes).unwrap();
     let mut database = Database::open(&path).unwrap();
     for _ in 0..2 {
@@ -2499,16 +2544,37 @@ fn an_illegal_move_refuses_only_its_own_game() {
 }
 
 #[test]
+fn an_illegal_move_gets_no_index() {
+    let directory = Directory::new("illegal-index").unwrap();
+    let path = directory.0.join("games");
+    let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+    play(&mut builder, &["e4"]).unwrap();
+    let game = builder.finish(Outcome::Unknown);
+    store(&path, &vec![game.clone(); 127]).unwrap();
+    let bytes = changed(&fs::read(&path).unwrap(), |content, parts| {
+        content[parts[1]] = 22;
+    })
+    .unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert!(Database::open(&path).unwrap().verify().is_ok());
+    // The next game is the first that needs an index.
+    let error = append_database_game(&path, &game).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(fs::read(&path).unwrap() == bytes);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+}
+
+#[test]
 fn a_bad_tag_refuses_the_page_and_the_searches_that_read_it() {
     let directory = Directory::new("bad-tag").unwrap();
     let path = directory.0.join("games");
     let game = GameBuilder::new(vec![tag("White", "Ada")], Chess::new()).finish(Outcome::Unknown);
     store(&path, &vec![game; 101]).unwrap();
-    let mut bytes = fs::read(&path).unwrap();
-    // A game ends with the index of the value of its last tag.
-    let last = part(&bytes, 1) - 1;
-    bytes[last] = 1;
-    seal(&mut bytes);
+    let bytes = changed(&fs::read(&path).unwrap(), |content, parts| {
+        // A game ends with the index of the value of its last tag.
+        content[parts[1] - 1] = 1;
+    })
+    .unwrap();
     fs::write(&path, bytes).unwrap();
     let mut database = Database::open(&path).unwrap();
     let second = NonZeroUsize::new(2).unwrap();
