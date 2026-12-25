@@ -24,3 +24,23 @@ test("every citation of a kept game is a link and the rest of the comment is tex
   );
   expect(drawn("Solid")).toBe("Solid");
 });
+
+test("a citation that several kept games share is one link to all of them", () => {
+  const games = [
+    { citation: "Ada – Ben", number: 1 },
+    { citation: "Cora – Dan", number: 2 },
+    { citation: "Ada – Ben", number: 3 },
+  ];
+  const drawn = renderToStaticMarkup(
+    <CitedGames value={{ games, open: async () => {} }}>
+      <CommentText text="Ada – Ben and Cora – Dan" />
+    </CitedGames>,
+  );
+  const titles = [...drawn.matchAll(/title="([^"]*)"/g)].map(
+    ([, title]) => title,
+  );
+  expect(titles).toEqual([
+    "Open the 2 games with this citation",
+    "Open the cited game",
+  ]);
+});
