@@ -56,17 +56,15 @@ export async function listCollections(app: WebdriverIO.Browser) {
 export async function allCollections(app: WebdriverIO.Browser) {
   await showFiles(app);
   const main = app.$("main:not([hidden])");
-  await expect(main.$('section[aria-label="Collections"] h2')).toBeDisplayed();
-  await expect(
-    main.$('section[aria-label="Selected collection"]'),
-  ).not.toExist();
+  await expect(main.$('section[aria-label="Databases"] h2')).toBeDisplayed();
+  await expect(main.$('section[aria-label="Selected database"]')).not.toExist();
   await expectCollectionsReady(app);
 }
 
 /** The page reads its list again each time it comes up, and until then its buttons take no click. */
 export async function expectCollectionsReady(app: WebdriverIO.Browser) {
   const collections = app.$(
-    'main:not([hidden]) section[aria-label="Collections"]',
+    'main:not([hidden]) section[aria-label="Databases"]',
   );
   await expect(collections).toBeDisplayed();
   await expect(collections.$("button:disabled")).not.toExist();
@@ -78,8 +76,8 @@ export async function expectSelectedCollection(
 ) {
   await expect(documentTab(app, path)).toHaveAttribute("aria-selected", "true");
   const main = app.$("main:not([hidden])");
-  const details = main.$('section[aria-label="Selected collection"]');
+  const details = main.$('section[aria-label="Selected database"]');
   await expect(details.$("h2 button")).toHaveText(basename(path));
   await expect(details.$("h2 button")).toHaveAttribute("title", path);
-  await expect(main.$('section[aria-label="Collections"]')).not.toExist();
+  await expect(main.$('section[aria-label="Databases"]')).not.toExist();
 }

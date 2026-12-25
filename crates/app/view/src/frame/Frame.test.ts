@@ -242,7 +242,7 @@ test("only background presses on game rows bypass pane activation and editor blu
     }
     getAttribute(name: string) {
       if (name !== "data-game-line") return null;
-      return this.table === "Collection games" ? "select" : "open";
+      return this.table === "Database games" ? "select" : "open";
     }
   }
   vi.stubGlobal("Element", Cell);
@@ -264,7 +264,7 @@ test("only background presses on game rows bypass pane activation and editor blu
       return [event.cancelBubble, event.defaultPrevented];
     };
     const pgn = new Cell("PGN games");
-    const database = new Cell("Collection games");
+    const database = new Cell("Database games");
     expect(press(pgn, 1)).toEqual([true, true]);
     expect(press(database, 1)).toEqual([true, true]);
     expect(press(pgn, 0)).toEqual([false, false]);

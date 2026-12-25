@@ -179,7 +179,7 @@ export function LibrarySettings({
           <summary>Import from a previous profile</summary>
           <p>Active profile · {location?.profile}</p>
           <p>
-            Add missing database and PGN references, favorites and saved
+            Add missing database and PGN references, favourites and saved
             searches. Keep current entries on conflict. Programs, boards and
             history stay in their profiles.
           </p>

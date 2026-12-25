@@ -357,7 +357,7 @@ fn reveal(catalog: &Path, path: &Path) -> io::Result<Response> {
     let registered = paths(catalog)?;
     let path = registered
         .get(path)
-        .ok_or_else(|| io::Error::other("This collection is no longer listed in Files."))?;
+        .ok_or_else(|| io::Error::other("This database is no longer listed in Files."))?;
     if !path.is_file() {
         return Err(io::Error::other(
             "File unavailable. Check whether it was moved or deleted.",
@@ -457,7 +457,7 @@ pub(super) fn import_database(
             io::Error::new(
                 error.kind(),
                 format!(
-                    "The collection was saved at {}. {error} Use “Open file…” to register the saved file.",
+                    "The database was saved at {}. {error} Use “Open file…” to register the saved file.",
                     destination.display()
                 ),
             )
@@ -544,7 +544,7 @@ pub(super) fn database_error(error: OpenError) -> io::Error {
 pub(super) fn paths(catalog: &Path) -> io::Result<BTreeSet<PathBuf>> {
     read_list(
         catalog,
-        "the database collection",
+        "the list of databases",
         &list_recovery("existing database files", "Files"),
         |bytes| {
             let paths: BTreeSet<PathBuf> = serde_json::from_slice(bytes)?;
@@ -644,7 +644,7 @@ mod tests {
         fs::write(&path, "unregistered")?;
         assert_eq!(
             reveal().expect_err("not in Files").to_string(),
-            "This collection is no longer listed in Files."
+            "This database is no longer listed in Files."
         );
         fs::write(
             directory.path().join("databases.json"),
@@ -885,7 +885,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "The collection was saved at {}. Could not read the database collection at {}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files. Use “Open file…” to register the saved file.",
+                "The database was saved at {}. Could not read the list of databases at {}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files. Use “Open file…” to register the saved file.",
                 destination.display(),
                 list.display()
             )
@@ -942,7 +942,7 @@ mod tests {
         DatabaseWriter::create(&database)?.finish()?;
         let original = fs::read(&database)?;
         let message = format!(
-            "Could not read the database collection at {}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files.",
+            "Could not read the list of databases at {}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files.",
             list.display()
         );
 

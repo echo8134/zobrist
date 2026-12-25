@@ -198,7 +198,7 @@ export function convertPgn(path: string, app: PageApp) {
 
 export async function saveCard(path: string, card: CollectionCard) {
   if (!kept.cardsLoaded)
-    throw new Error("Reopen Files to load the collection settings.");
+    throw new Error("Reopen Files to load the database settings.");
   if (kept.activity !== "Ready")
     throw new Error("Files is busy. Please retry.");
   keep({ activity: "Busy" });
@@ -275,7 +275,7 @@ async function openCopy(path: string, number: number, match?: PositionMatch) {
   if (answer.type === "Refusal") {
     const reason =
       answer.reason === "noSuchGame"
-        ? `The collection has no game numbered ${number}.`
+        ? `The database has no game numbered ${number}.`
         : `Game ${number} could not be opened from ${path}.`;
     throw new Error(answer.system ? `${reason} ${answer.system}` : reason);
   }
@@ -377,7 +377,7 @@ export async function openDatabaseGame(
 ) {
   const total = count ?? (await ask({ type: "InspectDatabase", path })).games;
   if (total === null)
-    throw new Error("The collection is being converted. Try again later.");
+    throw new Error("The database is being converted. Try again later.");
   const opened = await openCopy(path, number, match);
   return {
     ...opened,
@@ -399,7 +399,7 @@ export async function openDatabaseGame(
         });
         const row = result.rows[(target - 1) % pageSize];
         if (!row || result.total !== total)
-          throw new Error("The collection changed. Reopen it in Files.");
+          throw new Error("The database changed. Reopen it in Files.");
         return openCopy(path, row.number);
       },
     },
@@ -462,7 +462,7 @@ export function DatabasesPage({
       if (!destination) return;
       keep({
         error: null,
-        message: backup ? "Saving backup…" : "Creating collection…",
+        message: backup ? "Saving backup…" : "Creating database…",
       });
       try {
         const { entries, path, games } = await ask({
@@ -861,7 +861,7 @@ export function DatabaseDocument({
     return (
       <div className={documentPage}>
         <p role="status" className={refusal}>
-          This collection is no longer in Files.
+          This database is no longer in Files.
         </p>
       </div>
     );
@@ -916,12 +916,12 @@ export function DatabaseDocument({
       )}
       {selected.kind === "Checking" && (
         <p className={line} role="status">
-          Checking collection…
+          Checking database…
         </p>
       )}
       {selected.kind === "Converting" && (
         <p className={line} role="status">
-          zobrist is converting this collection to its new file format. That
+          Zobrist is converting this database to its new file format. That
           happens once and takes a few minutes for a large one. The games appear
           here when it is done.
         </p>
@@ -934,7 +934,7 @@ export function DatabaseDocument({
     </>
   );
   return (
-    <section className={documentPage} aria-label="Selected collection">
+    <section className={documentPage} aria-label="Selected database">
       {"games" in selected ? (
         <DatabaseGames
           heading={heading}

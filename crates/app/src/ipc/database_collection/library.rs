@@ -209,8 +209,8 @@ pub enum TagEdit {
 fn tags(directory: &Path) -> io::Result<Vec<CollectionTag>> {
     read_list(
         &directory.join("tags.json"),
-        "collection tags",
-        "Keep the original file and restore your collection settings from a backup.",
+        "database tags",
+        "Keep the original file and restore your database settings from a backup.",
         |bytes| Ok(serde_json::from_slice(bytes)?),
     )
 }
@@ -223,7 +223,7 @@ pub(super) fn edit_tags(directory: &Path, edit: TagEdit) -> io::Result<Response>
             Ok(())
         } else {
             Err(io::Error::other(
-                "This collection is no longer listed in Files.",
+                "This database is no longer listed in Files.",
             ))
         }
     };
@@ -247,7 +247,7 @@ pub(super) fn edit_tags(directory: &Path, edit: TagEdit) -> io::Result<Response>
                 )));
             }
             if tag.collections.is_empty() {
-                return Err(io::Error::other("Choose a collection for the tag."));
+                return Err(io::Error::other("Choose a database for the tag."));
             }
             tag.collections.iter().try_for_each(listed)?;
             tags.push(tag);
@@ -438,7 +438,7 @@ fn add_online_games(
     let owned_file = directory.join(source.list);
     let mut owned: BTreeMap<String, OnlineCollection> = read_list(
         &owned_file,
-        &format!("the list of {provider} collections"),
+        &format!("the list of {provider} databases"),
         "Keep the original file and restore it from a backup.",
         |bytes| Ok(serde_json::from_slice(bytes)?),
     )?;
@@ -475,7 +475,7 @@ fn add_online_games(
             })
             .ok_or_else(|| {
                 io::Error::other(format!(
-                    "No free file name for the {provider} collection in {}. Move old files named “{provider} {username}” away.",
+                    "No free file name for the {provider} database in {}. Move old files named “{provider} {username}” away.",
                     folder.display()
                 ))
             })?;
@@ -522,8 +522,8 @@ fn add_online_games(
 pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Cards> {
     read_list(
         &directory.join("library.json"),
-        "collection labels and filters",
-        "Keep the original file and restore your collection settings from a backup.",
+        "database labels and filters",
+        "Keep the original file and restore your database settings from a backup.",
         |bytes| {
             let cards: BTreeMap<PathBuf, ReadCard> = serde_json::from_slice(bytes)?;
             Ok(cards
@@ -606,7 +606,7 @@ pub(super) fn save(
     let _lock = lock_collection(directory, "databases.lock")?;
     if !paths(&directory.join("databases.json"))?.contains(&path) {
         return Err(io::Error::other(
-            "This collection is no longer listed in Files.",
+            "This database is no longer listed in Files.",
         ));
     }
     tags(directory)?;
@@ -699,7 +699,7 @@ pub(super) fn compose(
         return Err(io::Error::other("Choose a new file ending in .zobrist."));
     }
     if backup && sources.len() != 1 {
-        return Err(io::Error::other("Choose one collection to back up."));
+        return Err(io::Error::other("Choose one database to back up."));
     }
     let catalog = directory.join("databases.json");
     let registered = paths(&catalog)?;
@@ -1112,11 +1112,11 @@ mod tests {
         }
         assert_eq!(
             refusal(create("Elsewhere", false, &removed)),
-            "This collection is no longer listed in Files."
+            "This database is no longer listed in Files."
         );
         assert_eq!(
             refusal(json!({"Assign":{"name":"My Blitz Games","path":removed,"assigned":true}})),
-            "This collection is no longer listed in Files."
+            "This database is no longer listed in Files."
         );
         edit(json!({"Assign":{"name":"My Blitz Games","path":online,"assigned":true}}))?;
         edit(create("My Rapid Games", true, &online))?;

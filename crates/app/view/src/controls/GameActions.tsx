@@ -69,7 +69,7 @@ export async function runGameAction(
   });
   if (action === "Export") return `Exported ${count}`;
   created(destination);
-  return `Created a training collection with ${count}`;
+  return `Created a training database with ${count}`;
 }
 
 function moveAt(

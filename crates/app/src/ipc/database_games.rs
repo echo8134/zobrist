@@ -928,7 +928,7 @@ impl DatabaseComparisonQuery {
                 let invalid = || {
                     io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "Choose distinct collections to compare.",
+                        "Choose distinct databases to compare.",
                     )
                 };
                 let columns: HashMap<_, _> = self

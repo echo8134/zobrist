@@ -580,7 +580,7 @@ export function DatabaseGames({
             <div className={stylesTable}>
               <table
                 className={listTable}
-                aria-label="Collection games"
+                aria-label="Database games"
                 aria-busy={updating}
                 style={columnRoom(visible.length + (colors ? 1 : 0))}
               >

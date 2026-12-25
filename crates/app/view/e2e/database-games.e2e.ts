@@ -109,7 +109,7 @@ describe("games in a collection", () => {
         "aria-selected",
         "false",
       );
-      await expect(row.$("aria/Favorite Browse.zobrist")).toHaveAttribute(
+      await expect(row.$("aria/Favourite Browse.zobrist")).toHaveAttribute(
         "aria-pressed",
         "false",
       );
@@ -219,12 +219,12 @@ describe("games in a collection", () => {
       );
     await visitPage(directory, "Files", async (app) => {
       await expectListed(app, ["Club", "League", "Open"]);
-      await app.$("aria/Favorite Open.zobrist").click();
+      await app.$("aria/Favourite Open.zobrist").click();
       await expectListed(app, ["Open", "Club", "League"]);
     });
     await visitPage(directory, "Files", async (app) => {
       await expectListed(app, ["Open", "Club", "League"]);
-      const star = app.$("aria/Favorite Open.zobrist");
+      const star = app.$("aria/Favourite Open.zobrist");
       await expect(star).toHaveAttribute("aria-pressed", "true");
       await star.click();
       await expectListed(app, ["Club", "League", "Open"]);
@@ -273,7 +273,7 @@ describe("games in a collection", () => {
           [firstRow, paths[0]],
           [secondRow, paths[1]],
         ] as const) {
-          for (const action of ["Favorite", "Manage"])
+          for (const action of ["Favourite", "Manage"])
             await expect(row.$(`aria/${action} Club.zobrist`)).toHaveAttribute(
               "aria-description",
               path,
@@ -281,7 +281,7 @@ describe("games in a collection", () => {
         }
         const reveal = () =>
           app
-            .$('[role="menu"][aria-label="Manage collection"]')
+            .$('[role="menu"][aria-label="Manage database"]')
             .$("button=Show in file manager");
         const locations = () => readFileSync(log, "utf8");
         await expect(firstRow.$("small")).toHaveText(paths[0]);
@@ -315,7 +315,7 @@ describe("games in a collection", () => {
       await expect(entry).toHaveAttribute("aria-description", browse);
       await general.$("aria/Manage Browse.zobrist").click();
       await app
-        .$('[role="menu"][aria-label="Manage collection"]')
+        .$('[role="menu"][aria-label="Manage database"]')
         .$("aria/Use as")
         .click();
       const roles = app.$('[role="menu"][aria-label="Use as"]');
@@ -1461,7 +1461,7 @@ describe("games in a collection", () => {
       await expectNumbers(app, [101]);
       await allCollections(app);
       await app
-        .$('section[aria-label="Collections"]')
+        .$('section[aria-label="Databases"]')
         .$("aria/Browse.zobrist")
         .click();
       await expectSelectedCollection(app, browse);

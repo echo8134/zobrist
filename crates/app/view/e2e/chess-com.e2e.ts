@@ -37,7 +37,7 @@ const february = [
 
 const main = (app: WebdriverIO.Browser) => app.$("main:not([hidden])");
 const collections = (app: WebdriverIO.Browser) =>
-  main(app).$$('ul[aria-label="My games collections"] li');
+  main(app).$$('ul[aria-label="My games databases"] li');
 const panel = (app: WebdriverIO.Browser) =>
   main(app).$('section[aria-label="Import from Chess.com"]');
 
@@ -163,13 +163,13 @@ describe("public Chess.com games", () => {
     const imported = readFileSync(collection);
     await visit("My games", async (app) => {
       await main(app)
-        .$('ul[aria-label="My games collections"] li button')
+        .$('ul[aria-label="My games databases"] li button')
         .click();
       await expect(documentTab(app, collection)).toHaveAttribute(
         "aria-selected",
         "true",
       );
-      const details = main(app).$('section[aria-label="Selected collection"]');
+      const details = main(app).$('section[aria-label="Selected database"]');
       await expect(details.$("span=2 games")).toBeDisplayed();
       for (const [number, title, from, to] of [
         [1, "RookExample – Aster", "e2", "e4"],
@@ -193,7 +193,7 @@ describe("public Chess.com games", () => {
       await chooseFebruary(app);
       await startImport(app);
       await expect(panel(app).$("output")).toHaveText(
-        "No new games. Skipped 2 games already in the collection.",
+        "No new games. Skipped 2 games already in the database.",
       );
       expect(requests).toEqual([archive, archive]);
       expect(readFileSync(collection)).toEqual(imported);

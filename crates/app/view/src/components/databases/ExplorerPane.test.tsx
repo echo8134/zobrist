@@ -114,7 +114,7 @@ test("both Lichess references open without a local collection and stay independe
     .mockReturnValueOnce(online);
   expect(
     actions("Database options", { addReference }).map(({ name }) => name),
-  ).toEqual(["Choose comparison sources…", "Add a collection in Files"]);
+  ).toEqual(["Choose comparison sources…", "Add a database in Files"]);
   for (const source of ["Masters", "Online"]) {
     const action = lichess({ addReference }, source);
     expect(action.disabled).toBe(false);
