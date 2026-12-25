@@ -7,15 +7,16 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write as _};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{DefaultBodyLimit, Path as RoutePath, Query, State};
-use axum::http::{StatusCode, header};
-use axum::middleware;
+use axum::extract::{DefaultBodyLimit, MatchedPath, Path as RoutePath, Query, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -47,8 +48,13 @@ const BYTES_A_DAY: u64 = 1024 * 1024;
 /// For all accounts together. Beyond it, the oldest days go first.
 const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
+/// How many entries about the cloud can wait for the disk. Further ones are lost.
+const WAITING: usize = 1_000;
+
 /// How many entries of an account an administrator sees.
 const SHOWN: usize = 1_000;
+/// How much of the log of an account is read for that, because the log waits meanwhile.
+const READ_BYTES: u64 = 8 * 1024 * 1024;
 
 const TOO_LARGE: ApiError = ApiError(
     StatusCode::PAYLOAD_TOO_LARGE,
@@ -120,8 +126,9 @@ struct Sent {
 /// One line of a file.
 #[derive(Deserialize, Serialize)]
 struct Batch {
-    #[serde(rename = "batch")]
-    id: String,
+    /// Absent when the server itself saw the entry.
+    #[serde(rename = "batch", skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     app: App,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
@@ -214,11 +221,15 @@ enum Action {
     ConnectChessCom,
     ConnectLichess,
     CreateDatabase,
+    DownloadCollection,
     DownloadTablebase,
     ImportChessBase,
     ImportChessCom,
     ImportLichess,
     ImportPgn,
+    OpenAnalysis,
+    OpenCloudGame,
+    SaveAnalysis,
     SolvePuzzles,
     TrainRepertoire,
 }
@@ -318,10 +329,21 @@ struct Shared {
     accounts: Mutex<BTreeMap<String, Turn>>,
 }
 
-pub(super) fn routes(storage: Storage) -> Router {
+/// What an account did in the cloud.
+struct Seen {
+    account: String,
+    app: App,
+    version: Option<String>,
+    entry: Entry,
+}
+
+/// The addresses of the log and those of the cloud, whose use it notes.
+pub(super) fn routes(storage: Storage, cloud: Router) -> Router {
+    let activity = Activity::open(storage.clone());
+    let cloud = cloud.route_layer(middleware::from_fn_with_state(activity.notes(), watch));
     Router::new()
         .route("/admin/accounts/{id}/activity", get(used))
-        .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
+        .route_layer(middleware::from_fn_with_state(storage, authorize))
         .route(
             "/activity",
             post(add)
@@ -334,7 +356,8 @@ pub(super) fn routes(storage: Storage) -> Router {
                 .put(answer)
                 .layer(DefaultBodyLimit::max(ANSWER_BYTES)),
         )
-        .with_state(Activity::open(storage))
+        .with_state(activity)
+        .merge(cloud)
 }
 
 impl Activity {
@@ -361,6 +384,20 @@ impl Activity {
             }
         });
         activity
+    }
+
+    /// Takes what the server saw. A thread writes it, so that no player waits for the log.
+    fn notes(&self) -> SyncSender<Seen> {
+        let (notes, waiting) = sync_channel::<Seen>(WAITING);
+        let activity = self.clone();
+        thread::spawn(move || {
+            for seen in waiting {
+                let _writing = activity.0.writing.blocking_lock();
+                // The player has the answer already, so a failure costs only this entry.
+                activity.note(seen).unwrap_or_default();
+            }
+        });
+        notes
     }
 
     fn turn(&self, account: &str) -> Turn {
@@ -545,7 +582,7 @@ impl Activity {
             return Ok(answer);
         }
         let batch = Batch {
-            id: sent.batch,
+            id: Some(sent.batch),
             app: sent.app,
             version: sent.version,
             entries,
@@ -557,13 +594,36 @@ impl Activity {
     }
 
     /// Call it while `writing` is held.
+    fn note(&self, seen: Seen) -> io::Result<()> {
+        let answers = self.answers(&seen.account)?;
+        // The player can have answered since, and a new yes does not cover what was before it.
+        let agreed = answers.last().is_some_and(|last| {
+            matches!(last.answer, Answer::Yes { .. }) && last.time <= seen.entry.time
+        });
+        if agreed {
+            let batch = Batch {
+                id: None,
+                app: seen.app,
+                version: seen.version,
+                entries: vec![seen.entry],
+            };
+            self.append(&seen.account, now()? / DAY, &batch)?;
+        }
+        Ok(())
+    }
+
+    /// Call it while `writing` is held.
     fn used(&self, account: &str) -> io::Result<Used> {
         let mut entries: Vec<Shown> = Vec::new();
+        let mut bytes = 0;
+        let mut more = false;
         for (day, file) in self.files(account)?.iter().rev() {
             // A batch can arrive days after its entries, so a file read earlier can hold older ones.
             let end = (day + 1) * DAY;
             let newer = entries.iter().filter(|shown| shown.entry.time >= end);
-            if newer.count() > SHOWN {
+            bytes += fs::metadata(file)?.len();
+            if newer.count() > SHOWN || bytes > READ_BYTES {
+                more = true;
                 break;
             }
             for batch in batches(file)? {
@@ -575,7 +635,7 @@ impl Activity {
             }
         }
         entries.sort_by_key(|shown| Reverse(shown.entry.time));
-        let more = entries.len() > SHOWN;
+        more |= entries.len() > SHOWN;
         entries.truncate(SHOWN);
         Ok(Used {
             answer: self.answer(account)?,
@@ -594,6 +654,11 @@ impl Activity {
                 return Ok(true);
             }
         }
+        self.append(account, today, batch)
+    }
+
+    /// Whether the account had space left today.
+    fn append(&self, account: &str, today: u64, batch: &Batch) -> io::Result<bool> {
         let day = self.0.folder.join(today.to_string());
         fs::create_dir_all(&day)?;
         let mut file = OpenOptions::new()
@@ -653,6 +718,65 @@ fn valid_batch_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
+/// Notes what the player did in the cloud and how it ended. Which game, analysis or collection
+/// it was stays out.
+async fn watch(
+    State(notes): State<SyncSender<Seen>>,
+    Extension(user): Extension<User>,
+    path: MatchedPath,
+    request: Request,
+    next: Next,
+) -> Response {
+    let action = match (request.method().as_str(), path.as_str()) {
+        ("GET", "/api/collections/{id}/games/{number}") => Action::OpenCloudGame,
+        ("GET", "/api/collections/{id}/download") => Action::DownloadCollection,
+        ("GET", "/api/analyses/{id}" | "/api/analyses/{id}/versions/{version}") => {
+            Action::OpenAnalysis
+        }
+        ("POST", "/api/analyses") | ("PUT", "/api/analyses/{id}") => Action::SaveAnalysis,
+        _ => return next.run(request).await,
+    };
+    let (app, version) = app(request.headers());
+    let response = next.run(request).await;
+    let outcome = match response.status() {
+        status if status.is_client_error() => Outcome::Failed {
+            reason: Reason::Refused,
+        },
+        status if status.is_server_error() => Outcome::Failed {
+            reason: Reason::Other,
+        },
+        _ => Outcome::Finished,
+    };
+    if let Ok(time) = now() {
+        let seen = Seen {
+            account: user.id,
+            app,
+            version,
+            entry: Entry {
+                time,
+                event: Event::Did { action, outcome },
+            },
+        };
+        notes.try_send(seen).unwrap_or_default();
+    }
+    response
+}
+
+/// The app that sent a request, such as `desktop/0.9.1`. Without a readable header it is the
+/// website.
+fn app(headers: &HeaderMap) -> (App, Option<String>) {
+    let named = headers
+        .get("x-zobrist-app")
+        .and_then(|app| app.to_str().ok()?.split_once('/'))
+        .filter(|(_, version)| valid_version(Some(version)));
+    let version = named.map(|(_, version)| version.to_owned());
+    match named {
+        Some(("desktop", _)) => (App::Desktop, version),
+        Some(("web", _)) => (App::Web, version),
+        _ => (App::Web, None),
+    }
 }
 
 async fn answered(

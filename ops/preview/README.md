@@ -238,9 +238,18 @@ The server answers 429 with the seconds to wait in `Retry-After` while it still
 stores another batch of the same account, and when the account has stored 1 MiB
 that day. The entries do not count towards its storage limit.
 
+The server itself notes when an account that agreed opens a game of a collection,
+opens or saves an analysis, or downloads a collection, and whether that worked. It
+never notes which one. An app names itself in the header `X-Zobrist-App`, such as
+`desktop/0.9.1`. Without the header the entry belongs to the website. Searches come
+from the apps, because the server cannot tell them from the requests that follow
+each move.
+
 An administrator reads the newest 1,000 entries of an account with
 `GET /api/admin/accounts/ID/activity?reason=support`. The reason can also be
-`error` or `abuse`. The administrators' log keeps who looked, at whom and why.
+`error` or `abuse`. The server reads at most 8 MiB for that, the newest days first,
+and `more` says that it left entries out. The administrators' log keeps who looked,
+at whom and why.
 
 The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server

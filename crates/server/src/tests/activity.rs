@@ -1,12 +1,13 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::join;
+use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 
 use super::Preview;
@@ -101,6 +102,40 @@ impl Preview {
 
     fn day(&self, day: u64) -> PathBuf {
         self.accounts().join("activity").join(day.to_string())
+    }
+
+    /// Asks for something in the cloud with this `X-Zobrist-App`.
+    async fn cloud(
+        &self,
+        method: Method,
+        path: &str,
+        code: &str,
+        app: &str,
+        status: StatusCode,
+    ) -> Value {
+        let game = json!({"title":"Against Rook","pgn":"[White \"Ada\"]\n\n1. e4 *"});
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {code}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-zobrist-app", app)
+            .body(Body::from(game.to_string()))
+            .unwrap();
+        self.api(request, status).await
+    }
+
+    /// The batches of an account as soon as there are this many. The server answers a player
+    /// before it writes what it saw.
+    async fn seen(&self, account: &str, count: usize) -> Vec<Value> {
+        timeout(Duration::from_secs(10), async {
+            while self.stored(account).len() < count {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        self.stored(account)
     }
 
     /// The batches of one account in the files of all days, oldest first.
@@ -686,4 +721,155 @@ async fn a_batch_that_waited_does_not_hide_newer_entries_from_an_administrator()
     assert_eq!(used["entries"][1]["time"], newest - 1);
     assert_eq!(used["entries"].as_array().unwrap().len(), 1000);
     assert_eq!(used["more"], true);
+}
+
+#[tokio::test]
+async fn an_administrator_sees_entries_from_the_newest_eight_megabytes() {
+    let mut preview = Preview::logging();
+    preview.configure(&json!({}));
+    let file = format!("{}.jsonl", hex::encode(Sha256::digest("bob")));
+    let today = now() / DAY;
+    let write = |day: u64, time: u64, bytes: usize| {
+        fs::create_dir_all(preview.day(day)).unwrap();
+        let mut line = json!({"batch":BATCH,"app":"web","entries":[click(time)]}).to_string();
+        // Spaces after an entry are part of the file too.
+        line.push_str(&" ".repeat(bytes.saturating_sub(line.len())));
+        fs::write(preview.day(day).join(&file), line).unwrap();
+    };
+    for day in today - 7..=today {
+        write(day, 10, 1024 * 1024);
+    }
+    let path = "/api/admin/accounts/bob/activity?reason=support";
+    let used = preview.get(path, &preview.alice, StatusCode::OK).await;
+    assert_eq!(used["entries"].as_array().unwrap().len(), 8);
+    assert_eq!(used["more"], false);
+
+    write(today - 8, 20, 0);
+    let used = preview.get(path, &preview.alice, StatusCode::OK).await;
+    assert_eq!(used["entries"].as_array().unwrap().len(), 8);
+    assert_eq!(used["entries"][0]["time"], 10);
+    assert_eq!(used["more"], true);
+}
+
+#[tokio::test]
+async fn the_server_notes_what_a_player_does_in_the_cloud() {
+    let preview = Preview::logging();
+    preview.answer(&preview.bob, &yes(false)).await;
+    let ask = async |method, path: &str, status| {
+        preview.cloud(method, path, &preview.bob, "", status).await
+    };
+    let game = "/api/collections/archive/games/7";
+    ask(Method::GET, game, StatusCode::OK).await;
+    let saved = ask(Method::POST, "/api/analyses", StatusCode::OK).await;
+    let analysis = format!("/api/analyses/{}", saved["id"].as_str().unwrap());
+    ask(Method::GET, &analysis, StatusCode::OK).await;
+    // A list and the position after each move are no entries.
+    ask(Method::GET, "/api/analyses", StatusCode::OK).await;
+    let position = "/api/collections/archive/position";
+    ask(Method::GET, position, StatusCode::OK).await;
+    let previous = format!("{analysis}/versions/1");
+    ask(Method::GET, &previous, StatusCode::OK).await;
+    ask(Method::PUT, &analysis, StatusCode::BAD_REQUEST).await;
+    let download = "/api/collections/archive/download";
+    ask(Method::GET, download, StatusCode::NOT_FOUND).await;
+
+    let mut stored = preview.seen("bob", 6).await;
+    for batch in &mut stored {
+        let time = batch["entries"][0].as_object_mut().unwrap().remove("time");
+        assert!((now() - 10..=now()).contains(&time.unwrap().as_u64().unwrap()));
+    }
+    let entry = |action, result: Value| {
+        let mut entry = json!({"kind":"did","action":action});
+        entry
+            .as_object_mut()
+            .unwrap()
+            .extend(result.as_object().unwrap().clone());
+        json!({"app":"web","entries":[entry]})
+    };
+    let finished = json!({"result":"finished"});
+    let refused = json!({"result":"failed","reason":"refused"});
+    assert_eq!(
+        stored,
+        [
+            entry("open-cloud-game", finished.clone()),
+            entry("save-analysis", finished.clone()),
+            entry("open-analysis", finished.clone()),
+            entry("open-analysis", finished),
+            entry("save-analysis", refused.clone()),
+            entry("download-collection", refused),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_header_names_the_app_that_uses_the_cloud() {
+    let preview = Preview::logging();
+    preview.answer(&preview.bob, &yes(false)).await;
+    let game = "/api/collections/archive/games/7";
+    let long = format!("desktop/{}", "9".repeat(1000));
+    for app in ["desktop/0.9.1", "web/3", "desktop", "phone/1", &long] {
+        preview
+            .cloud(Method::GET, game, &preview.bob, app, StatusCode::OK)
+            .await;
+    }
+    let stored = preview.seen("bob", 5).await;
+    let apps: Vec<_> = stored
+        .iter()
+        .map(|batch| json!([batch["app"], batch["version"]]))
+        .collect();
+    assert_eq!(
+        apps,
+        [
+            json!(["desktop", "0.9.1"]),
+            json!(["web", "3"]),
+            json!(["web", null]),
+            json!(["web", null]),
+            json!(["web", null]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn nobody_without_a_yes_is_noted_in_the_cloud() {
+    let preview = Preview::logging();
+    let game = "/api/collections/archive/games/7";
+    let open = async |code: &str| {
+        for path in ["/api/analyses/none", game] {
+            let request = Request::get(path)
+                .header(header::AUTHORIZATION, format!("Bearer {code}"))
+                .body(Body::empty())
+                .unwrap();
+            preview.app.clone().oneshot(request).await.unwrap();
+        }
+    };
+    open(&preview.alice).await;
+    preview.answer(&preview.bob, &yes(false)).await;
+    open(&preview.bob).await;
+    preview.seen("bob", 2).await;
+    // The entries go to the disk in their order, so those of Alice would be there by now.
+    assert_eq!(preview.stored("alice"), Vec::<Value>::new());
+
+    open(&preview.bob).await;
+    preview.answer(&preview.bob, &no()).await;
+    open(&preview.bob).await;
+    preview.answer(&preview.alice, &yes(false)).await;
+    open(&preview.alice).await;
+    preview.seen("alice", 2).await;
+    assert_eq!(preview.stored("bob"), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn the_cloud_works_while_the_log_cannot_be_written() {
+    let preview = Preview::logging();
+    preview.answer(&preview.bob, &yes(false)).await;
+    fs::write(preview.accounts().join("activity"), "").unwrap();
+    for (method, path) in [
+        (Method::GET, "/api/collections/archive/games/7"),
+        (Method::POST, "/api/analyses"),
+        (Method::GET, "/api/analyses"),
+    ] {
+        preview
+            .cloud(method, path, &preview.bob, "", StatusCode::OK)
+            .await;
+    }
 }

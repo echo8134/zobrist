@@ -110,6 +110,12 @@ fn router(
         storage.log().clone(),
     );
     let web_errors = reports.web.is_some();
+    let cloud = references::routes()
+        .merge(downloads::routes(Bucket::beside(&arguments.config)?))
+        .merge(analyses::routes(
+            storage.clone(),
+            arguments.save_diagnostics.clone(),
+        ));
     let engine = engine::Remote::open(storage.clone(), arguments.engine_socket.clone());
     let hours = engine.clone();
     let me = move |Extension(user): Extension<User>, Extension(profile): Extension<Profile>| async move {
@@ -125,12 +131,6 @@ fn router(
     };
     let api = Router::new()
         .route("/me", get(me))
-        .merge(references::routes())
-        .merge(downloads::routes(Bucket::beside(&arguments.config)?))
-        .merge(analyses::routes(
-            storage.clone(),
-            arguments.save_diagnostics.clone(),
-        ))
         .merge(editor::routes())
         .merge(training::routes(storage.clone()))
         .merge(feedback::routes(storage.clone(), mail.clone()))
@@ -138,9 +138,9 @@ fn router(
         .merge(mail::routes(storage.clone(), mail))
         .merge(engine::routes(engine.clone(), storage.clone()))
         .merge(if accounts.activity {
-            activity::routes(storage.clone())
+            activity::routes(storage.clone(), cloud)
         } else {
-            Router::new()
+            cloud
         })
         .merge(match &arguments.puzzles {
             Some(directory) => puzzles::routes(directory)?,
