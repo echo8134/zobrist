@@ -735,6 +735,11 @@ pre {
   color: var(--muted);
   font-size: var(--analysis-subtitle-size);
 }
+.accounts .state:has(select) {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+}
 .accounts .state[data-state="waiting"] {
   color: var(--accent);
 }

@@ -12,6 +12,7 @@ const ada: Account = {
   storageBytes: GB,
   usedBytes: 4096,
   administrator: true,
+  tier: "free",
 };
 const bob: Account = {
   id: "workos:1",
@@ -20,6 +21,7 @@ const bob: Account = {
   state: "waiting",
   usedBytes: 0,
   administrator: false,
+  tier: "plus",
 };
 const cleo: Account = {
   id: "cleo",
@@ -28,6 +30,7 @@ const cleo: Account = {
   storageBytes: 0.5 * GB,
   usedBytes: 0,
   administrator: false,
+  tier: "plus",
 };
 const register: Register = {
   totalBytes: 10 * GB,
@@ -55,6 +58,9 @@ test("a waiting account stands first and offers the usual limit", () => {
   expect(first).toContain('value="2"');
   expect(first).toContain(">Approve</button>");
   expect(first).toContain(">Block</button>");
+  expect(first).toContain('<select aria-label="Plan of Bob">');
+  expect(first).toContain('<option value="plus" selected="">Plus</option>');
+  expect(second).toContain('<option value="free" selected="">Free</option>');
   expect(second).toContain(">Administrator<");
   expect(second).toContain("4 KB of 1 GB used");
   expect(second).toContain(">Save limit</button>");

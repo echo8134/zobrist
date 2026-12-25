@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BoardSettingsProvider } from "../board/BoardSettings";
 import { IconButton } from "../controls/IconButton";
-import { StorageUse } from "./Accounts";
+import { AccountDetails } from "./Accounts";
 import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { type Client, message, readSession, type User } from "./api";
@@ -300,7 +300,7 @@ function Workspace({
                   }}
                 />
               </form>
-              <StorageUse api={api} />
+              <AccountDetails api={api} />
             </>
           }
           feedback={
