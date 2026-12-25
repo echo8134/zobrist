@@ -367,9 +367,9 @@ export function Assistant({
                   Your questions and this conversation go to{" "}
                   {nameOf(chosen.provider)}, who charges you for them. The
                   Assistant knows this version of Zobrist and can look up your
-                  setup: your settings and the names of your databases, files
-                  and engines. It can also read the game on your board, unless
-                  you leave it out. It cannot see other games yet.
+                  setup, the games in your databases and files, and the game on
+                  your board, unless you leave it out. What it looks up goes to{" "}
+                  {nameOf(chosen.provider)} too. It cannot change anything.
                 </p>
               )
             )}

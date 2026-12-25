@@ -290,7 +290,11 @@ impl DatabaseRequest {
         answer
     }
 
-    fn apply(self, directory: &Path, write: Option<&RunningWrite>) -> io::Result<Response> {
+    pub(super) fn apply(
+        self,
+        directory: &Path,
+        write: Option<&RunningWrite>,
+    ) -> io::Result<Response> {
         let catalog = directory.join("databases.json");
         match self {
             Self::LibraryCards => library::list(directory),
@@ -464,7 +468,7 @@ pub(super) fn import_database(
             )
         }
         ImportSource::Study(bytes) => {
-            import_pgn_export_for_task(bytes, &destination, task, register)
+            import_pgn_export_for_task(bytes, &destination, task, |_| Ok(()), register)
         }
     }
     .map_err(|error| match error {
@@ -475,7 +479,7 @@ pub(super) fn import_database(
             ),
             ImportSource::Study(_) => io::Error::new(
                 error.kind(),
-                format!("Could not import this Lichess study. {error} Check that chapter on Lichess and try again."),
+                format!("Could not import this Lichess study. {error}"),
             ),
         },
         ImportError::Create(error) if error.kind() == ErrorKind::Interrupted => {
@@ -837,6 +841,87 @@ mod tests {
             Some("Second")
         );
         assert!(chapters.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn study_import_leaves_out_only_the_chapters_it_cannot_read() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let directory = folder.path();
+        let destination = directory.join("Exchange.zobrist");
+        let import = |chapters: &[&str]| {
+            let request = serde_json::from_value(json!({
+                "type":"ImportLichessStudy", "id":"a12Cd3E4", "name":"Rook", "destination":destination
+            }))?;
+            let games = crate::ipc::SharedGames::default();
+            let write = games.start_write(&request)?;
+            import_database(
+                directory,
+                ImportSource::Study(chapters.join("\n\n").as_bytes()),
+                destination.clone(),
+                write.as_ref(),
+            )
+        };
+        let without_kings = r#"[Event "Exchange: Introduction"]
+[Variant "Standard"]
+[ChapterName "Introduction"]
+[FEN "8/8/4n3/8/8/1b2R3/8/8 w - - 0 1"]
+
+{ Welcome } *"#;
+        let atomic = r#"[Event "Exchange: Explosions"]
+[Variant "Atomic"]
+[ChapterName "Explosions"]
+
+1. e4 d5 2. exd5 *"#;
+        let first = "[Event \"Exchange: First\"]\n\n1. e4 *";
+        let last = "[Event \"Exchange: Last\"]\n\n1. d4 *";
+
+        for (chapters, reason) in [
+            (
+                vec![without_kings, atomic],
+                "Could not import this Lichess study. Game 1 “Introduction” was left out: its start position is not legal. No game remains.",
+            ),
+            (
+                vec![
+                    without_kings,
+                    first,
+                    "[Event \"Exchange: Broken\"]\n\n1. Ke3 *",
+                ],
+                "Could not import this Lichess study. Game 3 is missing, incomplete or unsupported. Check it and try again.",
+            ),
+            (
+                vec![
+                    first,
+                    without_kings,
+                    "[Event \"Exchange: Cut off\"]\n\n1. e4",
+                ],
+                "Could not import this Lichess study. Game 3 is missing, incomplete or unsupported. Check it and try again.",
+            ),
+        ] {
+            assert_eq!(import(&chapters).unwrap_err().to_string(), reason);
+        }
+        assert_eq!(directory.read_dir()?.count(), 0);
+
+        assert_eq!(
+            json!(Response::ImportLichessStudy(import(&[
+                first,
+                atomic,
+                without_kings,
+                last
+            ])?)),
+            json!({
+                "type":"ImportLichessStudy", "games":2, "path":destination, "problems":2,
+                "firstProblem":"Game 2 “Explosions” was left out: the variant Atomic is not supported.",
+                "entries":[{"name":"Exchange.zobrist", "path":destination}]
+            })
+        );
+        let mut database = Database::open(&destination).unwrap();
+        let chapters: Vec<_> = database
+            .games()
+            .unwrap()
+            .map(|game| game.unwrap().tag("Event").unwrap().to_owned())
+            .collect();
+        assert_eq!(chapters, ["Exchange: First", "Exchange: Last"]);
         Ok(())
     }
 
