@@ -39,7 +39,7 @@ titleTemplate: false
       <li style="--topic: var(--topic-train)">
         <p class="sample">Find a better move</p>
         <h3><a href="./my-games.html">Train</a></h3>
-        <p>Solve the mistakes from your own analysed games or a database of puzzles, and practise the moves of your repertoire.</p>
+        <p>Solve the mistakes from your own analysed games or a database of puzzles, and practise the moves of <a href="./repertoire.html">your repertoire</a>.</p>
       </li>
     </ul>
   </section>
