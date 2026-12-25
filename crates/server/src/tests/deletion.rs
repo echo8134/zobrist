@@ -6,16 +6,22 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::Extension;
+use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tempfile::TempDir;
 use tokio::net::TcpListener;
+use tokio::runtime::Handle;
 use tokio::task::spawn_blocking;
+use tower::ServiceExt;
 
 use super::Preview;
 use super::analyses::LIST;
 use super::storage::ONE;
+use crate::User;
+use crate::engine::{self, Remote};
 use crate::storage::{Decision, Limits, SignUp, SignUpMethod, SignedUp, Storage};
 use crate::workos::now;
 
@@ -394,16 +400,26 @@ async fn a_request_that_was_on_its_way_leaves_nothing_behind() {
     }
 }
 
-#[test]
-fn a_deletion_waits_for_a_save_that_has_begun() {
+/// The account "one" is blocked and stores a file of one block.
+fn with_a_blocked_account() -> (TempDir, Storage) {
     let directory = tempfile::tempdir().unwrap();
     let storage = Storage::open(
         directory.path().join("accounts"),
         Limits::default(),
         SignUp::Open,
-        HashSet::new(),
+        HashSet::from(["alice".to_owned()]),
     )
     .unwrap();
+    sign_in(&storage);
+    fs::write(storage.folder("one").join("game"), "1. c4 *").unwrap();
+    let blocked = Decision::Blocked {
+        storage_bytes: Some(8192),
+    };
+    assert!(storage.decide("alice", "one", blocked).is_ok());
+    (directory, storage)
+}
+
+fn sign_in(storage: &Storage) {
     let signed_up = SignedUp {
         time: 1,
         method: SignUpMethod::Email,
@@ -411,11 +427,11 @@ fn a_deletion_waits_for_a_save_that_has_begun() {
     storage
         .sign_in("one", "One", "one@example.test", signed_up)
         .unwrap();
-    let blocked = Decision::Blocked {
-        storage_bytes: Some(8192),
-    };
-    assert!(storage.decide("alice", "one", blocked).is_ok());
+}
 
+#[test]
+fn a_deletion_waits_for_a_save_that_has_begun() {
+    let (_directory, storage) = with_a_blocked_account();
     let saving = storage.saving();
     let space = storage.reserve("one", 1).unwrap();
     let deletion = thread::spawn({
@@ -428,4 +444,58 @@ fn a_deletion_waits_for_a_save_that_has_begun() {
     drop(saving);
     assert!(deletion.join().unwrap());
     assert!(!storage.folder("one").exists());
+}
+
+#[test]
+fn whoever_signs_in_during_the_deletion_has_nothing_stored() {
+    let (_directory, storage) = with_a_blocked_account();
+    let mut new = None;
+    let deletion = storage.remove("alice", "one", || {
+        new = Some(thread::spawn({
+            let storage = storage.clone();
+            move || sign_in(&storage)
+        }));
+        thread::sleep(Duration::from_millis(100));
+        Ok(())
+    });
+    assert!(deletion.is_ok());
+    new.unwrap().join().unwrap();
+    let account = serde_json::to_value(storage.account("one").unwrap()).unwrap();
+    assert_eq!(account["usedBytes"], 0);
+}
+
+#[tokio::test]
+async fn nobody_gives_engine_hours_to_an_account_that_is_being_deleted() {
+    let (directory, storage) = with_a_blocked_account();
+    let remote = Remote::open(storage.clone(), directory.path().join("engine.sock"));
+    let alice = User {
+        id: "alice".to_owned(),
+        name: "Alice".to_owned(),
+        collections: Vec::new(),
+    };
+    let app = engine::routes(remote.clone(), storage.clone()).layer(Extension(alice));
+    let allow = Request::put("/admin/engine/accounts/one")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"seconds":3600}"#))
+        .unwrap();
+    let mut allowed = None;
+    let runtime = Handle::current();
+    let deletion = spawn_blocking(move || {
+        let deletion = storage.remove("alice", "one", || {
+            assert!(remote.forget("one").is_ok());
+            allowed = Some(runtime.spawn(app.clone().oneshot(allow)));
+            thread::sleep(Duration::from_millis(100));
+            Ok(())
+        });
+        assert!(deletion.is_ok());
+        (allowed.unwrap(), app)
+    });
+    let (allowed, app) = deletion.await.unwrap();
+    let status = allowed.await.unwrap().unwrap().status();
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let overview = Request::get("/admin/engine").body(Body::empty()).unwrap();
+    let hours = app.oneshot(overview).await.unwrap().into_body();
+    let hours = to_bytes(hours, usize::MAX).await.unwrap();
+    let hours: Value = serde_json::from_slice(&hours).unwrap();
+    assert_eq!(hours["accounts"], json!({}));
 }

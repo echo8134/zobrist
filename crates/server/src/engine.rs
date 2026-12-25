@@ -58,6 +58,7 @@ const NOT_ALLOWED: ApiError = ApiError(
 );
 const NO_TICKET: ApiError = ApiError(StatusCode::UNAUTHORIZED, "Invalid or used ticket.");
 const INVALID: &str = "Expected a number of seconds.";
+const NO_ACCOUNT: ApiError = ApiError(StatusCode::NOT_FOUND, "Account not found.");
 const NO_BOOK: ApiError = ApiError(
     StatusCode::SERVICE_UNAVAILABLE,
     "Cannot read or change the hours of the engine.",
@@ -448,7 +449,7 @@ async fn share(
 ) -> Result<Json<Book>, ApiError> {
     let Json(share) = share.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
-        .change(move |hours| hours.share(share.shared_seconds))
+        .change(move |hours| hours.share(share.shared_seconds).map_err(|_| NO_BOOK))
         .await
 }
 
@@ -458,29 +459,28 @@ async fn allow(
     id: Result<RoutePath<String>, PathRejection>,
     allow: Result<Json<Allow>, JsonRejection>,
 ) -> Result<Json<Book>, ApiError> {
-    let account = id
-        .ok()
-        .and_then(|RoutePath(id)| storage.account(&id).map(|_| id))
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "Account not found."))?;
+    let RoutePath(id) = id.map_err(|_| NO_ACCOUNT)?;
     let Json(allow) = allow.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
-        .change(move |hours| hours.allow(account, allow.seconds))
+        .change(move |hours| {
+            // A deletion holds this until the account is gone, so no hours stay behind without it.
+            let _writing = storage.writing();
+            storage.account(&id).ok_or(NO_ACCOUNT)?;
+            hours.allow(id, allow.seconds).map_err(|_| NO_BOOK)
+        })
         .await
 }
 
 impl Remote {
     async fn change(
         self,
-        change: impl FnOnce(&Hours) -> Result<(), Reason> + Send + 'static,
+        change: impl FnOnce(&Hours) -> Result<(), ApiError> + Send + 'static,
     ) -> Result<Json<Book>, ApiError> {
         spawn_blocking(move || {
-            change(&self.0.hours).ok()?;
-            self.0.hours.book()
+            change(&self.0.hours)?;
+            self.0.hours.book().map(Json).ok_or(NO_BOOK)
         })
         .await
-        .ok()
-        .flatten()
-        .map(Json)
-        .ok_or(NO_BOOK)
+        .map_err(|_| NO_BOOK)?
     }
 }
