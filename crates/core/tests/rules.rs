@@ -288,6 +288,10 @@ fn a_check_must_come_from_a_last_move() {
         ("8/8/8/8/3pP3/1k6/8/3BK3 b - e3 0 1", impossible.clone()),
         ("5k2/8/8/8/3pP3/8/8/4KR2 b - e3 0 1", impossible.clone()),
         ("5k2/8/8/8/3pP3/8/8/4KR2 b - - 0 1", vec![]),
+        // The pawn that just went to d4 opened the second rank. The queen on b6 would have given
+        // check before that, because d4 was still empty.
+        ("8/8/7K/8/3P4/8/2R2k2/8 b - d3 0 1", vec![]),
+        ("8/8/1Q5K/8/3P4/8/2R2k2/8 b - d3 0 1", impossible.clone()),
     ] {
         assert_eq!(faults(fen), expected, "{fen}");
     }
