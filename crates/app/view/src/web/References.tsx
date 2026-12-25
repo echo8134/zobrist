@@ -255,8 +255,6 @@ export function References({
         <div
           data-current={!opened && line.length === 0 ? true : undefined}
           className="diagram"
-          data-piece-set="cburnett"
-          data-board-palette="fjord"
         >
           {fen && (
             <PlayerBoard
