@@ -31,7 +31,6 @@ import type { MoveSquares } from "../../generated/MoveSquares";
 import { errorText } from "../../ipc";
 import { CloudPane } from "./CloudPane";
 import { Comparison, MatchingGames } from "./Comparison";
-import { ReferenceSelect } from "./DatabaseChoices";
 import { pageSize } from "./DatabaseGames";
 import styles from "./DatabasePane.module.css";
 import {
@@ -56,6 +55,7 @@ import {
 } from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
+const { title } = styles;
 const { panel, heading, tabs, content, message, refusal, paging } = styles;
 const { movesArea, gamesArea } = styles;
 type Tab = "Moves" | "Games";
@@ -330,7 +330,7 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
     return (
       <section className={panel} aria-label="Databases">
         <div className={heading}>
-          <ReferenceSelect entries={[]} view={positionSearch(face)} value="" />
+          <strong className={title}>Database</strong>
         </div>
         <p className={error ? refusal : message} role="status">
           {error?.message ??
@@ -350,11 +350,26 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
   return (
     <section className={panel} aria-label="Databases">
       <div className={heading}>
-        <ReferenceSelect
-          entries={entries}
-          view={positionSearch(face)}
+        <select
+          aria-label="Reference database"
           value={source.path}
-        />
+          title={source.path}
+          onChange={(event) => select(event.target.value)}
+        >
+          {entries.map(({ path, name }) => (
+            <option key={path} value={path} title={path}>
+              {entries.some(
+                (other) => other.name === name && other.path !== path,
+              ) ||
+              explorerSources.some(
+                (source) =>
+                  name.replace(/\.zobrist$/i, "") === `Lichess ${source}`,
+              )
+                ? path
+                : name}
+            </option>
+          ))}
+        </select>
         <div className={tabs}>
           {(["Moves", "Games"] as const).map((name) => (
             <button

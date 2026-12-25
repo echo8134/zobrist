@@ -171,6 +171,19 @@ function matches(total: number, moves = ["Nc6"]): DatabasePositionAnswer {
   };
 }
 
+test("the menu of a tile lists the local databases and no online source", () => {
+  const pane = render({});
+  const menu = pane.slice(pane.indexOf("<select"), pane.indexOf("</select>"));
+  expect(menu).toContain('aria-label="Reference database"');
+  expect(menu.match(/(?<=<option[^>]*>)[^<]+/g)).toEqual([
+    "Mega.zobrist",
+    "Corr.zobrist",
+    "Club.zobrist",
+    "Lines.zobrist",
+  ]);
+  expect(menu).not.toContain("Lichess");
+});
+
 test("Moves shows a few matching games from the same answer and opens one at its ply", async () => {
   const answer = matches(7);
   remembered.answer = answer;

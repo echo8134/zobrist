@@ -872,8 +872,9 @@ test("a device without Cloud access gets an explanation and keeps its local tool
 
   search.positionSearch(face).select("/games/local.pgn");
   const local = await drawPane(face);
-  expect(local).toContain('aria-label="Reference database"');
-  expect(local).toContain("Lichess Masters");
+  expect(local).toContain(">Database</strong>");
+  expect(local).toContain("Add a database or import a PGN in Files.");
+  expect(local).not.toContain("Lichess");
   expect(local).not.toContain("Cloud");
 });
 

@@ -44,9 +44,10 @@ import {
 
 const { moves } = continuations;
 const { games, scroll, players, alert } = comparison;
+const { title } = pane;
 const { tabs, paging, panel, heading, message, refusal, content } = pane;
 const { movesArea, gamesArea } = pane;
-const { catalog, choice, credit, results, title } = styles;
+const { catalog, choice, credit, results } = styles;
 
 type Found = Extract<CloudSearchAnswer, { type: "Found" }>;
 type Action = { name: string; run: () => void };

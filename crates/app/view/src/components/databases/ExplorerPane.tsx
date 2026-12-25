@@ -18,15 +18,14 @@ import type { ExplorerExample } from "../../generated/ExplorerExample";
 import type { ExplorerQuery } from "../../generated/ExplorerQuery";
 import { ask, errorText } from "../../ipc";
 import comparison from "./Comparison.module.css";
-import { ReferenceSelect } from "./DatabaseChoices";
 import styles from "./DatabasePane.module.css";
-import { useDatabases } from "./DatabasesPage";
 import { OnlineFilter } from "./OnlineFilter";
 import { explore, explorerKey, positionSearch } from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
 const { moves } = continuations;
 const { games, scroll, players } = comparison;
+const { title } = styles;
 const { tabs, paging, panel, heading, message, refusal, content } = styles;
 const { movesArea, gamesArea } = styles;
 
@@ -37,7 +36,6 @@ type Props = { game: Game; app: App; source: ExplorerDatabase };
 
 export function ExplorerPane({ game, app, source }: Props) {
   const view = positionSearch(use(FaceIdentity));
-  const { entries } = useDatabases();
   const key = explorerKey(source);
   const years = useSyncExternalStore(view.subscribe, () => view.years(key));
   const online = useSyncExternalStore(view.subscribe, view.online);
@@ -55,7 +53,7 @@ export function ExplorerPane({ game, app, source }: Props) {
   return (
     <section className={panel} aria-label={`Lichess ${source}`}>
       <div className={heading}>
-        <ReferenceSelect entries={entries ?? []} view={view} value={key} />
+        <strong className={title}>Lichess {source}</strong>
         <div className={tabs} data-explorer>
           <button
             type="button"
