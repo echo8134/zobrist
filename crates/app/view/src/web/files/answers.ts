@@ -5,11 +5,13 @@ import type { GameRow } from "../../generated/GameRow";
 import type { PgnFileAnswer } from "../../generated/PgnFileAnswer";
 import type { PreviewPosition } from "../../generated/PreviewPosition";
 import type { Answers } from "../answers";
-import { type Analysis, type Client, message } from "../api";
+import { type Analysis, ApiError, type Client, message } from "../api";
 import { analysisId, analysisPath } from "../saving";
 
 type SavedGame = { game: DatabaseGame; positions: PreviewPosition[] };
 
+const newerVersion =
+  "A newer version was saved in the meantime. Nothing was restored. Refresh to see it.";
 const recentLimit = 10;
 const results: Record<GameResult, string> = {
   whiteWin: "1-0",
@@ -76,17 +78,19 @@ export function filesAnswers(
   // A preview follows the list of the same file, so both need one download.
   let latest: Analysis | undefined;
 
-  async function open(path: string): Promise<PgnFileAnswer> {
+  async function open(path: string, listed: boolean): Promise<PgnFileAnswer> {
     try {
       const id = known(path);
       const analysis = await told(api.analysis(id));
       const { game } = await read(analysis.pgn);
-      latest = analysis;
-      const entry = { kind: "File", path, name: analysis.title } as const;
-      recent = [
-        entry,
-        ...recent.filter((other) => analysisId(other.path) !== id),
-      ].slice(0, recentLimit);
+      // Answers can arrive out of order.
+      if (latest?.id !== id || latest.version <= analysis.version)
+        latest = analysis;
+      if (listed)
+        recent = [
+          { kind: "File", path, name: analysis.title } as const,
+          ...recent.filter((other) => analysisId(other.path) !== id),
+        ].slice(0, recentLimit);
       return {
         type: "File",
         path,
@@ -126,9 +130,12 @@ export function filesAnswers(
     },
     OpenListedPgnFile: async ({ type, path }) => ({
       type,
-      answer: await open(path),
+      answer: await open(path, true),
     }),
-    OpenPgnFile: async ({ type, path }) => ({ type, answer: await open(path) }),
+    OpenPgnFile: async ({ type, path }) => ({
+      type,
+      answer: await open(path, false),
+    }),
     PreviewPgnGame: async ({ type, path }) => {
       const id = known(path);
       const analysis =
@@ -164,11 +171,16 @@ export function filesAnswers(
           `This analysis is damaged. State ${number} was saved as a new analysis. Refresh My analyses to see it.`,
         );
       }
-      if (String(current.version) !== stamp)
+      if (String(current.version) !== stamp) throw new Error(newerVersion);
+      try {
+        await api.save({ title: current.title, pgn }, current);
+      } catch (error) {
         throw new Error(
-          "A newer version was saved in the meantime. Nothing was restored. Refresh to see it.",
+          error instanceof ApiError && error.status === 409
+            ? newerVersion
+            : message(error),
         );
-      await told(api.save({ title: current.title, pgn }, current));
+      }
       return { type };
     },
   };
