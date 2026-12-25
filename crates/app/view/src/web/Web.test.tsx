@@ -274,6 +274,7 @@ test("a conflict keeps the draft on screen without offering another stale update
       editor={afterConflict({ current, title: "New title", pgn: "1. d4 *" })}
       edit={vi.fn()}
       account="Ada"
+      feedback="Form"
       theme="System"
       setTheme={vi.fn()}
     />,
@@ -458,6 +459,7 @@ test("a fresh board starts clean without claiming a saved version", () => {
       editor={blank}
       edit={vi.fn()}
       account="Ada"
+      feedback="Form"
       theme="System"
       setTheme={vi.fn()}
     />,
@@ -473,5 +475,5 @@ test("a fresh board starts clean without claiming a saved version", () => {
     groups.map((group) =>
       [...group.matchAll(/aria-label="([^"]*)"/g)].map(([, label]) => label),
     ),
-  ).toEqual([["My analyses"], ["User", "Settings"]]);
+  ).toEqual([["My analyses"], ["Feedback", "User", "Settings"]]);
 });

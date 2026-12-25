@@ -8,17 +8,18 @@ use super::analyses::{LIST, PGN, SECOND, save};
 use super::{Preview, router};
 
 const ACCOUNTS: &str = "/api/admin/accounts";
-const ONE: &str = "workos:f3e11feade7a88e6c0532ad312001651c6c341d383c09a752761815fd8f79ba2";
+pub(super) const ONE: &str =
+    "workos:f3e11feade7a88e6c0532ad312001651c6c341d383c09a752761815fd8f79ba2";
 
 impl Preview {
     /// Alice administers. Every analysis below takes one block of 4,096 bytes.
-    fn administered(settings: &Value) -> Self {
+    pub(super) fn administered(settings: &Value) -> Self {
         let mut preview = Self::new();
         preview.configure(settings);
         preview
     }
 
-    fn configure(&mut self, settings: &Value) {
+    pub(super) fn configure(&mut self, settings: &Value) {
         let path = self.directory.path().join("config.json");
         let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         config["users"][0]["administrator"] = json!(true);
@@ -29,7 +30,7 @@ impl Preview {
         self.app = router(&path, None).unwrap();
     }
 
-    async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
+    pub(super) async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
         let request = Request::put(format!("{ACCOUNTS}/{id}"))
             .header(header::AUTHORIZATION, format!("Bearer {}", self.alice))
             .header(header::CONTENT_TYPE, "application/json")
