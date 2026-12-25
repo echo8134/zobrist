@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -132,8 +132,8 @@ struct Shared {
 }
 
 impl Hours {
-    pub(super) fn open(folder: &Path, storage: Storage) -> Self {
-        let path = folder.join(FILE);
+    pub(super) fn open(storage: Storage) -> Self {
+        let path = storage.shared_file(FILE);
         let book = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .ok()

@@ -97,11 +97,7 @@ fn router(
     let auth = workos::routes(accounts.workos.clone(), arguments.port, exchange)?;
     let mail = Mail::open(storage.shared_file("email.json"), arguments.post.clone());
     let web_errors = reports.web.is_some();
-    let engine = engine::Remote::open(
-        &arguments.config.with_added_extension("analyses"),
-        storage.clone(),
-        arguments.engine_socket.clone(),
-    );
+    let engine = engine::Remote::open(storage.clone(), arguments.engine_socket.clone());
     let hours = engine.clone();
     let me = move |Extension(user): Extension<User>, Extension(profile): Extension<Profile>| async move {
         let active = matches!(profile.account.standing(), Standing::Active { .. });

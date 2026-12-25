@@ -5,7 +5,7 @@ mod hours;
 mod program;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -144,9 +144,9 @@ impl Drop for Seat {
 }
 
 impl Remote {
-    pub(super) fn open(folder: &Path, storage: Storage, socket: PathBuf) -> Self {
+    pub(super) fn open(storage: Storage, socket: PathBuf) -> Self {
         Self(Arc::new(Shared {
-            hours: Hours::open(folder, storage),
+            hours: Hours::open(storage),
             socket,
             desk: Mutex::default(),
             place: Arc::new(Semaphore::new(1)),
