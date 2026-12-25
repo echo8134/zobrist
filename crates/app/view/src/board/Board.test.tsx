@@ -462,3 +462,28 @@ describe.each([
     expect(pieceOn("e6")).toBe("black king");
   });
 });
+
+// The tap that brings the pawn to the last row ends on the choice that opened under the finger.
+test("a tap on the last row asks for the piece and chooses none itself", () => {
+  own = true;
+  show({
+    ...start,
+    fen: "8/P3k3/8/8/8/8/8/4K3",
+    legalMoves: [{ from: "a7", to: "a8", promotion: true }],
+  } as GamePicture);
+  click("a7");
+  const square = new PageElement();
+  const finger = {
+    button: 0,
+    ...middleOf("a8"),
+    isPrimary: true,
+    pointerId: 2,
+    pointerType: "touch",
+    target: square,
+  };
+  for (const { props } of shown) props.onPointerDown?.(finger);
+  expect(redraw().some(({ type }) => type === PromotionChooser)).toBe(true);
+  const preventDefault = vi.fn();
+  square.hear("touchend", { preventDefault });
+  expect(preventDefault).toHaveBeenCalled();
+});

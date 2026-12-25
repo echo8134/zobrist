@@ -212,6 +212,15 @@ export function OwnBoard({
     const square = squareUnder(event);
     if (!square) return;
     if (held && targets.includes(square)) {
+      // The choice of a promotion opens under the finger, where the click of this tap would choose.
+      if (event.pointerType === "touch")
+        event.target.addEventListener(
+          "touchend",
+          (end) => end.preventDefault(),
+          {
+            once: true,
+          },
+        );
       play(held.square, square);
       return;
     }
