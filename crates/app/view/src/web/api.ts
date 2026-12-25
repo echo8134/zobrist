@@ -6,10 +6,17 @@ import type { PuzzlePackage } from "../generated/PuzzlePackage";
 
 export type AccountDecision = {
   state: "active" | "blocked";
-  storageBytes: number;
+  /** Without a limit of its own the account follows its plan. */
+  storageBytes: number | undefined;
 };
-/** A label without any effect. */
+/** The plan decides how much an account can store. */
 export type Tier = "free" | "plus";
+/** What the plans include, and the most that all accounts together may be given. */
+export type PlanLimits = {
+  freeBytes: number;
+  plusBytes: number;
+  totalBytes: number;
+};
 export type Account = {
   id: string;
   name: string;
@@ -23,16 +30,25 @@ export type Account = {
     time: number;
     method: "google" | "email";
   };
-} & ({ state: "waiting" } | AccountDecision);
-export type Register = {
-  totalBytes: number;
+} & (
+  | { state: "waiting" }
+  | {
+      state: AccountDecision["state"];
+      storageBytes: number;
+      /** Only in the register, and only while the limit is the one of the plan. */
+      byPlan?: boolean;
+    }
+);
+export type Register = PlanLimits & {
   assignedBytes: number;
-  accountBytes: number;
   accounts: Account[];
   invited: Invited[];
 };
 /** The account is active as soon as somebody signs up with this address. */
 export type Invited = { email: string; storageBytes: number };
+export type Invitation = Pick<AccountDecision, "storageBytes"> & {
+  email: string;
+};
 export type Feedback = {
   id: string;
   account: { id: string; name: string; email?: string };
@@ -52,16 +68,24 @@ export type LogEntry = {
   by: string;
 } & (
   | { kind: "signedUp" | "signedIn" | "emailsOff" }
+  | { kind: "activated"; account: string; storageBytes: number }
   | {
-      kind: "activated" | "storageChanged";
+      kind: "storageChanged";
       account: string;
       storageBytes: number;
+      byPlan?: boolean;
     }
+  | ({ kind: "limitsChanged" } & PlanLimits)
   | { kind: "blocked"; account: string }
   | { kind: "tierChanged"; account: string; tier: Tier }
   | { kind: "invited"; email: string; storageBytes: number }
   | { kind: "uninvited"; email: string }
   | { kind: "emailsOn"; to: string }
+  /** In seconds. An account whose time was taken back to zero no longer has the engine. */
+  | { kind: "engineTimeChanged"; account: string; from: number; to: number }
+  /** What all accounts together may use in a month. */
+  | { kind: "engineLimitChanged"; seconds: number }
+  | { kind: "looked"; account: string; reason: "support" | "error" | "abuse" }
 );
 export type LogPage = {
   /** The newest first. */
@@ -323,10 +347,15 @@ export function client(
         method: "PUT",
         body: JSON.stringify({ tier }),
       }),
-    invite: (invited: Invited) =>
+    setLimits: ({ freeBytes, plusBytes, totalBytes }: PlanLimits) =>
+      request<Register>("admin/limits", {
+        method: "PUT",
+        body: JSON.stringify({ freeBytes, plusBytes, totalBytes }),
+      }),
+    invite: (invitation: Invitation) =>
       request<Register>("admin/accounts", {
         method: "POST",
-        body: JSON.stringify(invited),
+        body: JSON.stringify(invitation),
       }),
     uninvite: (email: string) =>
       request<Register>(`admin/accounts/invited/${encodeURIComponent(email)}`, {

@@ -45,6 +45,9 @@ pub enum SessionRequest {
     },
 }
 
+/// How many games can wait. Each one opens a board, so more than these are left out.
+const WAITING_GAMES: usize = 10;
+
 /// Games that other programs have sent and the view has not opened yet.
 #[derive(Default)]
 pub(super) struct SentGames(std::sync::Mutex<VecDeque<SentGame>>);
@@ -166,7 +169,10 @@ impl SharedGames {
     /// Keeps a game from the link of another program until the view opens it.
     pub fn receive_link(&self, address: &str) {
         let sent = SentGame::from_address(address);
-        self.sent_games.waiting().push_back(sent);
+        let mut waiting = self.sent_games.waiting();
+        if waiting.len() < WAITING_GAMES {
+            waiting.push_back(sent);
+        }
     }
 
     /// Restores or saves a board session. PGN conversion and file I/O run outside the game lock.

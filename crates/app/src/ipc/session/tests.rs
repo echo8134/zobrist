@@ -829,6 +829,31 @@ fn closing_again_abandons_both_the_download_and_the_import() -> io::Result<()> {
 }
 
 #[test]
+fn ten_sent_games_wait_at_most() -> io::Result<()> {
+    let directory = directory("many-sent-games")?;
+    let games = SharedGames::default();
+    // Each kind is refused with its own reason before anything is requested.
+    let first = "zobrist://game";
+    let later = "zobrist://game?player=no&month=2026-02";
+    for _ in 1..=10 {
+        games.receive_link(first);
+    }
+    for _ in 11..=12 {
+        games.receive_link(later);
+    }
+    let refused =
+        |reason: &str| json!({"type":"OpenSentGame","answer":{"type":"Refused","reason":reason}});
+    let open = || ask(&games, &directory, json!({"type":"OpenSentGame"}));
+    for _ in 1..=10 {
+        assert_eq!(open()?, refused("Enter a public Lichess game link."));
+    }
+    assert_eq!(open()?, json!({"type":"OpenSentGame","answer":null}));
+    games.receive_link(later);
+    assert_eq!(open()?, refused("Enter a public Chess.com username."));
+    fs::remove_dir_all(directory)
+}
+
+#[test]
 fn opens_each_sent_game_once_and_says_why_an_address_holds_none() -> io::Result<()> {
     let directory = directory("sent-games")?;
     let games = SharedGames::default();
