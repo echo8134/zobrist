@@ -25,11 +25,9 @@ function read(text: string | null): object | undefined {
   }
 }
 
-const prefixOf = (owner: string) => `zobrist.training.${owner}.`;
-
 /** Each result has a key of its own, so that two tabs never write over each other. */
 export function waitingResults(owner: string, storage: Storage): Waiting {
-  const prefix = prefixOf(owner);
+  const prefix = `zobrist.training.${owner}.`;
   return {
     entries: () =>
       Object.keys(storage)
@@ -50,15 +48,6 @@ export function waitingResults(owner: string, storage: Storage): Waiting {
       for (const id of ids) storage.removeItem(prefix + id);
     },
   };
-}
-
-/**
- * Deletes what waits here for an account that the player has deleted, also what the account never
- * took. A sign-out keeps it, because it would be lost.
- */
-export function forgetResults(owner: string, storage = window.localStorage) {
-  for (const key of Object.keys(storage))
-    if (key.startsWith(prefixOf(owner))) storage.removeItem(key);
 }
 
 function newId() {
