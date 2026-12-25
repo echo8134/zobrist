@@ -311,6 +311,32 @@ async fn an_empty_game_can_be_opened_and_started_without_writing_a_file() {
 }
 
 #[tokio::test]
+async fn a_refused_comment_says_what_to_change() {
+    let preview = Preview::new();
+    let too_long = "x".repeat(1024 * 1024 + 1);
+    for (text, message) in [
+        (
+            "Better is {5. d4}",
+            "Your comment contains }, which PGN cannot store. Remove it to go on.",
+        ),
+        (
+            &too_long,
+            "Your comment is too long or contains text that PGN cannot store. Change it to go on.",
+        ),
+    ] {
+        let body =
+            json!({"pgn":REFERENCE, "place":[0], "action":{"type":"SetComment", "text":text}});
+        let refused = preview
+            .api(
+                request(&preview.alice, body.to_string()),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
+        assert_eq!(refused, json!({"error":message}));
+    }
+}
+
+#[tokio::test]
 async fn edits_leave_room_for_the_analysis_title_without_blocking_selection() {
     let preview = Preview::new();
     let comment = "x".repeat(1_048_552);
