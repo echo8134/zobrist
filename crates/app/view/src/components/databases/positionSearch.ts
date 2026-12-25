@@ -164,23 +164,29 @@ function permit(collection: string) {
     (!granted || listed());
 }
 
+// The account can change during a connection, so only the answer to the latest one counts.
+function reconnect() {
+  const epoch = ++grants;
+  publish({ type: "Connecting" });
+  void ask({ type: "ConnectCloud" })
+    .then(
+      (response) => response.answer,
+      () => failed,
+    )
+    .then((answer) => {
+      if (epoch === grants) publish(answer);
+    });
+}
+
 export const cloudSession = {
   current: () => session,
   epoch: () => grants,
   connect() {
-    if (session.type === "Connecting") return;
-    grants += 1;
-    publish({ type: "Connecting" });
-    void ask({ type: "ConnectCloud" })
-      .then(
-        (response) => response.answer,
-        () => failed,
-      )
-      .then(publish);
+    if (session.type !== "Connecting") reconnect();
   },
   /** Another account has other collections, and nobody signed in has none. */
   accountChanged() {
-    if (session.type !== "Idle") cloudSession.connect();
+    if (session.type !== "Idle") reconnect();
   },
   subscribe(notify: () => void) {
     followers.add(notify);

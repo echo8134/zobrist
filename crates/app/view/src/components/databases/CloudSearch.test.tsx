@@ -930,6 +930,21 @@ test("signing in continues the click on Cloud, and signing out ends the choice",
   expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
 });
 
+test("an account that changes during a connection is asked again, and the earlier answer counts for nothing", async () => {
+  const search = await import("./positionSearch");
+  search.cloudSession.connect();
+  const earlier = next("ConnectCloud");
+  search.cloudSession.accountChanged();
+  await wait();
+  expect(asked("ConnectCloud")).toHaveLength(2);
+  const refused = { type: "Refused", refusal: "SignedOut" } as const;
+  await answer("ConnectCloud", refused);
+  expect(search.cloudSession.current()).toEqual(refused);
+  earlier.resolve(granted);
+  await wait();
+  expect(search.cloudSession.current()).toEqual(refused);
+});
+
 test("the click on Cloud waits while the player signs in on another page", async () => {
   const search = await import("./positionSearch");
   const view = search.positionSearch({});
