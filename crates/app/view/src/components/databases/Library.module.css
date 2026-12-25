@@ -51,68 +51,6 @@
   color: inherit;
   font: inherit;
 }
-.groups section > div:has(> .studyTools) {
-  flex-wrap: wrap;
-  row-gap: var(--files-toolbar-gap);
-}
-.groups section > div:has(> .studyTools) > h2 {
-  flex: 1 1 auto;
-}
-.studyTools {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--files-toolbar-gap);
-  min-width: 0;
-  max-width: 100%;
-}
-.studySearch {
-  flex: 1 1 12em;
-  min-width: 6em;
-  height: var(--field-height);
-  padding: var(--field-padding);
-  border: 1px solid var(--field-line-color);
-  border-radius: var(--field-corner-radius);
-  background: var(--top-bar-background-color);
-  color: inherit;
-  font: inherit;
-}
-.studySearch::placeholder {
-  color: var(--file-line-color);
-}
-.studySearch:focus-visible {
-  outline: 1px solid var(--analysis-accent);
-  outline-offset: -1px;
-}
-.studyResult {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--files-toolbar-gap);
-  margin-top: var(--files-toolbar-gap);
-}
-.studyResult p {
-  flex: 1 1 100%;
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.studyResult bdi {
-  display: block;
-  color: var(--file-line-color);
-}
-/* About ten rows, so that a long list leaves the rest of the page in reach. */
-.studyList {
-  max-height: min(300px, 60vh);
-  overflow-y: auto;
-}
-/* Both buttons keep their icon and leave the room to the name of the study. */
-@container page (width < 420px) {
-  .studyList .open > small,
-  .studyList li button:not(.open) span {
-    display: none;
-  }
-}
 .groups li svg {
   flex: none;
   width: 14px;
