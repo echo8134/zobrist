@@ -1,4 +1,4 @@
-import { refusedSaveLine, tabName } from "../board/tabs";
+import { refusedSaveLine, tabName, tagValue, unnamedGame } from "../board/tabs";
 import type { GameFileRefusal } from "../generated/GameFileRefusal";
 import type { GamePicture } from "../generated/GamePicture";
 import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
@@ -56,10 +56,26 @@ export function analysisId(path: string) {
   return /^\/([0-9a-f]{32})\//.exec(path)?.[1];
 }
 
-/** The server takes up to 200 characters and no control characters. */
-function titleOf(picture: GamePicture) {
-  const name = tabName(picture).replace(/\p{Cc}/gu, " ");
-  return Array.from(name).slice(0, 200).join("");
+/**
+ * The title for an analysis of these players. A missing one has the name of the side, as in the
+ * notation. The server takes up to 200 characters and no control characters.
+ */
+function titleOf(white: string, black: string) {
+  const name =
+    white || black ? `${white || "White"} - ${black || "Black"}` : unnamedGame;
+  return Array.from(name.replace(/\p{Cc}/gu, " "))
+    .slice(0, 200)
+    .join("");
+}
+
+/** Keeps the title of a held analysis, unless it only says which player was missing. */
+function titleFor(picture: GamePicture, held: Held | null) {
+  const white = tagValue(picture, "White");
+  const black = tagValue(picture, "Black");
+  const incomplete = [titleOf("", ""), titleOf(white, ""), titleOf("", black)];
+  return held && !incomplete.includes(held.title)
+    ? held.title
+    : titleOf(white, black);
 }
 
 export function openText(games: OpenGames, text: GameText): OpenedGame {
@@ -118,7 +134,7 @@ export function gameSaving(games: OpenGames, saved: () => void) {
     if (!text || !before) return null;
     const { pgn, held } = text;
     if (!held && !asNew) return refusal("noFile");
-    const title = held?.title ?? titleOf(before);
+    const title = titleFor(before, held);
     const current = asNew || !held ? undefined : held;
     let analysis: Analysis;
     try {
