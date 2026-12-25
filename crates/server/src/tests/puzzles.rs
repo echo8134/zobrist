@@ -184,18 +184,21 @@ async fn an_account_downloads_two_packages_at_a_time() {
 async fn an_account_downloads_one_gigabyte_a_day() {
     let mut preview = Preview::new();
     let folder = folder(preview.directory.path());
+    // Together with the small package this is exactly 1 GB.
     let large = Path::new(&folder).join("large");
-    File::create(large).unwrap().set_len(1_000_000_000).unwrap();
+    File::create(large).unwrap().set_len(999_999_988).unwrap();
     let packages = json!([
-        {"bytes":1_000_000_000,"sha256":"large"},
+        {"bytes":999_999_988,"sha256":"large"},
         {"bytes":12,"sha256":EASY}
     ]);
     let path = Path::new(&folder).join("puzzles.json");
     fs::write(path, list(&packages).to_string()).unwrap();
     preview.start_with_puzzles(&folder).unwrap();
 
-    let whole = preview.send(request("large", &preview.bob)).await;
-    drop(whole);
+    let running = preview.send(request("large", &preview.bob)).await;
+    assert_eq!(running.status(), StatusCode::OK);
+    wait(&preview.send(request("large", &preview.bob)).await);
+    drop(running);
     let small = request(EASY, &preview.bob);
     preview.download(small, StatusCode::OK).await;
     let whole = preview.send(request("large", &preview.bob)).await;
@@ -212,19 +215,21 @@ async fn a_folder_that_differs_from_its_list_is_refused() {
     let mut preview = Preview::new();
     let folder = folder(preview.directory.path());
     let easy = Path::new(&folder).join(EASY);
+    let packages = Path::new(&folder).join("puzzles.json");
+    let (easy_name, packages_name) = (easy.display(), packages.display());
     fs::write(&easy, "easy").unwrap();
     assert_eq!(
         preview.start_with_puzzles(&folder).unwrap_err(),
-        format!("{folder}/{EASY}: Expected a file of 12 bytes.")
+        format!("{easy_name}: Expected a file of 12 bytes.")
     );
     fs::remove_file(&easy).unwrap();
     let error = preview.start_with_puzzles(&folder).unwrap_err();
-    assert!(error.starts_with(&format!("{folder}/{EASY}: ")), "{error}");
-    fs::write(Path::new(&folder).join("puzzles.json"), "{}").unwrap();
+    assert!(error.starts_with(&format!("{easy_name}: ")), "{error}");
+    fs::write(&packages, "{}").unwrap();
     let error = preview.start_with_puzzles(&folder).unwrap_err();
     assert_eq!(
         error,
-        format!("{folder}/puzzles.json: missing field `packages` at line 1 column 2")
+        format!("{packages_name}: missing field `packages` at line 1 column 2")
     );
 }
 

@@ -65,6 +65,7 @@ type Accounts = Arc<Mutex<HashMap<String, Usage>>>;
 /// What one account loads now and has loaded in the 24 hours from `since` on.
 struct Usage {
     running: usize,
+    /// Includes what the running downloads will still send, so that together they keep the limit.
     bytes: u64,
     since: Instant,
 }
@@ -73,6 +74,7 @@ struct Usage {
 struct Download {
     accounts: Accounts,
     account: String,
+    unsent: u64,
 }
 
 /// Why a download does not start.
@@ -125,7 +127,7 @@ async fn package(
     request: Request,
 ) -> Result<Response, Refusal> {
     let path = puzzles.files.get(&sha256).ok_or(NOT_FOUND)?;
-    let download = Download::start(puzzles.accounts, user.id)?;
+    let mut download = Download::start(puzzles.accounts, user.id)?;
     let response = ServeFile::new(path)
         .try_call(request)
         .await
@@ -135,10 +137,14 @@ async fn package(
         StatusCode::RANGE_NOT_SATISFIABLE => return Err(NO_SUCH_RANGE),
         _ => return Err(FAILED),
     }
+    let length = response
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse().ok());
+    download.reserve(length.ok_or(FAILED)?)?;
     Ok(response.map(|body| {
         Body::new(body.map_frame(move |frame| {
-            let sent = frame.data_ref().map_or(0, Bytes::len);
-            download.usage(|usage| usage.bytes += sent as u64);
+            download.sent(frame.data_ref().map_or(0, Bytes::len));
             frame
         }))
     }))
@@ -152,16 +158,6 @@ impl Download {
             bytes: 0,
             since: Instant::now(),
         });
-        let left = DAY.saturating_sub(usage.since.elapsed());
-        if left.is_zero() {
-            usage.bytes = 0;
-            usage.since = Instant::now();
-        } else if usage.bytes >= BYTES_A_DAY {
-            return Err(Refusal::TooMany(
-                "You have downloaded 1 GB of puzzles today. Try again later.",
-                left,
-            ));
-        }
         if usage.running == DOWNLOADS_AT_A_TIME {
             return Err(Refusal::TooMany(
                 "Two puzzle packages are being downloaded already. Try again in a moment.",
@@ -170,20 +166,45 @@ impl Download {
         }
         usage.running += 1;
         drop(all);
-        Ok(Self { accounts, account })
+        Ok(Self {
+            accounts,
+            account,
+            unsent: 0,
+        })
     }
 
-    fn usage(&self, change: impl FnOnce(&mut Usage)) {
+    fn reserve(&mut self, bytes: u64) -> Result<(), Refusal> {
         let mut all = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(usage) = all.get_mut(&self.account) {
-            change(usage);
+        let usage = all.get_mut(&self.account).ok_or(FAILED)?;
+        let left = DAY.saturating_sub(usage.since.elapsed());
+        if left.is_zero() {
+            usage.bytes = 0;
+            usage.since = Instant::now();
         }
+        if usage.bytes + bytes > BYTES_A_DAY {
+            return Err(Refusal::TooMany(
+                "You have downloaded 1 GB of puzzles today. Try again later.",
+                left,
+            ));
+        }
+        usage.bytes += bytes;
+        self.unsent = bytes;
+        Ok(())
+    }
+
+    fn sent(&mut self, bytes: usize) {
+        self.unsent = self.unsent.saturating_sub(bytes as u64);
     }
 }
 
 impl Drop for Download {
     fn drop(&mut self) {
-        self.usage(|usage| usage.running -= 1);
+        let mut all = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(usage) = all.get_mut(&self.account) {
+            usage.running -= 1;
+            // A new day may have begun meanwhile.
+            usage.bytes = usage.bytes.saturating_sub(self.unsent);
+        }
     }
 }
 
