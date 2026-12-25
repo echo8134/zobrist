@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
@@ -24,7 +25,7 @@ const MOST: usize = 20_000;
 /// Keeps one account from pushing out the entries of the others.
 const MOST_OF_ONE: usize = 1_000;
 
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(super) enum Deletion {
     Account,
@@ -32,6 +33,9 @@ pub(super) enum Deletion {
     Training {
         round: u64,
     },
+    /// From a newer version. After a step back to this one, the list still has to keep it.
+    #[serde(untagged)]
+    Unknown(Map<String, Value>),
 }
 
 #[derive(Clone, Deserialize, Serialize)]
