@@ -202,7 +202,12 @@ function Workspace({
   const [declined, setDeclined] = useState(false);
   useEffect(() => {
     void activity.read();
-    return activity.close;
+    // Before the listener that ends a session with an access code, which drops all entries.
+    window.addEventListener("pagehide", activity.leave);
+    return () => {
+      window.removeEventListener("pagehide", activity.leave);
+      activity.close();
+    };
   }, [activity]);
   const dirty = hasChanges(editor);
   useEffect(() => {

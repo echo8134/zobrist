@@ -13,7 +13,7 @@ type Sent = { batch: string; sent: number; entries: object[] };
 const request = vi.fn<typeof fetch>();
 const expired = vi.fn();
 /** What the server answers to batches, one after another, and 200 after that. */
-let answers: (number | "offline")[];
+let answers: (number | "offline" | { retryAfter: string })[];
 let stored: ActivityAnswer | null | 404;
 
 beforeEach(() => {
@@ -31,6 +31,11 @@ beforeEach(() => {
     }
     const status = options?.method === "POST" ? (answers.shift() ?? 200) : 200;
     if (status === "offline") throw new TypeError("Failed to fetch");
+    if (typeof status === "object")
+      return Response.json(
+        { error: "Too much." },
+        { status: 429, headers: { "Retry-After": status.retryAfter } },
+      );
     return Response.json({ skipped: 0 }, { status });
   });
   vi.stubGlobal("fetch", request);
@@ -129,11 +134,13 @@ test("a no right after a yes wins", async () => {
   expect(log.current()).toEqual(no);
 });
 
-test("sends the same batch again after a minute, or after an hour when there were too many", async () => {
+test("sends the same batch again after a minute, or when the server wants it", async () => {
   for (const [status, delay] of [
     ["offline", MINUTE],
     [500, MINUTE],
     [502, MINUTE],
+    [{ retryAfter: "90" }, 1.5 * MINUTE],
+    [{ retryAfter: "3600" }, 60 * MINUTE],
     [429, 60 * MINUTE],
   ] as const) {
     request.mockClear();
@@ -234,6 +241,32 @@ test("the deletion waits for a batch on its way, which would stay otherwise", as
   answer();
   await deletion;
   expect(calls("DELETE")).toHaveLength(1);
+});
+
+test("the last batch leaves with the page and is not sent twice when the page comes back", async () => {
+  const log = await opened();
+  log.leave();
+  log.record(flip);
+  log.leave();
+  expect(calls("POST")[0]?.[1]).toMatchObject({ keepalive: true });
+  expect(batches()[0]?.entries).toEqual([expect.objectContaining(flip)]);
+  await vi.advanceTimersByTimeAsync(5 * MINUTE);
+  expect(batches()).toHaveLength(1);
+  log.record(settings);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(batches()[1]?.entries).toEqual([expect.objectContaining(settings)]);
+  expect(calls("POST")[1]?.[1]).toMatchObject({ keepalive: false });
+});
+
+test("a page that goes does not send a batch early that has to wait", async () => {
+  answers = [{ retryAfter: "3600" }];
+  const log = await opened();
+  log.record(flip);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  log.record(settings);
+  log.leave();
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(batches()).toHaveLength(1);
 });
 
 test("a session that ends takes its entries along", async () => {

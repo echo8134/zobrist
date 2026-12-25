@@ -85,6 +85,8 @@ const promotionLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
 
 export class ApiError extends Error {
   readonly reference?: string;
+  /** The seconds that the server wants to pass before the same request comes again. */
+  retryAfter?: number;
 
   constructor(
     readonly status: number,
@@ -171,8 +173,12 @@ export function client(
     }
     if (response.status === 403 && path !== "me") refused?.();
     const data = await response.json();
-    if (!response.ok)
-      throw new ApiError(response.status, data.error, data.reference);
+    if (!response.ok) {
+      const error = new ApiError(response.status, data.error, data.reference);
+      const wait = Number(response.headers.get("Retry-After"));
+      if (wait > 0) error.retryAfter = wait;
+      throw error;
+    }
     if (path === "me")
       webErrors = response.headers.get("X-Zobrist-Web-Errors") === "1";
     return data;
@@ -279,9 +285,11 @@ export function client(
         method: "PUT",
         body: JSON.stringify(answer),
       }),
-    sendActivity: (batch: string, entries: ActivityEntry[]) =>
+    /** The last batch of a page outlives it. */
+    sendActivity: (batch: string, entries: ActivityEntry[], last: boolean) =>
       request<{ skipped: number }>("activity", {
         method: "POST",
+        keepalive: last,
         body: JSON.stringify({
           batch,
           app: "web",

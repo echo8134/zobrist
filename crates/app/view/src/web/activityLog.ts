@@ -3,7 +3,6 @@ import type { ActivityAnswer, ActivityEvent } from "../controls/activityEvents";
 import { type ActivityEntry, ApiError, type Client, message } from "./api";
 
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
 const BATCH_ENTRIES = 500;
 /** Those of a batch on its way count too. */
 const KEPT_ENTRIES = 1000;
@@ -51,20 +50,21 @@ export function activityLog(api: Client) {
     }, delay);
   }
 
-  async function send() {
+  async function send(last = false) {
     batch ??= {
       id: crypto.randomUUID(),
       entries: waiting.splice(0, BATCH_ENTRIES),
     };
     const { id, entries } = batch;
-    const status = await api.sendActivity(id, entries).then(
-      () => 200,
-      (error) => (error instanceof ApiError ? error.status : 0),
+    const refusal = await api.sendActivity(id, entries, last).then(
+      () => undefined,
+      (error) => (error instanceof ApiError ? error : new ApiError(0, "")),
     );
     // Dropped while it was on its way.
     if (batch?.id !== id) return;
+    const status = refusal?.status ?? 200;
     if (status === 0 || status >= 500) return sendIn(MINUTE);
-    if (status === 429) return sendIn(HOUR);
+    if (status === 429) return sendIn((refusal?.retryAfter ?? 3600) * 1000);
     if (status === 401) return stop();
     if (status === 404) return show(undefined);
     if (status === 403) {
@@ -132,6 +132,13 @@ export function activityLog(api: Client) {
       // A batch that arrives after the deletion would stay.
       await sending;
       await api.forgetActivity().catch(explain);
+    },
+    /** Sends what waits before the page goes. A batch that is not settled yet keeps its turn. */
+    leave() {
+      if (batch || !waiting.length) return;
+      clearTimeout(timer);
+      timer = undefined;
+      sending = send(true);
     },
     close() {
       changes += 1;
