@@ -1,6 +1,7 @@
 import { Redo, Save, SavePlus, Undo } from "lucide-react";
 import { type ReactNode, use, useEffect, useRef, useState } from "react";
 import { Answered, BoardIdentity } from "../component";
+import { RecordActivity } from "../controls/activityEvents";
 import { IconButton } from "../controls/IconButton";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { variationTools } from "../controls/moveTools";
@@ -53,6 +54,7 @@ export function useBoardMenus(
   const latestCopy = useRef(0);
   const board = use(BoardIdentity);
   const answered = use(Answered);
+  const record = use(RecordActivity);
   const notationView = useNotationView(board);
   const { training, folded } = notationView;
   const current = result?.picture === picture ? result : undefined;
@@ -140,13 +142,23 @@ export function useBoardMenus(
   const turn = {
     name: "Turn the board",
     disabled: false,
-    run: () => change({ type: "turnBoard", game }),
+    run: () => {
+      record({ kind: "clicked", button: "flip-board" });
+      change({ type: "turnBoard", game });
+    },
   };
   const menus: BoardMenu[] = [
     {
       name: "Game",
       entries: [
-        { name: "New game", disabled: inMode, run: () => openTab(change) },
+        {
+          name: "New game",
+          disabled: inMode,
+          run: () => {
+            record({ kind: "clicked", button: "new-game" });
+            return openTab(change);
+          },
+        },
         { separator: "saving" },
         ...saves,
         { separator: "game data" },

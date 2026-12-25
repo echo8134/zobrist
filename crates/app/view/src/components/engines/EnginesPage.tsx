@@ -29,6 +29,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type AnalysisTarget, Answered } from "../../component";
+import { RecordActivity } from "../../controls/activityEvents";
 import collection from "../../controls/CollectionPage.module.css";
 import { DownloadProgress } from "../../controls/DownloadProgress";
 import { Menu, type MenuEntries, type MenuPoint } from "../../controls/Menu";
@@ -296,6 +297,7 @@ export function EngineTools({
   } = useEngineSettings();
   const { available } = useCloudEngines();
   const answered = use(Answered);
+  const record = use(RecordActivity);
   const defaultKey = selected?.path;
   const runs = (engine: string | undefined) =>
     targets.filter(
@@ -304,6 +306,7 @@ export function EngineTools({
   const idle = targets.filter(({ control }) => control && !control.running);
   // Closes every tile that runs the engine, or starts it in an idle tile before opening another.
   function switchEngine(engine: string | undefined) {
+    record({ kind: "clicked", button: "engine-analysis" });
     const running = runs(engine);
     if (running.length > 0) {
       return close(running.map(({ tile }) => tile));

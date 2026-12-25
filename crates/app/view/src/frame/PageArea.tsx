@@ -28,6 +28,7 @@ import {
   Site,
 } from "../component";
 import type { PageName } from "../components/list";
+import { RecordActivity } from "../controls/activityEvents";
 import formStyles from "../controls/CollectionPage.module.css";
 import { StartGame, Today } from "../controls/FilesStart";
 import { opensGameInBackground } from "../controls/GameRows";
@@ -443,6 +444,7 @@ function Start({
   board: Tab | undefined;
   active: boolean;
 }) {
+  const record = use(RecordActivity);
   const other = pages.find(({ component }) => component.startGame);
   const OtherGame = other?.component.startGame;
   const empty = (
@@ -453,7 +455,10 @@ function Start({
       title="Start a new game"
       details={["No game is open."]}
       action="Start"
-      run={() => void openTab(change)}
+      run={() => {
+        record({ kind: "clicked", button: "new-game" });
+        void openTab(change);
+      }}
     />
   );
   return (

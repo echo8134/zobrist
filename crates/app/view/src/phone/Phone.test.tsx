@@ -3,12 +3,25 @@ import { expect, test, vi } from "vitest";
 import type { Tab } from "../board/tabs";
 import { Answered, Site } from "../component";
 import { components } from "../components/list";
+import { RecordActivity } from "../controls/activityEvents";
 import { Phone, phoneFaces } from "./Phone";
 
 vi.mock("../ipc", async (original) => ({
   ...(await original<typeof import("../ipc")>()),
   ask: vi.fn(() => new Promise(() => {})),
 }));
+// Static markup has no events, so the handler of the last rendered button stands in for a click.
+const clicks = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("../controls/IconButton", async (original) => {
+  const { IconButton } =
+    await original<typeof import("../controls/IconButton")>();
+  return {
+    IconButton: (properties: Parameters<typeof IconButton>[0]) => {
+      clicks.set(properties.name, properties.onClick as () => void);
+      return IconButton(properties);
+    },
+  };
+});
 // Static markup runs no effect that opens a game, so the phone starts with this one.
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
@@ -116,4 +129,24 @@ test("the website puts the account at the end of the header, the only way to sig
     </Site>,
   );
   expect(bar.at(-1)).toBe("Account");
+});
+
+test("the pages and buttons of the phone are told to the app around it", () => {
+  const record = vi.fn();
+  vi.stubGlobal("history", { pushState: vi.fn() });
+  drawn(
+    <RecordActivity value={record}>
+      <Site value={{ pages: { Feedback: "" }, settings: {} }}>
+        <Phone inBrowser />
+      </Site>
+    </RecordActivity>,
+  );
+  for (const name of ["Files", "Account", "Turn the board"])
+    clicks.get(name)?.();
+  vi.unstubAllGlobals();
+  expect(record.mock.calls).toEqual([
+    [{ kind: "opened", page: "files" }],
+    [{ kind: "opened", page: "user" }],
+    [{ kind: "clicked", button: "flip-board" }],
+  ]);
 });

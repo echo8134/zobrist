@@ -45,6 +45,7 @@ import {
   StartFaceTasks,
 } from "../component";
 import { components } from "../components/list";
+import { RecordActivity } from "../controls/activityEvents";
 import { IconButton } from "../controls/IconButton";
 import iconButtons from "../controls/IconButton.module.css";
 import { Menu, type MenuAction } from "../controls/Menu";
@@ -197,6 +198,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
   const { pages, open: openPage, back, toBoard } = usePages();
   const answered = use(Answered);
   const site = use(Site);
+  const record = use(RecordActivity);
   const saves = inBrowser && !!saveTarget && answered("SaveGameAs");
   const lists = inBrowser && answered("GetFileCollection");
   const databases = useDatabases(() => openPage("Databases"));
@@ -220,12 +222,14 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
   /** Only the changes are lost of a game that has a file. */
   const lost = (deleted: string) =>
     tab?.picture.file ? "Your unsaved changes are deleted." : deleted;
-  const startAgain = () =>
+  const startAgain = () => {
+    record({ kind: "clicked", button: "new-game" });
     unlessLost(
       `Start a new game? ${lost("The moves and comments of this one are deleted.")}`,
       "New game",
       () => void replace(() => openTab(change), "Cannot start a new game."),
     );
+  };
   const askToOpen = (run: () => void) =>
     unlessLost(
       `Open this game? ${lost("The moves and comments of the game on the board are deleted.")}`,
@@ -408,10 +412,19 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
             }
             openFiles={
               lists || shown.tabs.length > 1
-                ? () => openPage("Files")
+                ? () => {
+                    record({ kind: "opened", page: "files" });
+                    openPage("Files");
+                  }
                 : undefined
             }
-            openAccount={site && (() => openPage("Account"))}
+            openAccount={
+              site &&
+              (() => {
+                record({ kind: "opened", page: "user" });
+                openPage("Account");
+              })
+            }
             saveGame={
               saves
                 ? (tool, fields) =>
@@ -594,6 +607,7 @@ function PhoneBoard({
 }) {
   const { picture } = tab;
   const answered = use(Answered);
+  const record = use(RecordActivity);
   const choices = belowBoard.filter(
     (name) =>
       name === "Notation" ||
@@ -609,7 +623,10 @@ function PhoneBoard({
   const [preview, setPreview] = useState<LineStep>();
   const turn = {
     name: "Turn the board",
-    run: () => setBottomSide(bottomSide === "white" ? "black" : "white"),
+    run: () => {
+      record({ kind: "clicked", button: "flip-board" });
+      setBottomSide(bottomSide === "white" ? "black" : "white");
+    },
   };
   const refused = tab.refusedSave && (
     <p className={refusedSave} role="alert">
@@ -730,6 +747,8 @@ function PhoneBoard({
               type="button"
               aria-pressed={below === name}
               onClick={() => {
+                if (name === "Cloud" && below !== "Cloud")
+                  record({ kind: "opened", page: "cloud" });
                 setBelow(name);
                 if (name === "Position search") void load();
                 if (name === "Cloud" && cloud?.connection?.type !== "Connected")
