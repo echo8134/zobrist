@@ -58,15 +58,21 @@ const afterE5 = [
 
 // With the icon bar collapsed, the tile area of a window of 1280 by 800 pixels starts at
 // 48, 80 and is 1232 by 720 pixels.
-const board = { x: 54, y: 86, width: 558, height: 708 };
-const notation = { x: 618, y: 86, width: 656, height: 708 };
+const board = { x: 54, y: 86, width: 656, height: 708 };
+const notation = { x: 716, y: 86, width: 558, height: 708 };
+// An engine under the board leaves more of the width to the notation.
+const notationBesideEngine = { x: 618, y: 86, width: 656, height: 708 };
 const boardOverEngine = { x: 54, y: 86, width: 558, height: 576 };
 const engineUnderBoard = { x: 54, y: 668, width: 558, height: 126 };
-const notationOverComments = { x: 618, y: 86, width: 656, height: 548 };
-const commentsUnderNotation = { x: 618, y: 640, width: 656, height: 154 };
 // The comments keep their minimum height of 120 pixels, and the notation and the databases
 // share the rest of the column.
 const withDatabases = {
+  Notation: { x: 716, y: 86, width: 558, height: 252 },
+  Comments: { x: 716, y: 344, width: 558, height: 120 },
+  Database: { x: 716, y: 470, width: 276, height: 324 },
+  "Database 2": { x: 998, y: 470, width: 276, height: 324 },
+};
+const withDatabasesBesideEngine = {
   Notation: { x: 618, y: 86, width: 656, height: 252 },
   Comments: { x: 618, y: 344, width: 656, height: 120 },
   Database: { x: 618, y: 470, width: 325, height: 324 },
@@ -388,7 +394,11 @@ describe("the faces in their tiles", function () {
     await choose("View", "Engine", app);
 
     await expectTiles(
-      { Board: boardOverEngine, Engine: engineUnderBoard, Notation: notation },
+      {
+        Board: boardOverEngine,
+        Engine: engineUnderBoard,
+        Notation: notationBesideEngine,
+      },
       app,
     );
     const analysis = tile("Engine", app).$(
@@ -406,7 +416,7 @@ describe("the faces in their tiles", function () {
 
   it("cancels a drag and moves the running engine above and beside a database", async () => {
     const pid = enginePid();
-    const upper = { ...notation, height: 386 };
+    const upper = { ...notationBesideEngine, height: 386 };
     const reference = { x: 618, y: 478, width: 656, height: 316 };
     const initial = {
       Board: boardOverEngine,
@@ -458,7 +468,7 @@ describe("the faces in their tiles", function () {
     }
     await expectTiles(
       {
-        Board: board,
+        Board: { ...boardOverEngine, height: 708 },
         Notation: upper,
         Engine: { ...reference, height: 155 },
         Database: { ...reference, y: 639, height: 155 },
@@ -474,7 +484,7 @@ describe("the faces in their tiles", function () {
     // The driver's Enter does not press the focused menu entry.
     nativeKey("enter");
     const beside = {
-      Board: board,
+      Board: { ...boardOverEngine, height: 708 },
       Notation: upper,
       Database: { ...reference, width: 325 },
       Engine: { ...reference, x: 949, width: 325 },
@@ -509,7 +519,7 @@ describe("the faces in their tiles", function () {
     }
     await expectTiles(
       {
-        Board: board,
+        Board: { ...boardOverEngine, height: 708 },
         Notation: upper,
         Database: { ...reference, height: 155 },
         Engine: under,
@@ -536,8 +546,8 @@ describe("the faces in their tiles", function () {
     }
     await expectTiles(
       {
-        Board: { ...board, height: 551 },
-        Notation: { ...notation, height: 300 },
+        Board: { ...boardOverEngine, height: 551 },
+        Notation: { ...notationBesideEngine, height: 300 },
         Database: { ...reference, y: 392, height: 245 },
         Engine: spanning,
       },
@@ -549,7 +559,11 @@ describe("the faces in their tiles", function () {
     await tile("Database", app).moveTo();
     await tile("Database", app).$("aria/Close Database").click();
     await expectTiles(
-      { Board: boardOverEngine, Engine: engineUnderBoard, Notation: notation },
+      {
+        Board: boardOverEngine,
+        Engine: engineUnderBoard,
+        Notation: notationBesideEngine,
+      },
       app,
     );
     expect(enginePid()).toBe(pid);
@@ -625,8 +639,8 @@ describe("the faces in their tiles", function () {
     await expectTiles(
       {
         Board: board,
-        Notation: notationOverComments,
-        Comments: commentsUnderNotation,
+        Notation: { ...notation, height: 548 },
+        Comments: { ...notation, y: 640, height: 154 },
       },
       app,
     );
@@ -663,7 +677,7 @@ describe("the faces in their tiles", function () {
         Board: { x: 54, y: 86, width: 558, height: 445 },
         Engine: { x: 54, y: 537, width: 558, height: 126 },
         "Endgame tablebase": { x: 54, y: 669, width: 558, height: 125 },
-        ...withDatabases,
+        ...withDatabasesBesideEngine,
       },
       app,
     );
@@ -685,8 +699,8 @@ describe("the faces in their tiles", function () {
         Board: { x: 54, y: 86, width: 558, height: 445 },
         Engine: { x: 54, y: 537, width: 558, height: 126 },
         "Endgame tablebase": { x: 54, y: 669, width: 558, height: 125 },
-        Notation: notationOverComments,
-        Comments: commentsUnderNotation,
+        Notation: { ...notationBesideEngine, height: 548 },
+        Comments: { ...notationBesideEngine, y: 640, height: 154 },
       },
       app,
     );

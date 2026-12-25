@@ -828,18 +828,18 @@ describe("the window", () => {
 
   it("lays out the board, the turn button below it, and the empty notation area", async () => {
     const notation = tile("Notation");
-    expect(await notation.getSize("width")).toBe(569);
-    expect(await notation.getLocation("x")).toBe(705);
+    expect(await notation.getSize("width")).toBe(485);
+    expect(await notation.getLocation("x")).toBe(789);
     expect(await notation.$("ol").getText()).toBe("");
 
     expect(await rectangleOf("main[data-game] cg-board")).toEqual({
-      x: 244.5,
-      y: 228,
-      width: 424,
-      height: 424,
+      x: 230.5,
+      y: 172,
+      width: 536,
+      height: 536,
     });
     expect(await turnButton().getSize()).toEqual({ width: 28, height: 28 });
-    expect(await turnButton().getLocation()).toEqual({ x: 526.5, y: 652 });
+    expect(await turnButton().getLocation()).toEqual({ x: 624.5, y: 708 });
 
     expect(await screenshot("board")).toEqual({ width: 1280, height: 800 });
   });
@@ -873,7 +873,7 @@ describe("the window", () => {
   it("leaves a dragged piece on its square", async () => {
     await browser
       .$("main[data-game] cg-board piece.white.king")
-      .dragAndDrop({ x: 0, y: -2 * (424 / 8) });
+      .dragAndDrop({ x: 0, y: -2 * (536 / 8) });
 
     await expectSoon(drawnBoard, startPositionWithWhiteAtBottom);
   });
@@ -883,15 +883,15 @@ describe("the window", () => {
     try {
       await browser.setWindowSize(900, 600);
 
-      await expect(board).toHaveSize({ width: 248, height: 248 });
-      expect(await tile("Notation").getSize("width")).toBe(364);
+      await expect(board).toHaveSize({ width: 328, height: 328 });
+      expect(await tile("Notation").getSize("width")).toBe(310);
       expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
     } finally {
       await browser.setWindowSize(1280, 800);
     }
 
-    await expect(board).toHaveSize({ width: 424, height: 424 });
-    expect(await tile("Notation").getSize("width")).toBe(569);
+    await expect(board).toHaveSize({ width: 536, height: 536 });
+    expect(await tile("Notation").getSize("width")).toBe(485);
   });
 
   it("shows a page again after a click on its entry and keeps the tabs", async () => {
@@ -1168,14 +1168,14 @@ describe("the window", () => {
     await expect(chooser()).toBeDisplayed();
     expect(await chooser().getComputedRole()).toBe("group");
     expect(await choices()).toEqual(["Queen", "Knight", "Rook", "Bishop"]);
-    expect(await chooser().getSize()).toEqual({ width: 53, height: 4 * 53 });
+    expect(await chooser().getSize()).toEqual({ width: 67, height: 4 * 67 });
     expect(
       await rectangleOf('main section[aria-label="Board"] fieldset'),
     ).toEqual({
-      x: 244.5 + 6 * 53,
-      y: 228,
-      width: 53,
-      height: 4 * 53,
+      x: 230.5 + 6 * 67,
+      y: 172,
+      width: 67,
+      height: 4 * 67,
     });
     expect(await chooser().$("aria/Queen").getLocation("y")).toBeLessThan(
       await chooser().$("aria/Bishop").getLocation("y"),
@@ -1201,10 +1201,10 @@ describe("the window", () => {
     expect(
       await rectangleOf('main section[aria-label="Board"] fieldset'),
     ).toEqual({
-      x: 244.5 + 53,
-      y: 228 + 4 * 53,
-      width: 53,
-      height: 4 * 53,
+      x: 230.5 + 67,
+      y: 172 + 4 * 67,
+      width: 67,
+      height: 4 * 67,
     });
     expect(await chooser().$("aria/Queen").getLocation("y")).toBeGreaterThan(
       await chooser().$("aria/Bishop").getLocation("y"),
@@ -1304,7 +1304,7 @@ describe("the window", () => {
       await browser.setWindowSize(800, 40 + 268);
 
       await expect(tile("Notation")).toHaveSize({
-        width: 310,
+        width: 264,
         height: 270,
       });
       expect(
@@ -1330,8 +1330,8 @@ describe("the window", () => {
     }
 
     await expect(browser.$("main[data-game] cg-board")).toHaveSize({
-      width: 424,
-      height: 424,
+      width: 536,
+      height: 536,
     });
   }).timeout(60_000);
 

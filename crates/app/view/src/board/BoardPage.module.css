@@ -108,10 +108,12 @@
   gap: var(--analysis-label-gap);
 }
 
+/* The rating stands beside the name, or under it where the name would lose letters. */
 .playerDetails {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--analysis-label-gap);
+  column-gap: var(--analysis-label-gap);
   min-width: 0;
   overflow: hidden;
 }

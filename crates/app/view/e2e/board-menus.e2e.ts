@@ -775,8 +775,8 @@ describe("the board menus", () => {
       await chooseBoardTool("View", "Endgame tablebase", app);
       await expectTiles(
         {
-          Board: { x: 214, y: 86, width: 485, height: 708 },
-          Notation: { x: 705, y: 86, width: 569, height: 708 },
+          Board: { x: 214, y: 86, width: 569, height: 708 },
+          Notation: { x: 789, y: 86, width: 485, height: 708 },
         },
         app,
       );
