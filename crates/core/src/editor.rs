@@ -328,6 +328,16 @@ impl GameEditor {
         }
     }
 
+    /// Opens the game at its start position in the place of an editor that is lost. The count of
+    /// the changes goes on, so it never names two different states of the game.
+    #[must_use]
+    pub fn counting_from(game: Game, edit_revision: usize) -> Self {
+        Self {
+            edit_revision,
+            ..Self::new(game)
+        }
+    }
+
     /// Counts changes to the game, including undo and redo, independently of navigation.
     #[must_use]
     pub fn edit_revision(&self) -> usize {
@@ -353,6 +363,17 @@ impl GameEditor {
         };
         self.undone.push(mem::replace(&mut self.current, previous));
         self.edit_revision = self.edit_revision.strict_add(1);
+        true
+    }
+
+    /// Undoes the last change as if nobody had made it. Its count goes back too, and there is
+    /// nothing to redo. Returns whether a state was restored.
+    pub fn forget_last_change(&mut self) -> bool {
+        let Some(previous) = self.previous.pop() else {
+            return false;
+        };
+        self.current = previous;
+        self.edit_revision = self.edit_revision.strict_sub(1);
         true
     }
 
