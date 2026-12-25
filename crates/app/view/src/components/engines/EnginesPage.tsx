@@ -1228,7 +1228,12 @@ function LocalEngine({
           </div>
           <span className={rating}>
             {project ? (
-              <Rating project={project} />
+              <Rating
+                project={{
+                  ...project,
+                  version: project.installed?.version ?? project.version,
+                }}
+              />
             ) : (
               reported || "Your own program"
             )}

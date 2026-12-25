@@ -629,6 +629,8 @@ test("the card of an installed engine shows its result, its update and its contr
   expect(ready).toContain('aria-label="Settings for Stockfish"');
   expect(ready).toContain('aria-label="More for Stockfish"');
   expect(ready).not.toContain("Make default");
+  // The list tested version 19, so version 18 has no rating.
+  expect(ready).toContain(">Unrated</span>");
   const failed = card({ test: { type: "Failed", message: "No answer." } });
   expect(failed).toContain('<span role="alert">No answer.</span>');
   const pending = {
