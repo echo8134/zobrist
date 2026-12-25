@@ -1,0 +1,136 @@
+# A trial on this branch only. It is not meant to be merged.
+name: engine probe
+
+on:
+  push:
+    branches: [claude/project-thread-f92w2b]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [stockfish, viridithas]
+        target: [x86_64, aarch64]
+    env:
+      ENGINE: ${{ matrix.engine }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          target: ${{ matrix.target }}-linux-android
+          cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: crates/app/view/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: crates/app/view/package.json
+      - run: pnpm --dir crates/app/view install --frozen-lockfile
+      - name: Compile the engine and its test for Android
+        if: matrix.engine == 'viridithas'
+        run: |
+          probe/prepare.sh
+          export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          export CARGO_BUILD_WARNINGS=warn RUSTC_WRAPPER=$PWD/probe/rustc.sh
+          linker=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/"$TARGET"-linux-android29-clang)
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$linker CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$linker
+          cd ../viridithas
+          cargo test --release --features probe --target "$TARGET-linux-android" --test conversation --no-run 2>&1 | tee build.log | tail -3
+          test=$(sed -n 's/.*Executable.*(\(.*\))/\1/p' build.log)
+          file "$test"
+          ls -l "$test"
+          cp "$test" "$GITHUB_WORKSPACE/conversation"
+          cd "$GITHUB_WORKSPACE"
+          git apply probe/app.patch
+      - name: Build the APK
+        run: |
+          export CARGO_BUILD_WARNINGS=warn RUSTC_WRAPPER=$PWD/probe/rustc.sh
+          sed -i 's|^photograph("2-engine");|&\nconsole.log(adb("shell", "dumpsys", "meminfo", app));|' crates/app/view/e2e/phone.ts
+          apk=$(NDK_HOME=$ANDROID_NDK_HOME scripts/build-android.sh "$TARGET")
+          mv "$apk" zobrist.apk
+          echo "SIZE $ENGINE $TARGET apk $(stat -c %s zobrist.apk)"
+          echo "SIZE $ENGINE $TARGET gzip $(gzip -9 -c zobrist.apk | wc -c)"
+          unzip -v zobrist.apk "lib/*"
+      - name: Start an emulator with Android 16
+        if: matrix.target == 'x86_64'
+        timeout-minutes: 15
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-36;default;x86_64"
+          yes | "$tools/sdkmanager" --install emulator platform-tools "$image" >/dev/null
+          "$tools/avdmanager" create avd --name phone --package "$image" --device medium_phone
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 4096 -cores 2 >emulator.log 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          nohup "$ANDROID_HOME/platform-tools/adb" logcat >logcat.txt 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" shell 'grep -m1 "model name" /proc/cpuinfo; grep -m1 -o "avx2" /proc/cpuinfo || echo "no avx2"'
+          grep -m1 "model name" /proc/cpuinfo
+      - name: Talk to the engine in the emulator
+        if: matrix.target == 'x86_64' && matrix.engine == 'viridithas'
+        timeout-minutes: 5
+        run: |
+          adb push conversation /data/local/tmp/conversation
+          adb shell chmod 755 /data/local/tmp/conversation
+          adb shell /data/local/tmp/conversation --nocapture
+      - name: Use the app in airplane mode
+        if: matrix.target == 'x86_64' && !cancelled()
+        timeout-minutes: 10
+        run: node crates/app/view/e2e/phone.ts zobrist.apk screenshots
+      - name: Show what the system says about the failure
+        if: failure() && matrix.target == 'x86_64'
+        run: |
+          grep -aE ' F DEBUG | F libc |AndroidRuntime: |RustStdoutStderr|ActivityManager: (Killing|Process|ANR)' logcat.txt | tail -60 || true
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the engine for an iPhone and the simulator
+        run: |
+          probe/prepare.sh
+          cd ../viridithas
+          rustup toolchain install stable --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+          rustup default stable
+          rustc --version
+          cargo rustc --release --lib --crate-type staticlib --target aarch64-apple-ios 2>&1 | tail -2
+          find target/aarch64-apple-ios -name 'libviridithas*.a' -exec ls -l {} + -exec lipo -info {} +
+          cargo test --release --features probe --target aarch64-apple-ios --test conversation --no-run 2>&1 | tee device.log | tail -2
+          test=$(sed -n 's/.*Executable.*(\(.*\))/\1/p' device.log)
+          ls -l "$test"
+          xcrun vtool -show-build "$test"
+          cargo test --release --features probe --target aarch64-apple-ios-sim --test conversation --no-run 2>&1 | tee simulator.log | tail -2
+      - name: Talk to the engine in the simulator
+        timeout-minutes: 10
+        run: |
+          cd ../viridithas
+          test=$PWD/$(sed -n 's/.*Executable.*(\(.*\))/\1/p' simulator.log)
+          phone=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone.*\([0-9A-F-]{36}\)' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" >/dev/null
+          xcrun simctl spawn "$phone" "$test" --nocapture

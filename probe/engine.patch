@@ -1,0 +1,717 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 2a14bf1..466932f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -14,6 +14,8 @@ rust-version = "1.93.0"
+ # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+ 
+ [features]
++# Lets a test make a search thread fail on purpose.
++probe = []
+ syzygy = ["dep:cc"]
+ bindgen = ["dep:bindgen"]
+ tuning = []
+@@ -51,7 +53,6 @@ linkme = { version = "0.3", optional = true }
+ histogram = { version = "1.3", optional = true }
+ 
+ # general dependencies
+-clap = { version = "4.5.3", features = ["derive"] }
+ arrayvec = "0.7.4"
+ anyhow = "1.0.86"
+ thiserror = "2.0.17"
+@@ -60,14 +61,9 @@ ruzstd = "0.8.1"
+ # full-fat zstd for release builds
+ zstd = { version = "0.13.2", optional = true }
+ 
+-# for sharing network weights between processes
+-memmap2 = "0.9.5"
+ 
+-# for deconflicting shared weights
+-fxhash = "0.2.1"
+ 
+ # what it says on the tin
+-term_size = "0.3.2"
+ vec1 = "1.12.1"
+ 
+ # for coloured terminal output
+@@ -83,6 +79,8 @@ features = [
+     "Win32_System_Console",
+ ]
+ 
++[workspace]
++
+ [profile.release]
+ lto = true
+ codegen-units = 1
+diff --git a/src/embedded.rs b/src/embedded.rs
+new file mode 100644
+index 0000000..c99bee8
+--- /dev/null
++++ b/src/embedded.rs
+@@ -0,0 +1,77 @@
++//! The two pipes that stand in for the standard streams of a program.
++
++use std::any::Any;
++use std::fmt::Arguments;
++use std::io::{self, BufReader, PipeReader, PipeWriter, Write as _};
++use std::panic::{AssertUnwindSafe, catch_unwind};
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Mutex, PoisonError};
++use std::thread::JoinHandle;
++
++/// Whether a thread of the engine failed.
++pub static FAILED: AtomicBool = AtomicBool::new(false);
++/// The search thread that a test lets fail.
++#[cfg(feature = "probe")]
++pub static FAILING_THREAD: std::sync::atomic::AtomicUsize =
++    std::sync::atomic::AtomicUsize::new(usize::MAX);
++static OUTPUT: Mutex<Option<PipeWriter>> = Mutex::new(None);
++static INPUT: Mutex<Option<BufReader<PipeReader>>> = Mutex::new(None);
++static LATEST: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
++
++/// Writes one text at once, so that the lines of two threads never mix.
++pub fn write(text: Arguments<'_>) {
++    let mut output = OUTPUT.lock().unwrap_or_else(PoisonError::into_inner);
++    if let Some(pipe) = output.as_mut() {
++        // Nobody reads any more when this fails. The search still has to end.
++        let _ = pipe.write_all(text.to_string().as_bytes());
++    }
++}
++
++pub fn input() -> Option<BufReader<PipeReader>> {
++    INPUT.lock().unwrap_or_else(PoisonError::into_inner).take()
++}
++
++/// Starts the engine, or fails with `ResourceBusy` while another one runs.
++///
++/// # Errors
++/// When the system gives no pipe or no thread.
++pub fn start() -> io::Result<(PipeWriter, PipeReader)> {
++    let mut latest = LATEST.lock().unwrap_or_else(PoisonError::into_inner);
++    if latest.as_ref().is_some_and(|thread| !thread.is_finished()) {
++        return Err(io::ErrorKind::ResourceBusy.into());
++    }
++    FAILED.store(false, Ordering::SeqCst);
++    let (input, commands) = io::pipe()?;
++    let (answers, output) = io::pipe()?;
++    *INPUT.lock().unwrap_or_else(PoisonError::into_inner) = Some(BufReader::new(input));
++    *OUTPUT.lock().unwrap_or_else(PoisonError::into_inner) = Some(output);
++    *latest = Some(
++        std::thread::Builder::new()
++            .name("viridithas".into())
++            .stack_size(8 << 20)
++            .spawn(|| {
++                match catch_unwind(AssertUnwindSafe(crate::uci::main_loop)) {
++                    Ok(Ok(())) => {}
++                    Ok(Err(error)) => write(format_args!("info string failed: {error}\n")),
++                    Err(panic) => write(format_args!("info string panicked: {}\n", reason(&*panic))),
++                }
++                // The reader sees the end of the answers.
++                OUTPUT.lock().unwrap_or_else(PoisonError::into_inner).take();
++            })?,
++    );
++    Ok((commands, answers))
++}
++
++fn reason(panic: &(dyn Any + Send)) -> &str {
++    panic
++        .downcast_ref::<&str>()
++        .copied()
++        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
++        .unwrap_or("unknown")
++}
++
++/// Whether no engine runs.
++#[must_use]
++pub fn has_ended() -> bool {
++    LATEST.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_none_or(JoinHandle::is_finished)
++}
+diff --git a/src/lib.rs b/src/lib.rs
+new file mode 100644
+index 0000000..f9adbc2
+--- /dev/null
++++ b/src/lib.rs
+@@ -0,0 +1,37 @@
++//! Viridithas as a part of another program. It speaks UCI through two pipes.
++
++#[macro_use]
++mod macros;
++
++mod bench;
++mod chess;
++mod cuckoo;
++mod errors;
++mod evaluation;
++mod history;
++mod historytable;
++mod image;
++mod lookups;
++mod movepicker;
++mod nnue;
++mod perft;
++mod rng;
++mod search;
++mod searchinfo;
++mod stack;
++mod tablebases;
++mod term;
++mod threadlocal;
++mod threadpool;
++mod timemgmt;
++mod transpositiontable;
++mod uci;
++mod util;
++
++/// The two pipes.
++pub mod embedded;
++
++/// The name of the engine.
++pub static NAME: &str = "Viridithas";
++/// The version of the engine.
++pub static VERSION: &str = env!("CARGO_PKG_VERSION");
+diff --git a/src/macros.rs b/src/macros.rs
+index b2d1cff..0547997 100644
+--- a/src/macros.rs
++++ b/src/macros.rs
+@@ -1,3 +1,13 @@
++// The engine is a part of another program, whose standard streams are not its own.
++macro_rules! println {
++    () => { $crate::embedded::write(format_args!("\n")) };
++    ($($text:tt)*) => { $crate::embedded::write(format_args!("{}\n", format_args!($($text)*))) };
++}
++#[allow(unused_macros)]
++macro_rules! print { ($($text:tt)*) => { $crate::embedded::write(format_args!($($text)*)) }; }
++macro_rules! eprintln { ($($text:tt)*) => { println!($($text)*) }; }
++macro_rules! eprint { ($($text:tt)*) => { print!($($text)*) }; }
++
+ macro_rules! max {
+     ($a:expr) => {{
+         let mut idx = 0;
+diff --git a/src/nnue/network.rs b/src/nnue/network.rs
+index 642d76a..01abc49 100644
+--- a/src/nnue/network.rs
++++ b/src/nnue/network.rs
+@@ -1,7 +1,6 @@
+ use std::{
+     fmt::{Debug, Display},
+     fs::{File, OpenOptions},
+-    hash::Hasher,
+     io::{BufReader, BufWriter, Write},
+     mem::size_of,
+     ops::Deref,
+@@ -12,7 +11,6 @@ use std::{
+ 
+ use anyhow::Context;
+ use arrayvec::ArrayVec;
+-use memmap2::Mmap;
+ 
+ use crate::{
+     chess::{
+@@ -111,15 +109,6 @@ pub fn output_bucket(pos: &Board) -> usize {
+     (pos.state.bbs.occupied().count() as usize - 2) / DIVISOR
+ }
+ 
+-pub fn nnue_checksum() -> u64 {
+-    let mut hasher = fxhash::FxHasher::default();
+-    hasher.write(EMBEDDED_NNUE);
+-    for index in REPERMUTE_INDICES {
+-        hasher.write_usize(index);
+-    }
+-    hasher.finish()
+-}
+-
+ /// Struct representing the floating-point parameter file emitted by bullet.
+ #[rustfmt::skip]
+ #[repr(C)]
+@@ -777,7 +766,7 @@ impl NNUEParams {
+         // this function is not particularly happy about running in parallel.
+         static LOCK: Mutex<()> = Mutex::new(());
+         // additionally, we'd quite like to cache the results of this function.
+-        static CACHED: OnceLock<Mmap> = OnceLock::new();
++        static CACHED: OnceLock<Box<NNUEParams>> = OnceLock::new();
+ 
+         // If we’re under MIRI, this function is way too slow.
+         if cfg!(miri) {
+@@ -816,49 +805,7 @@ impl NNUEParams {
+         let _guard = LOCK.lock().unwrap();
+         // check if we've already loaded the weights
+         if let Some(cached) = CACHED.get() {
+-            // cast the mmap to a NNUEParams
+-            // SAFETY: We check that the mmap is the right size and alignment.
+-            #[allow(clippy::cast_ptr_alignment)]
+-            let params: &'static Self = unsafe { &*cached.as_ptr().cast::<Self>() };
+-
+-            return Ok(params);
+-        }
+-
+-        let weights_file_name = format!(
+-            "viridithas-shared-network-weights-{}-{}-{}-{:X}.bin",
+-            std::env::consts::ARCH,
+-            std::env::consts::OS,
+-            // target cpu
+-            nnue::simd::ARCH,
+-            // avoid clashing with other versions
+-            nnue_checksum(),
+-        );
+-
+-        let temp_dir = std::env::temp_dir();
+-        let weights_path = temp_dir.join(&weights_file_name);
+-
+-        // Try to open existing weights file
+-        let exists = weights_path
+-            .try_exists()
+-            .with_context(|| format!("Could not check existence of {}", weights_path.display()))?;
+-
+-        if exists {
+-            let mmap = Self::map_weight_file(&weights_path).with_context(|| {
+-                format!(
+-                    "Failed while attempting to load pre-existing weight file at {}",
+-                    weights_path.display()
+-                )
+-            })?;
+-
+-            // store the mmap in the cache
+-            CACHED.set(mmap).unwrap();
+-
+-            // cast the mmap to a NNUEParams
+-            // SAFETY: We check that the mmap is the right size and alignment.
+-            #[allow(clippy::cast_ptr_alignment)]
+-            let params: &'static Self = unsafe { &*CACHED.get().unwrap().as_ptr().cast::<Self>() };
+-
+-            return Ok(params);
++            return Ok(cached);
+         }
+ 
+         let mut net = QuantisedNetwork::zeroed();
+@@ -887,181 +834,7 @@ impl NNUEParams {
+         let use_simd = cfg!(any(target_arch = "x86_64", target_feature = "neon"));
+         let net = net.permute(use_simd);
+ 
+-        // create a temporary file to store the weights
+-        // uses a path unique to our process to avoid
+-        // a race condition where one process is quicker at
+-        // writing the file than another.
+-        let temp_path = weights_path.with_extension(format!("tmp.{}", std::process::id()));
+-
+-        // If we get here, we need to create and populate the weights file
+-        let file = OpenOptions::new()
+-            .read(true)
+-            .write(true)
+-            .create(true)
+-            .truncate(true)
+-            // use a temporary path to avoid race conditions
+-            .open(&temp_path)
+-            .with_context(|| format!("Failed to open temporary file at {}", temp_path.display()))?;
+-
+-        // Allocate the file to the right size
+-        let size = size_of::<Self>();
+-        file.set_len(size as u64).with_context(|| {
+-            format!(
+-                "Failed to set length of file at {} to {size}",
+-                temp_path.display()
+-            )
+-        })?;
+-
+-        // SAFETY: This file must not be modified while we have a reference to it.
+-        // we avoid doing this ourselves, but we can't defend against other processes.
+-        let mut mmap = unsafe {
+-            memmap2::MmapOptions::new()
+-                .map_mut(&file)
+-                .with_context(|| format!("Failed to map temp file at {}", temp_path.display()))?
+-        };
+-
+-        // Verify that the pointer is aligned to 64 bytes
+-        anyhow::ensure!(
+-            mmap.as_ptr().align_offset(64) == 0,
+-            "Temporary file mmap pointer is not aligned to 64 bytes"
+-        );
+-
+-        // write the NNUEParams to the mmap
+-        #[allow(clippy::cast_ptr_alignment)]
+-        let ptr = mmap.as_mut_ptr().cast::<Self>();
+-        // SAFETY: We just allocated the mmap, and we know that the pointer is aligned to 64 bytes.
+-        unsafe {
+-            std::ptr::copy_nonoverlapping(net.as_ref(), ptr, 1);
+-        }
+-
+-        // sync the file to disk
+-        mmap.flush().with_context(|| {
+-            format!(
+-                "Failed to flush mmaped temporary file at {}",
+-                temp_path.display()
+-            )
+-        })?;
+-
+-        // move the file to the correct path
+-        let rename_result = std::fs::rename(&temp_path, &weights_path);
+-
+-        // if the file now exists, either we succeeded or got beaten to the punch:
+-        let exists = weights_path
+-            .try_exists()
+-            .with_context(|| format!("Could not check existence of {}", weights_path.display()))?;
+-
+-        if !exists {
+-            let tfile = temp_path.file_name().unwrap_or_else(|| "<empty>".as_ref());
+-            let wfile = weights_path
+-                .file_name()
+-                .unwrap_or_else(|| "<empty>".as_ref());
+-
+-            rename_result.with_context(|| {
+-                format!(
+-                    "Failed to rename temp file from {} to {} in {}",
+-                    tfile.display(),
+-                    wfile.display(),
+-                    temp_dir.display()
+-                )
+-            })?;
+-
+-            panic!("Somehow rename succeeded but the file doesn't exist!");
+-        }
+-
+-        #[cfg(debug_assertions)]
+-        {
+-            // log that we've created the file freshly
+-            println!(
+-                "Created NNUE weights file at {} from decompressed data",
+-                weights_path.display()
+-            );
+-        }
+-
+-        // file created, return the mapped weights
+-        let mmap = Self::map_weight_file(&weights_path).with_context(|| {
+-            format!(
+-                "Failed while attempting to load just-created weight file at {}",
+-                weights_path.display()
+-            )
+-        })?;
+-
+-        // store the mmap in the cache
+-        CACHED.set(mmap).unwrap();
+-
+-        // cast the mmap to a NNUEParams
+-        // SAFETY: We check that the mmap is the right size and alignment.
+-        #[allow(clippy::cast_ptr_alignment)]
+-        let params: &'static Self = unsafe { &*CACHED.get().unwrap().as_ptr().cast::<Self>() };
+-
+-        Ok(params)
+-    }
+-
+-    fn map_weight_file(weights_path: &Path) -> anyhow::Result<Mmap> {
+-        let without_full_ext = weights_path.with_extension("tmp");
+-        let without_full_ext = without_full_ext.as_os_str().to_string_lossy();
+-
+-        // wait until there are no temporary files left
+-        //
+-        // this is a bit of a hack, but it's the best way to ensure that the file is
+-        // fully written before we try to use it.
+-        let temp_dir_path = weights_path.parent().with_context(|| {
+-            format!(
+-                "Weights path ({}) is not in a directory!",
+-                weights_path.display()
+-            )
+-        })?;
+-        while std::fs::read_dir(temp_dir_path)
+-            .with_context(|| {
+-                format!(
+-                    "Failed to read temporary directory at {}",
+-                    temp_dir_path.display()
+-                )
+-            })?
+-            .filter_map(Result::ok)
+-            .any(|entry| {
+-                entry
+-                    .file_name()
+-                    .to_string_lossy()
+-                    .contains(&*without_full_ext)
+-            })
+-        {
+-            std::thread::sleep(Duration::from_millis(100));
+-        }
+-
+-        let file = File::open(weights_path).with_context(|| {
+-            format!("Failed to open weights file at {}", weights_path.display())
+-        })?;
+-        // SAFETY: This file must not be modified while we have a reference to it.
+-        // we avoid doing this ourselves, but we can't defend against other processes.
+-        let mmap = unsafe {
+-            memmap2::MmapOptions::new().map(&file).with_context(|| {
+-                format!("Failed to map weights file at {}", weights_path.display())
+-            })?
+-        };
+-
+-        anyhow::ensure!(
+-            mmap.len() == size_of::<Self>(),
+-            "Wrong number of bytes: expected {}, got {}",
+-            size_of::<Self>(),
+-            mmap.len()
+-        );
+-
+-        anyhow::ensure!(
+-            mmap.as_ptr().align_offset(64) == 0,
+-            "Pointer is not aligned to 64 bytes"
+-        );
+-
+-        #[cfg(debug_assertions)]
+-        {
+-            // log the address of the mmap with pointer formatting
+-            println!(
+-                "Loaded NNUE weights from mmap at {:p} from file {}",
+-                mmap.as_ptr(),
+-                weights_path.display()
+-            );
+-        }
+-
+-        Ok(mmap)
++        Ok(CACHED.get_or_init(|| net))
+     }
+ 
+     fn zeroed() -> Box<Self> {
+diff --git a/src/search.rs b/src/search.rs
+index 543d52a..9797aad 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -264,6 +264,8 @@ pub fn search_position(
+         }
+     });
+ 
++    assert!(!crate::embedded::FAILED.load(Ordering::SeqCst), "a search thread failed");
++
+     let best_thread = select_best(thread_headers);
+     let pv = best_thread.pv();
+     let best_move = pv
+@@ -335,6 +337,11 @@ fn iterative_deepening<ThTy: SmpThreadType>(t: &mut ThreadData) {
+     let mut average_value = VALUE_NONE;
+     'deepening: for iteration in 1..=max_depth {
+         t.iteration = iteration;
++        #[cfg(feature = "probe")]
++        assert!(
++            iteration < 6 || crate::embedded::FAILING_THREAD.load(Ordering::SeqCst) != t.thread_id,
++            "failed on purpose"
++        );
+         t.root_depth = i32::try_from(iteration).unwrap();
+         t.optimism = [0; 2];
+ 
+@@ -2034,8 +2041,7 @@ fn readout_info(
+         let mut pv_string = board.pv_san(pv).unwrap();
+         let pv_string_len = pv_string.len();
+         // truncate the pv string if it's too long
+-        let max_length =
+-            term_size::dimensions().map_or(80 - PREFIX_LEN, |(w, _)| w.saturating_sub(PREFIX_LEN));
++        let max_length = 80 - PREFIX_LEN;
+         if pv_string_len > max_length {
+             let final_space = pv_string
+                 .match_indices(' ')
+diff --git a/src/searchinfo.rs b/src/searchinfo.rs
+index 0c9f430..55411cb 100644
+--- a/src/searchinfo.rs
++++ b/src/searchinfo.rs
+@@ -146,7 +146,7 @@ impl<'a> SearchInfo<'a> {
+ 
+     pub fn check_up(&mut self) -> bool {
+         let already_stopped = self.stopped.load(Ordering::SeqCst);
+-        if already_stopped {
++        if already_stopped || crate::embedded::FAILED.load(Ordering::SeqCst) {
+             return true;
+         }
+         let res = self.clock.check_up(self.stopped, self.nodes.get_global());
+diff --git a/src/threadpool.rs b/src/threadpool.rs
+index c4a1398..4c65c17 100644
+--- a/src/threadpool.rs
++++ b/src/threadpool.rs
+@@ -111,7 +111,10 @@ fn make_worker_thread() -> WorkerThread {
+ 
+     let handle = std::thread::spawn(move || {
+         while let Ok(work) = receiver.receiver.recv() {
+-            work();
++            // A thread that fails must not leave the others waiting for it.
++            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
++                crate::embedded::FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
++            }
+             let (lock, cvar) = &*receiver.completion_signal;
+             let mut completed = lock.lock().unwrap();
+             *completed = true;
+diff --git a/src/uci.rs b/src/uci.rs
+index 45eefbd..b181500 100644
+--- a/src/uci.rs
++++ b/src/uci.rs
+@@ -9,7 +9,7 @@
+ pub mod fmt;
+ 
+ use std::{
+-    io::Write as _,
++    io::BufRead as _,
+     sync::{
+         Arc, Mutex, Once,
+         atomic::{self, AtomicBool, AtomicU64, Ordering},
+@@ -61,7 +61,7 @@ pub fn main_loop() -> Result<(), UciError> {
+     let version_extension = if cfg!(feature = "final-release") {
+         ""
+     } else {
+-        "-dev"
++        ""
+     };
+     println!("{NAME} {VERSION}{version_extension} by Cosmo");
+ 
+@@ -70,6 +70,7 @@ pub fn main_loop() -> Result<(), UciError> {
+     let mut cache = Cache::new();
+     cache.resize(UCI_DEFAULT_HASH_MEGABYTES * MEGABYTE, &worker_threads); // default hash size
+ 
++    STDIN_READER_THREAD_KEEP_RUNNING.store(true, atomic::Ordering::SeqCst);
+     let control = Arc::new(Control::default());
+     let nnue_params =
+         NNUEParams::decompress_and_alloc().map_err(|e| UciError::NnueInit(e.to_string()))?;
+@@ -93,7 +94,6 @@ pub fn main_loop() -> Result<(), UciError> {
+     thread_data[0].info.set_stdin(&stdin);
+ 
+     loop {
+-        std::io::stdout().flush()?;
+         let Ok(line) = stdin
+             .lock()
+             .map_err(|_| UciError::Internal("failed to take lock on stdin"))?
+@@ -797,7 +797,10 @@ fn stdin_reader(control: Arc<Control>) -> Result<StdinReader, std::io::Error> {
+ 
+ fn stdin_reader_worker(sender: mpsc::Sender<String>, control: &Control) -> Result<(), UciError> {
+     let mut linebuf = String::with_capacity(128);
+-    while let Ok(bytes) = std::io::stdin().read_line(&mut linebuf) {
++    let Some(mut input) = crate::embedded::input() else {
++        return Ok(());
++    };
++    while let Ok(bytes) = input.read_line(&mut linebuf) {
+         if bytes == 0 {
+             // EOF
+             sender
+@@ -829,7 +832,7 @@ fn print_uci_response(info: &SearchInfo, full: bool) {
+     let version_extension = if cfg!(feature = "final-release") {
+         ""
+     } else {
+-        "-dev"
++        ""
+     };
+     println!("id name {NAME} {VERSION}{version_extension}");
+     println!("id author Cosmo");
+diff --git a/tests/conversation.rs b/tests/conversation.rs
+new file mode 100644
+index 0000000..f3e26bb
+--- /dev/null
++++ b/tests/conversation.rs
+@@ -0,0 +1,120 @@
++//! Talks to the engine inside this program, as an app does.
++use std::io::{self, BufRead as _, BufReader, ErrorKind, PipeReader, PipeWriter, Write as _};
++use std::sync::mpsc;
++use std::thread::sleep;
++use std::time::{Duration, Instant};
++use viridithas::embedded::{has_ended, start};
++
++fn answer(answers: &mut BufReader<PipeReader>, beginning: &str) -> io::Result<String> {
++    for line in answers.lines() {
++        let line = line?;
++        if line.starts_with(beginning) { return Ok(line); }
++    }
++    Err(ErrorKind::UnexpectedEof.into())
++}
++fn started() -> io::Result<(PipeWriter, PipeReader)> {
++    let deadline = Instant::now() + Duration::from_secs(20);
++    loop {
++        match start() {
++            Err(error) if error.kind() == ErrorKind::ResourceBusy && Instant::now() < deadline => sleep(Duration::from_millis(5)),
++            other => return other,
++        }
++    }
++}
++
++#[test]
++fn answers_and_makes_room_for_the_next() -> io::Result<()> {
++    let begun = Instant::now();
++    let (mut commands, answers) = start()?;
++    let mut answers = BufReader::new(answers);
++    writeln!(commands, "uci")?;
++    assert_eq!(answer(&mut answers, "id name")?, "id name Viridithas 20.0.0");
++    answer(&mut answers, "uciok")?;
++    println!("first uciok after {:?}", begun.elapsed());
++    for (position, expected) in [
++        ("fen 6k1/5ppp/8/8/8/8/8/R6K w - - 0 1", "bestmove a1a8"),
++        ("fen r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1", "bestmove h5f7"),
++        ("fen 8/8/8/8/8/k7/p7/K7 w - - 0 1", "bestmove"),
++        ("fen 3r2k1/5ppp/8/8/8/8/3Q1PPP/6K1 w - - 0 1", "bestmove d2d8"),
++    ] {
++        writeln!(commands, "position {position}")?;
++        writeln!(commands, "go depth 10")?;
++        let mut last = String::new();
++        let best = loop {
++            let mut line = String::new();
++            if answers.read_line(&mut line)? == 0 { return Err(ErrorKind::UnexpectedEof.into()); }
++            if line.starts_with("bestmove") { break line; }
++            last = line;
++        };
++        println!("{position}\n  {}  {}", last.trim(), best.trim());
++        assert!(best.starts_with(expected), "{best}");
++    }
++    // The sum of nodes shows whether every calculation comes out as on a computer.
++    writeln!(commands, "bench")?;
++    let bench = loop {
++        let mut line = String::new();
++        if answers.read_line(&mut line)? == 0 { return Err(ErrorKind::UnexpectedEof.into()); }
++        if line.contains(" nps") && !line.starts_with("info") { break line; }
++    };
++    println!("bench: {}", bench.split(" nodes").next().unwrap_or_default());
++    assert!(bench.starts_with("3749873 nodes"), "{bench}");
++    // A search without an end holds the place until it is told to stop, also with several threads.
++    writeln!(commands, "setoption name Threads value 3")?;
++    writeln!(commands, "setoption name Hash value 64")?;
++    writeln!(commands, "position startpos")?;
++    writeln!(commands, "go infinite")?;
++    println!("{}", answer(&mut answers, "info depth 12")?);
++    assert_eq!(start().map(drop).map_err(|error| error.kind()), Err(ErrorKind::ResourceBusy));
++    let asked = Instant::now();
++    writeln!(commands, "quit")?;
++    while !has_ended() { sleep(Duration::from_millis(1)); assert!(asked.elapsed() < Duration::from_secs(10)); }
++    println!("ended {:?} after quit in a search", asked.elapsed());
++
++    // The app can also just let go of the pipes, also in a search.
++    let (mut commands, answers) = started()?;
++    writeln!(commands, "uci\ngo infinite")?;
++    let mut answers = BufReader::new(answers);
++    answer(&mut answers, "info depth 5")?;
++    drop((commands, answers));
++    let (mut commands, answers) = started()?;
++    let begun = Instant::now();
++    writeln!(commands, "uci\nisready")?;
++    let mut answers = BufReader::new(answers);
++    answer(&mut answers, "readyok")?;
++    println!("next readyok after {:?}", begun.elapsed());
++
++    let (send, receive) = mpsc::channel();
++    std::thread::spawn(move || for line in answers.lines().map_while(Result::ok) { drop(send.send(line)); });
++    for round in 0..500 {
++        writeln!(commands, "position startpos")?;
++        writeln!(commands, "go infinite")?;
++        let first = receive.recv_timeout(Duration::from_secs(10)).map_err(io::Error::other)?;
++        assert!(first.starts_with("info "), "{first} in round {round}");
++        writeln!(commands, "stop")?;
++        let mut moves = 0;
++        writeln!(commands, "isready")?;
++        loop {
++            let line = receive.recv_timeout(Duration::from_secs(10)).map_err(|_| io::Error::other(format!("Nothing in round {round}")))?;
++            if line.starts_with("bestmove ") { moves += 1; }
++            if line == "readyok" { break; }
++        }
++        assert_eq!(moves, 1, "round {round}");
++    }
++    drop(commands);
++
++    // A failure in a search thread ends the engine and not the program, and the next one works.
++    #[cfg(feature = "probe")]
++    for thread in [0, 2] {
++        use viridithas::embedded::FAILING_THREAD;
++        FAILING_THREAD.store(thread, std::sync::atomic::Ordering::SeqCst);
++        let (mut commands, answers) = started()?;
++        writeln!(commands, "uci\nsetoption name Threads value 3\ngo infinite")?;
++        let lines = BufReader::new(answers).lines().collect::<io::Result<Vec<_>>>()?;
++        println!("thread {thread} failed: {}", lines.last().cloned().unwrap_or_default());
++        FAILING_THREAD.store(usize::MAX, std::sync::atomic::Ordering::SeqCst);
++        let (mut commands, answers) = started()?;
++        writeln!(commands, "uci\nposition fen 6k1/5ppp/8/8/8/8/8/R6K w - - 0 1\ngo depth 5")?;
++        assert_eq!(answer(&mut BufReader::new(answers), "bestmove")?, "bestmove a1a8");
++    }
++    Ok(())
++}
