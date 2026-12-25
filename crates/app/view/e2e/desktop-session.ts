@@ -201,6 +201,23 @@ export function visitPage(
   );
 }
 
+/** Goes on from the feedback box to the page Feedback. */
+export async function openFeedbackPageFromBox(app: WebdriverIO.Browser) {
+  const box = app.$('[role="dialog"]:not([hidden])');
+  // The box keeps its choices open for the next time.
+  if (await box.$("button=Add more").isExisting())
+    await box.$("button=Add more").click();
+  await box.$("button=Record steps on the full page").click();
+}
+
+/** While steps are recorded, the entry leads to the page itself. Otherwise the box does. */
+export async function showFeedbackPage(app: WebdriverIO.Browser) {
+  const entry = app.$("nav").$("aria/Feedback");
+  const opensBox = (await entry.getAttribute("aria-haspopup")) === "dialog";
+  await entry.click();
+  if (opensBox) await openFeedbackPageFromBox(app);
+}
+
 /**
  * Leaves only the Files tab, without a dialog, a menu or a choice that the window itself stores.
  * The sidebar is the exception: it starts open, because the tests measure the pages beside it.

@@ -70,6 +70,9 @@ type Props = {
   /** Marks Feedback while the window records feedback steps. */
   recording?: boolean;
   currentPage: PageName | undefined;
+  /** Opens a box over the page. Without it, the Feedback entry opens its page. */
+  onFeedback?: (() => void) | undefined;
+  feedbackOpen?: boolean;
   assistantOpen: boolean;
   onAssistant: () => void;
   onChoose: (page: PageName) => void;
@@ -84,6 +87,8 @@ export function IconBar({
   open,
   recording,
   currentPage,
+  onFeedback,
+  feedbackOpen = false,
   assistantOpen,
   onAssistant,
   onChoose,
@@ -134,10 +139,17 @@ export function IconBar({
             aria-description={
               recording && page === "Feedback" ? "Recording steps" : undefined
             }
+            {...(page === "Feedback" &&
+              onFeedback && {
+                "aria-haspopup": "dialog",
+                "aria-expanded": feedbackOpen,
+              })}
             {...drag(page)}
-            onClick={(event) =>
-              event.ctrlKey || event.metaKey ? onOpen(page) : onChoose(page)
-            }
+            onClick={(event) => {
+              if (event.ctrlKey || event.metaKey) onOpen(page);
+              else if (page === "Feedback" && onFeedback) onFeedback();
+              else onChoose(page);
+            }}
           >
             <Icon />
             <span className={name}>{label(page)}</span>
