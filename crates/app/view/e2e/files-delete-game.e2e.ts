@@ -192,7 +192,7 @@ describe("deleting one PGN game on PGN files", function () {
         await remove(session, 2);
         await expectRefusal(
           session,
-          `Could not delete game 2. The current bytes could not be kept in ${historyPath}. The history folder is read-only. Allow writing to this folder and try again.`,
+          `Could not delete game 2. The current state of the file could not be kept in ${historyPath}. The history folder is read-only. Allow writing to this folder and try again.`,
         );
         expect(bytes()).toBe(original);
         await checkRows(session, ["Ada", "Bea", "Cy"]);

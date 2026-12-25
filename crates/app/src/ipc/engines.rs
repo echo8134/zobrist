@@ -332,7 +332,7 @@ impl EngineAction {
                     && registered_project(directory, &entries, project).is_some()
                 {
                     return Err(io::Error::other(
-                        "This project is already installed. Use its catalog entry to update it.",
+                        "This engine is already installed. Use its entry on Engines to update it.",
                     ));
                 }
                 entries.push(entry(path, directory)?);

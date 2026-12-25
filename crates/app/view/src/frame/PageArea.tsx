@@ -654,7 +654,7 @@ export function PageArea({
                 <p className={empty}>
                   In Files, open the menu next to a database. Under Use as,
                   choose White repertoire, Black repertoire or Repertoire for
-                  both colors.
+                  both colours.
                 </p>
               )}
               <div className={groups}>{content}</div>

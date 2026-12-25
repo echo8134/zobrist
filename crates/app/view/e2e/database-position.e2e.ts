@@ -144,7 +144,7 @@ describe("the board's position in a collection", () => {
   });
 
   it("gives hints for both sides from one repertoire for both colors", async () => {
-    const role = "Repertoire for both colors";
+    const role = "Repertoire for both colours";
     await onCollection(async (app) => {
       await useAs(app, role);
       await app.$("nav").$("aria/Opening repertoire").click();
@@ -193,7 +193,7 @@ describe("the board's position in a collection", () => {
       );
     };
     await onCollection(async (app) => {
-      await useAs(app, "Repertoire for both colors");
+      await useAs(app, "Repertoire for both colours");
       await newBoard(app);
       await expect(toggle(app)).toHaveAttribute("aria-pressed", "false");
       await shown(app, none);

@@ -581,7 +581,7 @@ fn add_online_games(
             entry.register(directory, &mut registered).map_err(|error| {
                 let path = collection.display();
                 io::Error::new(error.kind(), format!(
-                    "The games were saved at {path}. Retry the import to complete registration. {error}"
+                    "The games were saved at {path}. Import them again to show the file in Files. {error}"
                 ))
             })?;
             entry.registering = false;
@@ -780,9 +780,7 @@ pub(super) fn save(
             || search.name.len() > 256
             || !names.insert(search.name.to_lowercase())
         {
-            return Err(io::Error::other(
-                "Give each saved search a different, nonempty name.",
-            ));
+            return Err(io::Error::other("Give each saved search its own name."));
         }
     }
     let _lock = lock_collection(directory, "databases.lock")?;

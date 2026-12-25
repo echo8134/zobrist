@@ -455,7 +455,7 @@ impl AccountConnection {
             record.insert("lichess".to_owned(), serde_json::to_value(grant)?);
             publish_collection(&target, &record)?;
         }
-        Ok(LibraryResult::Message { text: "Connection imported. Open User to check it. Disconnecting also revokes access for the original grant.".to_owned() })
+        Ok(LibraryResult::Message { text: "Connection imported. Open User to check it. Disconnecting here also disconnects the other profile.".to_owned() })
     }
 
     fn apply(
