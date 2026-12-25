@@ -49,6 +49,8 @@ pub struct CloudAccess {
     origin: Url,
     code: String,
     agent: ureq::Agent,
+    /// What the sign-in still lacked when this access was given.
+    second_step: Option<SecondStep>,
 }
 
 impl fmt::Debug for CloudAccess {
@@ -125,15 +127,26 @@ impl CloudAccess {
             return None;
         }
         let code = String::from_utf8(line.to_vec()).ok()?;
-        Some(Self::new(origin.clone(), code, agent(&origin)))
+        Some(Self::new(origin.clone(), code, agent(&origin), None))
     }
 
-    pub(super) fn new(origin: Url, code: String, agent: ureq::Agent) -> Self {
+    pub(super) fn new(
+        origin: Url,
+        code: String,
+        agent: ureq::Agent,
+        second_step: Option<SecondStep>,
+    ) -> Self {
         Self {
             origin,
             code,
             agent,
+            second_step,
         }
+    }
+
+    /// Whether the sign-in is the same and has not moved on in between.
+    fn is_same(&self, other: &Self) -> bool {
+        self.code == other.code && self.second_step == other.second_step
     }
 
     fn address(&self, segments: &[&str]) -> Url {
@@ -503,9 +516,9 @@ impl Ticket {
     }
 }
 
-/// A connection on its way, shared by those who ask with the same secret.
+/// A connection on its way, shared by those who ask with the same access.
 struct Connecting {
-    code: String,
+    access: CloudAccess,
     answer: OnceLock<CloudConnection>,
 }
 
@@ -641,7 +654,7 @@ impl CloudState {
             || self
                 .account
                 .cloud_access()
-                .is_ok_and(|current| current.code == access.code)
+                .is_ok_and(|current| current.is_same(access))
     }
 
     /// Stops listing a collection that answered 404, until the next connection, and drops the
@@ -666,10 +679,10 @@ impl CloudState {
             let mut desk = self.desk();
             desk.connecting
                 .upgrade()
-                .filter(|connecting| connecting.code == access.code)
+                .filter(|connecting| connecting.access.is_same(&access))
                 .unwrap_or_else(|| {
                     let connecting = Arc::new(Connecting {
-                        code: access.code.clone(),
+                        access: access.clone(),
                         answer: OnceLock::new(),
                     });
                     desk.connecting = Arc::downgrade(&connecting);
@@ -707,7 +720,8 @@ impl CloudState {
         // Only connects that were already waiting share this answer. Later ones ask again, and
         // the desk stays locked until the session is settled, so they cannot overtake this one.
         let mut desk = self.desk();
-        // The account can change on the way. A newer sign-in has a connection of its own then.
+        // The account can change on the way. A newer sign-in has a connection of its own then,
+        // and so has one that has finished its second step.
         if !self.is_current(access) {
             return Err(CloudRefusal::Expired);
         }
