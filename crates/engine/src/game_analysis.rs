@@ -7,11 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Color, KnownOutcome, Outcome, Position as _};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{GameEditor, MoveSymbol, PlayError};
 use zobrist_core::game::{Game, Move};
+use zobrist_core::rules::{ChessMove, ChessPosition, Color, Coordinates};
 
 use super::game_walk::GameWalk;
 use super::{Event, Line, Options, Position, Program, Report, Score, Share, handshake};
@@ -49,7 +48,7 @@ pub struct Mistake {
     /// [`MoveSymbol::Dubious`], [`MoveSymbol::Mistake`] or [`MoveSymbol::Blunder`].
     pub symbol: MoveSymbol,
     /// The start of the engine's line instead of the move. It has at least one move.
-    pub better: Vec<UciMove>,
+    pub better: Vec<Coordinates>,
     /// The evaluation after the first move of the better line. Absent if that move mates.
     pub evaluation: Option<Evaluation>,
 }
@@ -75,7 +74,7 @@ pub struct Comparison {
     /// The evaluation after the other move. A checkmate has none.
     pub other: Option<Evaluation>,
     /// The start of the engine's line after the move. Empty if the move ends the game.
-    pub reply: Vec<UciMove>,
+    pub reply: Vec<Coordinates>,
 }
 
 impl AnalysedGame {
@@ -165,8 +164,8 @@ impl GameAnalyser {
     pub fn compare(
         &mut self,
         editor: &GameEditor,
-        candidate: shakmaty::Move,
-        other: shakmaty::Move,
+        candidate: ChessMove,
+        other: ChessMove,
         stop: &AtomicBool,
     ) -> io::Result<Option<Comparison>> {
         self.send("ucinewgame")?;
@@ -174,7 +173,7 @@ impl GameAnalyser {
             let mut moves = editor.moves_to_place();
             moves.push(Move::Legal(choice));
             let mut position = editor.position().clone();
-            position.play_unchecked(choice);
+            position.play(choice);
             self.evaluate(editor.game().start_position(), &moves, &position, stop)
         };
         let Some((verdict, reply)) = evaluate(candidate)? else {
@@ -206,7 +205,7 @@ impl GameAnalyser {
         &mut self,
         editor: &GameEditor,
         stop: &AtomicBool,
-    ) -> io::Result<Option<shakmaty::Move>> {
+    ) -> io::Result<Option<ChessMove>> {
         let position = editor.position();
         let search = Position::after(
             editor.game().start_position(),
@@ -219,8 +218,8 @@ impl GameAnalyser {
                 chosen = answer
                     .split_ascii_whitespace()
                     .next()
-                    .and_then(|text| text.parse::<UciMove>().ok())
-                    .and_then(|coordinates| coordinates.to_move(position).ok());
+                    .and_then(|text| text.parse::<Coordinates>().ok())
+                    .and_then(|coordinates| coordinates.to_move(position));
             }
         })?;
         if !answered {
@@ -234,11 +233,11 @@ impl GameAnalyser {
     /// The verdict on a position and the engine's line from there, which a finished game lacks.
     fn evaluate(
         &mut self,
-        start: &Chess,
+        start: &ChessPosition,
         moves: &[Move],
-        position: &Chess,
+        position: &ChessPosition,
         stop: &AtomicBool,
-    ) -> io::Result<Option<(Verdict, Vec<UciMove>)>> {
+    ) -> io::Result<Option<(Verdict, Vec<Coordinates>)>> {
         if stop.load(Ordering::Acquire) {
             return Ok(None);
         }
@@ -340,19 +339,20 @@ impl GameAnalyser {
 }
 
 /// The verdict on a finished game, which needs no engine.
-pub(super) fn known(position: &Chess) -> Option<Verdict> {
-    let Outcome::Known(outcome) = position.outcome() else {
-        return None;
-    };
-    Some(match outcome {
-        KnownOutcome::Decisive { winner } => Verdict::Mated { winner },
-        KnownOutcome::Draw => Verdict::Open(Evaluation::Centipawns(0)),
-    })
+pub(super) fn known(position: &ChessPosition) -> Option<Verdict> {
+    if position.is_checkmate() {
+        let winner = position.turn().other();
+        Some(Verdict::Mated { winner })
+    } else if position.is_stalemate() || position.is_insufficient_material() {
+        Some(Verdict::Open(Evaluation::Centipawns(0)))
+    } else {
+        None
+    }
 }
 
 /// The verdict that an engine's best line stands for, and the start of that line.
-pub(super) fn judged(line: &Line, position: &Chess) -> (Verdict, Vec<UciMove>) {
-    let white = |value: i32| position.turn().fold_wb(value, value.saturating_neg());
+pub(super) fn judged(line: &Line, position: &ChessPosition) -> (Verdict, Vec<Coordinates>) {
+    let white = |value: i32| position.turn().choose(value, value.saturating_neg());
     let (evaluation, limit) = match line.score {
         Score::Centipawns(value) => (Evaluation::Centipawns(white(value)), SHOWN_MOVES),
         // A mate explains itself only at its end.
@@ -366,13 +366,13 @@ pub(super) fn judged(line: &Line, position: &Chess) -> (Verdict, Vec<UciMove>) {
 const SHOWN_MOVES: usize = 8;
 
 /// The moves of an engine's line up to the first that cannot be played.
-fn legal_moves(line: &[String], position: &Chess, limit: usize) -> Vec<UciMove> {
+fn legal_moves(line: &[String], position: &ChessPosition, limit: usize) -> Vec<Coordinates> {
     let mut position = position.clone();
     line.iter()
         .take(limit)
         .map_while(|text| {
-            let coordinates: UciMove = text.parse().ok()?;
-            position.play_unchecked(coordinates.to_move(&position).ok()?);
+            let coordinates: Coordinates = text.parse().ok()?;
+            position.play(coordinates.to_move(&position)?);
             Some(coordinates)
         })
         .collect()
@@ -382,7 +382,7 @@ fn legal_moves(line: &[String], position: &Chess, limit: usize) -> Vec<UciMove> 
 /// level game and hardly in a decided one. The limits are those of Lichess, like the curve.
 pub(super) fn judgement(side: Color, before: Verdict, after: Verdict) -> Option<MoveSymbol> {
     let change = before.chances() - after.chances();
-    match side.fold_wb(change, -change) {
+    match side.choose(change, -change) {
         lost if lost >= 0.3 => Some(MoveSymbol::Blunder),
         lost if lost >= 0.2 => Some(MoveSymbol::Mistake),
         lost if lost >= 0.1 => Some(MoveSymbol::Dubious),
@@ -411,7 +411,7 @@ impl Verdict {
     fn evaluation(self) -> Evaluation {
         match self {
             Self::Open(evaluation) => evaluation,
-            Self::Mated { winner } => Evaluation::Mate(winner.fold_wb(1, -1)),
+            Self::Mated { winner } => Evaluation::Mate(winner.choose(1, -1)),
         }
     }
 

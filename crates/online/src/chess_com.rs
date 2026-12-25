@@ -5,10 +5,11 @@ use std::io::{self, Read};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
+use zobrist_core::game::Game;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{GameKey, PendingWrite, PgnBatch};
 
-use crate::{Endpoint, FetchError, read_bounded, request};
+use crate::{Endpoint, FetchError, parse_export, read_bounded, request};
 
 const MAX_ARCHIVE_BYTES: u64 = 64 << 20;
 
@@ -51,6 +52,52 @@ pub fn chess_com_games_for_import(
     // Report a cancelled download as cancelled, whatever else became of it.
     write.check()?;
     stage_archive(&archive.map_err(archive_error)?, write)
+}
+
+/// Fetch one finished standard game. Chess.com publishes games only as months of a player, so the
+/// link alone does not suffice.
+pub fn chess_com_game(username: &str, month: &str, link: &str) -> io::Result<Game> {
+    let path = archive_path(username, month)?;
+    let id = chess_com_id(link).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Enter a public Chess.com game link.",
+        )
+    })?;
+    let archive = request(
+        Endpoint::ChessCom(&path),
+        "application/x-chess-pgn",
+        None,
+        |response| read_bounded(response, MAX_ARCHIVE_BYTES),
+    );
+    game_in_archive(&archive.map_err(archive_error)?, &id)
+}
+
+fn game_in_archive(archive: &[u8], id: &str) -> io::Result<Game> {
+    let mut place = None;
+    pgn::read_games(archive, |entry| {
+        if let Entry::Game {
+            game,
+            range: Some(range),
+            ..
+        } = entry
+            && CHESS_COM_GAME.of(&game).as_deref() == Some(id)
+        {
+            place = Some(range);
+        }
+    })?;
+    let place = place.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "Chess.com lists no such game for this player and month. A game appears a few \
+             minutes after its end, and an old link may hold a number that Chess.com has replaced.",
+        )
+    })?;
+    let start = usize::try_from(place.start).map_err(io::Error::other)?;
+    let end = usize::try_from(place.end).map_err(io::Error::other)?;
+    Ok(parse_export(
+        archive.get(start..end).ok_or_else(invalid_archive)?,
+    )?)
 }
 
 /// The ID that Chess.com gives a game, such as `live/123`, from the `Link` tag of its export.
@@ -384,6 +431,61 @@ mod tests {
     }
 
     #[test]
+    fn a_link_opens_its_own_game_of_the_month() {
+        let id = "0b1c2d3e-4f50-11ef-8a9b-6c7d8e9f0a1b";
+        let players = |kind: &str| {
+            game_in_archive(ARCHIVE.as_bytes(), &format!("{kind}/{id}")).map(|game| {
+                (
+                    game.tag("White").map(str::to_owned),
+                    game.counts().main_line_moves,
+                )
+            })
+        };
+        assert_eq!(
+            players("live").unwrap(),
+            (Some("RookExample".to_owned()), 7)
+        );
+        assert_eq!(
+            players("daily").unwrap(),
+            (Some("CedarExample".to_owned()), 2)
+        );
+    }
+
+    #[test]
+    fn a_game_that_the_board_cannot_open_gives_its_reason() {
+        let id = "daily/0b1c2d3e-4f50-11ef-8a9b-6c7d8e9f0a1b";
+        let reason = |archive: &str, id: &str| {
+            game_in_archive(archive.as_bytes(), id)
+                .unwrap_err()
+                .to_string()
+        };
+        for (archive, id, expected) in [
+            (
+                ARCHIVE.to_owned(),
+                "daily/42",
+                "Chess.com lists no such game for this player and month. A game appears a few minutes after its end, and an old link may hold a number that Chess.com has replaced.",
+            ),
+            (
+                ARCHIVE.replace("[Event \"Let's Play!\"]", "[Variant \"Chess960\"]"),
+                id,
+                "Only standard chess games can be opened.",
+            ),
+            (
+                ARCHIVE.replace("1/2-1/2", "*"),
+                id,
+                "This game has no final result.",
+            ),
+            (
+                ARCHIVE.replace("1... d5", "1... Ke4"),
+                id,
+                "The export does not contain one complete game.",
+            ),
+        ] {
+            assert_eq!(reason(&archive, id), expected);
+        }
+    }
+
+    #[test]
     fn an_address_needs_a_safe_name_and_a_calendar_month() {
         assert_eq!(chess_com_username("Rook_Ex-1").unwrap(), "rook_ex-1");
         assert_eq!(
@@ -516,6 +618,44 @@ mod tests {
                     }
                 },
             )
+        }
+
+        #[test]
+        fn one_public_request_opens_a_single_game() -> TestResult {
+            with_site(&[(200, ARCHIVE, 0), (404, "", 0)], &[FEBRUARY; 2], || {
+                let live = "https://www.chess.com/game/live/0b1c2d3e-4f50-11ef-8a9b-6c7d8e9f0a1b";
+                let open = |name: &str, month: &str, link: &str| {
+                    chess_com_game(name, month, link)
+                        .map(|game| game.tag("White").map(str::to_owned))
+                        .map_err(|error| error.to_string())
+                };
+                // Nothing is requested for these three.
+                for (name, month, link, reason) in [
+                    ("", "2024-02", live, "Enter a public Chess.com username."),
+                    (
+                        "RookExample",
+                        "2024-13",
+                        live,
+                        "Enter a valid month in YYYY-MM format.",
+                    ),
+                    (
+                        "RookExample",
+                        "2024-02",
+                        "https://example.invalid/game/live/42",
+                        "Enter a public Chess.com game link.",
+                    ),
+                ] {
+                    assert_eq!(open(name, month, link), Err(reason.to_owned()));
+                }
+                assert_eq!(
+                    open("RookExample", "2024-02", live),
+                    Ok(Some("RookExample".to_owned()))
+                );
+                assert_eq!(
+                    open("RookExample", "2024-02", live),
+                    Err("Chess.com could not find this player or month.".to_owned())
+                );
+            })
         }
 
         #[test]

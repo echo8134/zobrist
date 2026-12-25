@@ -1,9 +1,9 @@
 //! What an engine says about the two sides of a whole game.
 
 use serde::Serialize;
-use shakmaty::Color;
 use ts_rs::TS;
 use zobrist_core::editor::MoveSymbol;
+use zobrist_core::rules::Color;
 use zobrist_engine::{AnalysedGame, Mistake};
 
 /// What the engine found out about the two sides of a game.

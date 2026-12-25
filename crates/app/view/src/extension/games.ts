@@ -5,6 +5,8 @@ export type FoundGame = {
   /** As in the PGN, such as 2026.12.25. */
   date: string;
   pgn: string;
+  /** Opens the game in the desktop app, which loads the game itself. */
+  appAddress: string;
 };
 
 /** A reason that the player can read. */
@@ -20,7 +22,10 @@ export async function lichessGame(id: string): Promise<FoundGame> {
     throw new Refusal(
       "Could not get a game from this page. Open a finished game and try again.",
     );
-  return finished(await response.text());
+  return {
+    ...finished(await response.text()),
+    appAddress: appAddress({ link: `https://lichess.org/${id}` }),
+  };
 }
 
 type Archive = { games: { url: string; uuid: string; pgn?: string }[] };
@@ -45,7 +50,16 @@ export async function chessComGame(
             `/${id}`.endsWith(`/${uuid}`) || url.endsWith(`/${id}`),
         )
       : games.at(-1);
-    if (game?.pgn) return finished(game.pgn);
+    if (game?.pgn)
+      return {
+        ...finished(game.pgn),
+        appAddress: appAddress({
+          // The export that the app reads knows the game by this tag and not by its url.
+          link: tag(game.pgn, "Link") ?? game.url,
+          player,
+          month: month.slice(-7).replace("/", "-"),
+        }),
+      };
   }
   throw new Refusal(
     id
@@ -74,31 +88,33 @@ async function ask(address: string, options?: RequestInit) {
   return response;
 }
 
-function finished(pgn: string): FoundGame {
-  const tag = (name: string) =>
-    new RegExp(`^\\[${name} "(.*)"\\]\\r?$`, "m")
-      .exec(pgn)?.[1]
-      ?.replace(/\\(["\\])/g, "$1");
-  const result = tag("Result") ?? "*";
+function tag(pgn: string, name: string) {
+  return new RegExp(`^\\[${name} "(.*)"\\]\\r?$`, "m")
+    .exec(pgn)?.[1]
+    ?.replace(/\\(["\\])/g, "$1");
+}
+
+function finished(pgn: string): Omit<FoundGame, "appAddress"> {
+  const result = tag(pgn, "Result") ?? "*";
   if (result === "*")
     throw new Refusal(
       "This game has no result yet. Come back when it is over.",
     );
-  if (!["Standard", "From Position"].includes(tag("Variant") ?? "Standard"))
+  if (
+    !["Standard", "From Position"].includes(tag(pgn, "Variant") ?? "Standard")
+  )
     throw new Refusal("Zobrist opens only standard chess games.");
   return {
-    white: tag("White") ?? "?",
-    black: tag("Black") ?? "?",
+    white: tag(pgn, "White") ?? "?",
+    black: tag(pgn, "Black") ?? "?",
     result,
-    date: tag("UTCDate") ?? tag("Date") ?? "",
+    date: tag(pgn, "UTCDate") ?? tag(pgn, "Date") ?? "",
     pgn,
   };
 }
 
-/** The address that opens a Lichess game in the desktop app, which loads the game itself. */
-export function appAddress(id: string) {
-  const link = encodeURIComponent(`https://lichess.org/${id}`);
-  return `zobrist://game?link=${link}`;
+function appAddress(game: Record<string, string>) {
+  return `zobrist://game?${new URLSearchParams(game)}`;
 }
 
 /**

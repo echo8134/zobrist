@@ -6,7 +6,6 @@ use std::io;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
@@ -15,6 +14,7 @@ use zobrist_core::puzzle::{FirstMove, Puzzle as PuzzleLine};
 use zobrist_core::recall::{self, Standing};
 
 use super::exercises::{EXERCISES, GAMES};
+use super::training::random_id;
 use super::{database_error, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{
@@ -102,12 +102,11 @@ fn read_results(directory: &Path) -> io::Result<Results> {
 }
 
 fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<()> {
-    let mut id = [0; 12];
-    getrandom::fill(&mut id).map_err(io::Error::other)?;
+    let id = random_id()?;
     let _lock = lock_collection(directory, "puzzle-training.lock")?;
     let mut results = read_results(directory)?;
     results.entry(key).or_default().push(Try {
-        id: URL_SAFE_NO_PAD.encode(id),
+        id,
         at: now,
         solved,
     });

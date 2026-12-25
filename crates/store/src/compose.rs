@@ -760,10 +760,10 @@ fn copy_verified(source: &Path, destination: &Path, task: &PendingWrite) -> io::
 mod tests {
     use super::*;
     use crate::StagingDirectory;
-    use shakmaty::{Chess, Outcome};
     use std::sync::atomic::Ordering;
     use std::{env, process};
-    use zobrist_core::game::GameBuilder;
+    use zobrist_core::game::{GameBuilder, Outcome};
+    use zobrist_core::rules::ChessPosition;
 
     #[test]
     fn a_delayed_append_cannot_overwrite_a_completed_append() -> io::Result<()> {
@@ -772,7 +772,8 @@ mod tests {
         DatabaseWriter::create(&path)?.finish()?;
         let source = File::open(&path)?;
         let original = source.metadata()?;
-        let pending = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+        let pending =
+            GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
         let prepared = root.0.join("prepared.zobrist");
         let mut writer = DatabaseWriter::create(&prepared)?;
         writer.push(&pending)?;
@@ -782,7 +783,8 @@ mod tests {
             game == &pending
         })?;
 
-        let other = GameBuilder::new(Vec::new(), Chess::new()).finish("1-0".parse().unwrap());
+        let other =
+            GameBuilder::new(Vec::new(), ChessPosition::default()).finish("1-0".parse().unwrap());
         assert_eq!(append_database_game(&path, &other)?.number, 1);
         let saved = fs::read(&path)?;
         assert!(publish_replacement(&path, &prepared, &source, &original).is_err());
@@ -801,7 +803,7 @@ mod tests {
                 name: "White".to_owned(),
                 value: name.to_owned(),
             };
-            GameBuilder::new(vec![tag], Chess::new()).finish(Outcome::Unknown)
+            GameBuilder::new(vec![tag], ChessPosition::default()).finish(Outcome::Unknown)
         };
         let mut writer = DatabaseWriter::create(&path)?;
         writer.push(&game("Alpha"))?;
@@ -832,7 +834,7 @@ mod tests {
         let replacement = root.0.join("other.zobrist");
         let create = |target: &Path, result| -> io::Result<()> {
             let mut writer = DatabaseWriter::create(target)?;
-            let game = GameBuilder::new(Vec::new(), Chess::new());
+            let game = GameBuilder::new(Vec::new(), ChessPosition::default());
             writer.push(&game.finish(result))?;
             writer.finish()
         };

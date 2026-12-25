@@ -1,7 +1,7 @@
 //! The position command that an engine gets.
 
-use shakmaty::{CastlingMode, Chess, Position as _, fen::Fen};
 use zobrist_core::game::Move;
+use zobrist_core::rules::{CastlingRules, Coordinates, WrittenPosition};
 use zobrist_engine::Position;
 
 #[test]
@@ -10,14 +10,14 @@ fn a_position_command_limits_counters_that_end_stockfish() {
         ("149 4999", "149 4999"),
         ("4294967295 4294967295", "150 5000"),
     ] {
-        let start: Chess = format!("4k3/8/8/8/8/8/4P3/4K3 w - - {counters}")
-            .parse::<Fen>()
+        let start = format!("4k3/8/8/8/8/8/4P3/4K3 w - - {counters}")
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         let first = start.legal_moves()[0];
         let mut position = start.clone();
-        position.play_unchecked(first);
+        position.play(first);
         let (threat, _) = Position::threat(&start).unwrap();
         let commands = [
             Position::after(&start, &[], &start).command,
@@ -32,7 +32,7 @@ fn a_position_command_limits_counters_that_end_stockfish() {
                 format!(
                     "{} moves {}",
                     fen("w"),
-                    first.to_uci(CastlingMode::Standard)
+                    Coordinates::of(first, CastlingRules::Standard)
                 ),
                 fen("b"),
             ]

@@ -7,8 +7,8 @@ use std::num::NonZeroU64;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use shakmaty::Chess;
 use zobrist_core::game::{Game, move_number};
+use zobrist_core::rules::ChessPosition;
 
 use crate::index_file::Covered;
 use crate::{Database, OpenError, PgnGameRow, pgn_year};
@@ -53,7 +53,7 @@ impl Database {
         games: &[Game],
         stop: &AtomicBool,
     ) -> Result<Option<Vec<Novelty>>, OpenError> {
-        let mut places = HashMap::<Chess, usize>::new();
+        let mut places = HashMap::<ChessPosition, usize>::new();
         let mut slots = Vec::<Vec<Slot>>::new();
         let mut lines = Vec::with_capacity(games.len());
         for game in games {
@@ -97,7 +97,7 @@ impl Database {
     /// Returns false if `stop` was set before the last game.
     fn count_earlier_games(
         &self,
-        places: &HashMap<Chess, usize>,
+        places: &HashMap<ChessPosition, usize>,
         slots: &mut [Vec<Slot>],
         stop: &AtomicBool,
     ) -> Result<bool, OpenError> {

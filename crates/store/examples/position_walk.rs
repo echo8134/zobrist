@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, slice, thread};
 
-use shakmaty::{Chess, Color, KnownOutcome, Outcome, Position, san::San, uci::UciMove};
-use zobrist_core::game::{Game, GameBuilder, Step, Tag};
+use zobrist_core::game::{Game, GameBuilder, Outcome, Step, Tag};
+use zobrist_core::rules::{CastlingRules, ChessPosition, Coordinates, WrittenMove};
 use zobrist_store::{
     ComparisonMove, Database, DatabaseMove, DatabaseWriter, GameQuery, OpenError, PgnGameRow,
     PositionComparison,
@@ -90,7 +90,7 @@ struct ExpectedGame {
 
 /// A position and its answer according to the game reader.
 struct Target {
-    position: Chess,
+    position: ChessPosition,
     planted: usize,
     last_game: u64,
     total: usize,
@@ -99,7 +99,7 @@ struct Target {
 }
 
 impl Target {
-    fn new(position: Chess) -> Self {
+    fn new(position: ChessPosition) -> Self {
         Self {
             position,
             planted: 0,
@@ -113,7 +113,7 @@ impl Target {
     fn add(&mut self, number: u64, game: &Game, ply: usize, step: Option<&Step<'_>>) {
         self.last_game = number;
         self.total += 1;
-        let san = step.map(|step| step.notation().to_string());
+        let san = step.map(Step::notation);
         if self.games.len() < LAST_PAGE * PAGE_SIZE {
             self.games.push(ExpectedGame {
                 row: PgnGameRow::new(number, game),
@@ -140,13 +140,9 @@ impl Target {
         for counts in self.moves[index].cells.iter_mut().flatten() {
             counts.games += 1;
             match game.result() {
-                Outcome::Known(KnownOutcome::Decisive {
-                    winner: Color::White,
-                }) => counts.white_wins += 1,
-                Outcome::Known(KnownOutcome::Decisive {
-                    winner: Color::Black,
-                }) => counts.black_wins += 1,
-                Outcome::Known(KnownOutcome::Draw) => counts.draws += 1,
+                Outcome::WhiteWin => counts.white_wins += 1,
+                Outcome::BlackWin => counts.black_wins += 1,
+                Outcome::Draw => counts.draws += 1,
                 Outcome::Unknown => {}
             }
         }
@@ -267,11 +263,11 @@ fn generate(path: &Path, games: u64, targets: &mut [Target]) -> Result<()> {
             name: name.to_owned(),
             value,
         });
-        let mut game = GameBuilder::new(tags.into(), Chess::new());
+        let mut game = GameBuilder::new(tags.into(), ChessPosition::default());
         targets[START].planted += 1;
         let line = opening(index);
         for san in line.split_whitespace() {
-            game.play(san.parse::<San>()?)
+            game.play(san.parse::<WrittenMove>()?)
                 .map_err(|_| "Illegal opening")?;
             for target in &mut *targets {
                 target.planted += usize::from(target.position == *game.position());
@@ -283,19 +279,13 @@ fn generate(path: &Path, games: u64, targets: &mut [Target]) -> Result<()> {
                 break;
             }
             let chosen = moves[usize::try_from(random.below(moves.len() as u64))?];
-            game.play_uci(UciMove::from_chess960(chosen))
+            game.play_uci(Coordinates::of(chosen, CastlingRules::Chess960))
                 .map_err(|_| "Illegal move")?;
         }
         let result = match random.below(10) {
-            0..4 => KnownOutcome::Decisive {
-                winner: Color::White,
-            }
-            .into(),
-            4..7 => KnownOutcome::Draw.into(),
-            7..9 => KnownOutcome::Decisive {
-                winner: Color::Black,
-            }
-            .into(),
+            0..4 => Outcome::WhiteWin,
+            4..7 => Outcome::Draw,
+            7..9 => Outcome::BlackWin,
             _ => Outcome::Unknown,
         };
         writer.push(&game.finish(result))?;
@@ -557,9 +547,9 @@ fn main() -> Result<()> {
     let options = Options::parse()?;
     let mut targets = Vec::new();
     for line in LINES {
-        let mut position = Chess::new();
+        let mut position = ChessPosition::default();
         for san in line.split_whitespace() {
-            position.play_unchecked(san.parse::<San>()?.to_move(&position)?);
+            position.play(san.parse::<WrittenMove>()?.to_move(&position)?);
         }
         targets.push(Target::new(position));
     }
@@ -583,7 +573,9 @@ fn main() -> Result<()> {
         .game(middle)?
         .ok_or("Choose a collection with games")?;
     let deep = game.steps().take(DEEP_PLY + 1).last();
-    let deep = deep.map_or_else(Chess::new, |step| step.position_before().clone());
+    let deep = deep.map_or_else(ChessPosition::default, |step| {
+        step.position_before().clone()
+    });
     targets.push(Target::new(deep));
     replay(&mut database, &mut targets)?;
     drop(database);

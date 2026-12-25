@@ -8,9 +8,9 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use libfuzzer_sys::fuzz_target;
-use shakmaty::{Chess, Outcome};
-use zobrist_core::game::{Game, GameBuilder, Tag};
+use zobrist_core::game::{Game, GameBuilder, Outcome, Tag};
 use zobrist_core::pgn::{self, Entry, Reason};
+use zobrist_core::rules::ChessPosition;
 use zobrist_fuzz::{scratch, write};
 use zobrist_store::{PgnHistory, add_pgn_game, delete_pgn_game, list_pgn_games, replace_pgn_game};
 
@@ -48,7 +48,7 @@ fn new_game(kind: u8) -> Game {
             value: "Added by the fuzzer".to_owned(),
         }]
     };
-    let mut game = GameBuilder::new(tags, Chess::new());
+    let mut game = GameBuilder::new(tags, ChessPosition::default());
     if kind & 2 != 0 {
         game.play_uci("e2e4".parse().expect("a move"))
             .expect("a legal move");

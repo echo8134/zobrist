@@ -24,7 +24,9 @@ pub use assistant::{
 pub use broadcasts::{
     BroadcastEvent, BroadcastRound, broadcast_events, broadcast_games, broadcast_rounds,
 };
-pub use chess_com::{CHESS_COM_GAME, chess_com_games_for_import, chess_com_username};
+pub use chess_com::{
+    CHESS_COM_GAME, chess_com_game, chess_com_games_for_import, chess_com_username,
+};
 pub use cloud::{CloudEvaluation, CloudProvider, CloudScore, lookup_cloud};
 pub use explorer::{
     ExplorerFilters, ExplorerGame, ExplorerGameId, ExplorerMove, ExplorerResult, ExplorerSource,
@@ -48,7 +50,7 @@ use std::time::{Duration, Instant};
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{ACCEPT, HeaderValue, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
-use zobrist_core::game::Game;
+use zobrist_core::game::{Game, Outcome};
 use zobrist_core::pgn::{self, Entry};
 
 const MAX_RESPONSE_BYTES: u64 = 1 << 20;
@@ -360,7 +362,7 @@ fn parse_export(bytes: &[u8]) -> Result<Game, FetchError> {
     if !ends_with_result(bytes, &marker) {
         return Err(FetchError::InvalidGame);
     }
-    if game.result().is_unknown() {
+    if game.result() == Outcome::Unknown {
         return Err(FetchError::Unfinished);
     }
     if game.tag("Result").is_some_and(|result| result != marker) {

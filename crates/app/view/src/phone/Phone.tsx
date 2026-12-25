@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Database,
   Ellipsis,
   Files,
@@ -38,6 +39,7 @@ import {
 import {
   Answered,
   type App,
+  BesideEngine,
   BoardIdentity,
   type Component,
   ShowOnBoard,
@@ -120,7 +122,7 @@ function usePages() {
 }
 
 /** What the player can put under the board. */
-const belowBoard = ["Notation", "Position search", "Cloud"] as const;
+const belowBoard = ["Notation", "Opening book", "Cloud"] as const;
 
 type Asked = {
   question: string;
@@ -442,6 +444,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
         {tab && (
           <PhoneBoard
             key={tab.game}
+            inBrowser={inBrowser}
             tab={tab}
             identity={identity}
             databases={databases}
@@ -624,6 +627,7 @@ function MoreMenu({ entries }: { entries: readonly MenuAction[] }) {
 }
 
 function PhoneBoard({
+  inBrowser,
   tab,
   identity,
   databases: { databases, load, searched, search },
@@ -640,6 +644,8 @@ function PhoneBoard({
   saveGame,
   saveInDatabase,
 }: {
+  /** The app for phones has its book in the row of the engine, and a browser has tabs. */
+  inBrowser: boolean;
   tab: Tab;
   identity: object;
   databases: ReturnType<typeof useDatabases>;
@@ -679,6 +685,12 @@ function PhoneBoard({
   );
   const [bottomSide, setBottomSide] = useState(tab.bottomSide);
   const [below, setBelow] = useState<(typeof belowBoard)[number]>("Notation");
+  const showBelow = (name: (typeof belowBoard)[number]) => {
+    setBelow(name);
+    if (name === "Opening book") void load();
+    if (name === "Cloud" && cloud?.connection?.type !== "Connected")
+      void cloud?.connect();
+  };
   const [preview, setPreview] = useState<LineStep>();
   const turn = {
     name: "Turn the board",
@@ -795,28 +807,45 @@ function PhoneBoard({
         </GameBoard>
       </section>
       <ShowOnBoard value={setPreview}>
-        {/* Hidden, a running analysis goes on. A search needs the room on a small screen. */}
+        {/* Hidden, a running analysis goes on. A search needs the room on a small screen, so the
+            row of the engine leaves out its lines then. */}
         {EngineFace && (
-          <div className={engine} hidden={below !== "Notation"}>
-            <StartFaceTasks value={false}>
-              <EngineFace game={game} app={app} focused={false} />
-            </StartFaceTasks>
+          <div
+            className={engine}
+            hidden={inBrowser && below !== "Notation"}
+            data-book={below === "Opening book" || undefined}
+          >
+            <BesideEngine
+              value={
+                inBrowser ? undefined : (
+                  <IconButton
+                    name="Opening book"
+                    icon={BookOpen}
+                    pressed={below === "Opening book"}
+                    onClick={() =>
+                      showBelow(
+                        below === "Opening book" ? "Notation" : "Opening book",
+                      )
+                    }
+                  />
+                )
+              }
+            >
+              <StartFaceTasks value={false}>
+                <EngineFace game={game} app={app} focused={false} />
+              </StartFaceTasks>
+            </BesideEngine>
           </div>
         )}
       </ShowOnBoard>
-      {choices.length > 1 && (
+      {inBrowser && choices.length > 1 && (
         <fieldset className={choice} aria-label="Below the board">
           {choices.map((name) => (
             <button
               key={name}
               type="button"
               aria-pressed={below === name}
-              onClick={() => {
-                setBelow(name);
-                if (name === "Position search") void load();
-                if (name === "Cloud" && cloud?.connection?.type !== "Connected")
-                  void cloud?.connect();
-              }}
+              onClick={() => showBelow(name)}
             >
               {name}
             </button>
@@ -838,7 +867,7 @@ function PhoneBoard({
             }
           />
         )}
-        {below === "Position search" && (
+        {below === "Opening book" && (
           <PositionSearch
             game={game}
             databases={databases}

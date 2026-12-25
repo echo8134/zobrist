@@ -1,6 +1,6 @@
 //! Arrows and colored squares in PGN comments.
 
-use shakmaty::Square;
+use crate::rules::Square;
 
 use crate::comment::without_commands;
 
@@ -117,7 +117,7 @@ impl Shapes {
                 for square in parse_entries(entries, |color, coordinates| {
                     Some(ColoredSquare {
                         color,
-                        square: Square::from_ascii(coordinates).ok()?,
+                        square: coordinates.parse().ok()?,
                     })
                 })? {
                     self.add_square(square);
@@ -126,11 +126,7 @@ impl Shapes {
             "cal" => {
                 for arrow in parse_entries(entries, |color, coordinates| {
                     let (start, end) = coordinates.split_at_checked(2)?;
-                    Arrow::new(
-                        color,
-                        Square::from_ascii(start).ok()?,
-                        Square::from_ascii(end).ok()?,
-                    )
+                    Arrow::new(color, start.parse().ok()?, end.parse().ok()?)
                 })? {
                     self.add_arrow(arrow);
                 }
@@ -141,12 +137,13 @@ impl Shapes {
     }
 }
 
-fn parse_entries<T>(entries: &str, parse: impl Fn(Color, &[u8]) -> Option<T>) -> Option<Vec<T>> {
+fn parse_entries<T>(entries: &str, parse: impl Fn(Color, &str) -> Option<T>) -> Option<Vec<T>> {
     entries
         .split(',')
         .map(|entry| {
-            let (&letter, coordinates) = entry.as_bytes().split_first()?;
-            parse(Color::from_letter(letter)?, coordinates)
+            let mut letters = entry.chars();
+            let color = Color::from_letter(letters.next()?.try_into().ok()?)?;
+            parse(color, letters.as_str())
         })
         .collect()
 }
@@ -169,13 +166,13 @@ pub fn join(text: &str, shapes: &Shapes) -> String {
         shapes.squares(),
         |output, square| {
             output.push(square.color.letter());
-            square.square.append_to_string(output);
+            output.push_str(&square.square.to_string());
         },
     );
     append_command(&mut comment, "[%cal ", shapes.arrows(), |output, arrow| {
         output.push(arrow.color.letter());
-        arrow.start.append_to_string(output);
-        arrow.end.append_to_string(output);
+        output.push_str(&arrow.start.to_string());
+        output.push_str(&arrow.end.to_string());
     });
     comment
 }

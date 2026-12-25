@@ -75,10 +75,14 @@ def mac(file, picture):
 def windows(file, picture):
     folder = pathlib.Path(os.environ["LOCALAPPDATA"], NAME)
     program = folder / f"{PROGRAM}.exe"
-    # The installer recommends this step to a player who has an earlier version. With _? the
-    # uninstaller runs in place, so it has ended when the command returns.
+    # The installer recommends this step to a player who has an earlier version and runs the same
+    # command. With _? the uninstaller has ended when the command returns. In quotes, which a list
+    # of arguments adds around the space in the name, it goes on in the background instead and
+    # deletes or damages what the installer writes.
     if program.exists():
-        run(folder / "uninstall.exe", "/S", f"_?={folder}")
+        subprocess.run(f'"{folder / "uninstall.exe"}" /S _?={folder}', check=True)
+        if program.exists():
+            sys.exit(f"check-release: the uninstaller left {program}")
     run(file, "/S")
     app = subprocess.Popen([program])
     yield app

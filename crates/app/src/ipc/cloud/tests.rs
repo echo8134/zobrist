@@ -8,7 +8,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use shakmaty::{EnPassantMode, fen::Fen};
 
 use super::super::workos::ZobristAction;
 use super::super::{DesktopRequest, Request, SharedGames};
@@ -211,7 +210,7 @@ fn boards(games: &SharedGames) -> Vec<Value> {
             json!({
                 "game": game,
                 "revision": open.position.revision,
-                "fen": Fen::from_position(position, EnPassantMode::Always).to_string(),
+                "fen": position.written().to_string(),
             })
         })
         .collect()

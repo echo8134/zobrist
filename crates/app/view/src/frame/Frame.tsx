@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import {
   type PointerEvent,
+  use,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -40,6 +41,7 @@ import {
   LibraryRevision,
   type Notices,
   ReceivingBoards,
+  Site,
   TablebaseFilesRevision,
 } from "../component";
 import { components, type PageName } from "../components/list";
@@ -49,11 +51,18 @@ import type { MenuAction } from "../controls/Menu";
 import type { WrittenBoard } from "../generated/WrittenBoard";
 import { answersOnTheirWay, ask } from "../ipc";
 import { Assistant } from "./Assistant";
-import { addStep, FeedbackSteps, noSteps, visitOf } from "./FeedbackSteps";
+import {
+  addStep,
+  FeedbackSteps,
+  noSteps,
+  type Step,
+  visitOf,
+} from "./FeedbackSteps";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type FilesRequest, type Listed, PageArea } from "./PageArea";
 import { usePaneChanges } from "./PaneChanges";
+import { placeOf, QuickFeedback } from "./QuickFeedback";
 import { sidebarOpensAtStart } from "./SidebarSettings";
 import { SplitPicker } from "./SplitPicker";
 import { copyTiles, useTiles } from "./TileLayer";
@@ -246,7 +255,11 @@ export function Frame() {
     discard: () => void;
   }>();
   const [iconBarOpen, setIconBarOpen] = useState(sidebarOpensAtStart);
+  const site = use(Site);
   const [recording, setRecording] = useState(noSteps);
+  const [lastSteps, setLastSteps] = useState<readonly Step[]>([]);
+  // Absent until the first opening.
+  const [feedbackOpen, setFeedbackOpen] = useState<boolean>();
   // Absent until the first opening, so that the app reads no key before.
   const [assistantOpen, setAssistantOpen] = useState<boolean>();
   const [tour, setTour] = useState<"For a new player" | "From the menu">();
@@ -310,7 +323,10 @@ export function Frame() {
         if (!picker) visited.set(id, (visited.get(id) ?? new Set()).add(page));
       setShown(newest.current);
       const step = visitOf(next, before, newest.current);
-      if (step) setRecording(addStep(step));
+      if (step) {
+        setRecording(addStep(step));
+        setLastSteps((steps) => [...steps, step].slice(-5));
+      }
       session.changed(before, next);
     },
     [session, workspaces, visited],
@@ -486,10 +502,9 @@ export function Frame() {
     };
     const openSentGames = async () => {
       while ((await restoring.current) && !document.body.inert) {
-        const { link } = await ask({ type: "TakeGameLink" });
-        if (link === null) return;
+        const { answer } = await ask({ type: "OpenSentGame" });
+        if (answer === null) return;
         setProblem(undefined);
-        const { answer } = await ask({ type: "OpenGameLink", link });
         if (answer.type === "Refused") {
           setProblem(`Could not open the game from the link. ${answer.reason}`);
           continue;
@@ -916,6 +931,13 @@ export function Frame() {
             ? page
             : undefined
         }
+        // Only the page can stop a recording. The website brings a page that sends.
+        onFeedback={
+          recording.active || site
+            ? undefined
+            : () => setFeedbackOpen(!feedbackOpen)
+        }
+        feedbackOpen={!!feedbackOpen}
         assistantOpen={!!assistantOpen}
         onAssistant={() => setAssistantOpen(!assistantOpen)}
         onChoose={(chosen) => {
@@ -1107,6 +1129,23 @@ export function Frame() {
           </div>
         )}
       </div>
+      {feedbackOpen !== undefined && (
+        <QuickFeedback
+          open={feedbackOpen}
+          place={placeOf(shown)}
+          steps={lastSteps}
+          onClose={() => {
+            setFeedbackOpen(false);
+            document
+              .querySelector<HTMLElement>('nav [aria-label="Feedback"]')
+              ?.focus();
+          }}
+          onFullPage={() => {
+            setFeedbackOpen(false);
+            showPage("Feedback");
+          }}
+        />
+      )}
       {assistantOpen !== undefined && (
         <Assistant
           open={assistantOpen}
@@ -1120,7 +1159,7 @@ export function Frame() {
           onClose={() => {
             setAssistantOpen(false);
             document
-              .querySelector<HTMLElement>('nav [aria-haspopup="dialog"]')
+              .querySelector<HTMLElement>('nav [aria-label="Assistant"]')
               ?.focus();
           }}
         />

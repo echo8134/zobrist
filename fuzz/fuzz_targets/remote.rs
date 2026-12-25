@@ -6,8 +6,8 @@ use std::fmt::Debug;
 
 use libfuzzer_sys::fuzz_target;
 use serde::{Serialize, de::DeserializeOwned};
-use shakmaty::{CastlingMode, Chess, Position as _, fen::Fen, uci::UciMove};
 use zobrist_core::game::Move;
+use zobrist_core::rules::{CastlingRules, Coordinates, WrittenPosition};
 use zobrist_engine::LineCount;
 use zobrist_engine::remote::{Answer, Follow, Report, Request};
 use zobrist_fuzz::within_memory;
@@ -30,23 +30,27 @@ fn check(follow: &Follow) {
     let told = position.command.strip_prefix("position ");
     let told = told.expect("the engine is told a position");
     let (start, moves) = told.split_once(" moves ").unwrap_or((told, ""));
-    let mode = CastlingMode::from_chess960(position.chess960);
+    let rules = if position.chess960 {
+        CastlingRules::Chess960
+    } else {
+        CastlingRules::Standard
+    };
     let start = start.strip_prefix("fen ").map_or_else(
         || {
             assert_eq!(start, "startpos");
-            Fen::default()
+            WrittenPosition::start()
         },
         |fen| fen.parse().expect("a readable FEN"),
     );
-    let start: Chess = start.into_position(mode).expect("a legal start");
+    let start = start.check(rules, &[]).expect("a legal start");
     assert!(start.halfmoves() <= 150 && start.fullmoves().get() <= 5000);
 
     let mut reached = start.clone();
     let mut played = Vec::new();
     for coordinates in moves.split_ascii_whitespace() {
-        let coordinates: UciMove = coordinates.parse().expect("a readable move");
+        let coordinates: Coordinates = coordinates.parse().expect("a readable move");
         let chess_move = coordinates.to_move(&reached).expect("a legal move");
-        reached.play_unchecked(chess_move);
+        reached.play(chess_move);
         played.push(Move::Legal(chess_move));
     }
     assert_eq!(played.len(), follow.moves.len());

@@ -2,7 +2,6 @@
 //! so nothing is lost if this program stops.
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Square};
 use wasm_bindgen::prelude::wasm_bindgen;
 use zobrist_board::{
     EditableTag, EditorPicture, Evaluated, GameResult, MoveEdit, MoveSymbol, PastedGame,
@@ -12,6 +11,7 @@ use zobrist_board::{
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, MainLine};
 use zobrist_core::pgn;
+use zobrist_core::rules::{ChessPosition, Square};
 use zobrist_engine::Position;
 
 use crate::engine::json;
@@ -81,7 +81,7 @@ enum Asked {
     },
     SetStartPosition {
         #[serde(with = "start_position")]
-        fen: Option<Chess>,
+        fen: Option<ChessPosition>,
     },
     Undo,
     Redo,

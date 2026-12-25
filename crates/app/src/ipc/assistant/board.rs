@@ -3,9 +3,9 @@
 //! What `BoardOnScreen` holds leaves the computer. It names no file, no database and no folder.
 
 use serde::Serialize;
-use shakmaty::{EnPassantMode, Outcome, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::editor::AddNotesError;
+use zobrist_core::game::Outcome;
 use zobrist_core::pgn::{self, Entry};
 
 use crate::ipc::analysis::EngineLines;
@@ -50,7 +50,7 @@ impl BoardOnScreen {
                     .branch_off(Vec::new())
                     .ok()
                     .and_then(|line| pgn_text(&line).ok()),
-                position_as_fen: Fen::from_position(&position, EnPassantMode::Legal).to_string(),
+                position_as_fen: position.fen(),
                 opening: editor
                     .opening()
                     .map(|opening| format!("{} {}", opening.code, opening.name)),

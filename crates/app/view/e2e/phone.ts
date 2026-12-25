@@ -38,7 +38,10 @@ async function until<T>(
   read: () => Promise<T | undefined | false>,
 ): Promise<T> {
   let problem: unknown;
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  // Reading the screen of the system takes seconds. The whole check has ten minutes, and without
+  // this end it would stop before it can say what it waited for.
+  const end = Date.now() + 2 * 60_000;
+  for (let attempt = 0; attempt < 120 && Date.now() < end; attempt += 1) {
     try {
       const value = await read();
       if (value) return value;
@@ -208,15 +211,19 @@ async function open() {
     },
     /** Touches a field and types into it. */
     type: async (name: string, text: string) => {
-      const { x, y, width, height } = await until(`the field ${name}`, () =>
-        read<{ x: number; y: number; width: number; height: number }>(
-          `[...document.querySelectorAll("input")].find((input) =>
-            input.ariaLabel === ${JSON.stringify(name)} ||
-            input.labels[0]?.innerText.trim() === ${JSON.stringify(name)}
-          )?.getBoundingClientRect().toJSON()`,
-        ),
-      );
-      await touch(x + width / 2, y + height / 2);
+      const field = `[...document.querySelectorAll("input")].find((input) =>
+        input.ariaLabel === ${JSON.stringify(name)} ||
+        input.labels[0]?.innerText.trim() === ${JSON.stringify(name)}
+      )`;
+      // The focus can come long after the touch. Until then the text would go to another field.
+      await until(`the field ${name} with the focus`, async () => {
+        const place = await read<
+          { x: number; y: number; width: number; height: number } | undefined
+        >(`${field}?.getBoundingClientRect().toJSON()`);
+        if (!place) return false;
+        await touch(place.x + place.width / 2, place.y + place.height / 2);
+        return read<boolean>(`document.activeElement === ${field}`);
+      });
       await send("Input.insertText", { text });
     },
     play: async (from: string, to: string) => {
@@ -265,18 +272,30 @@ console.log("Played e2-e4. Refused e7-e4.");
 
 const depth = async () =>
   Number(/depth (\d+)/.exec(await page.text(engine))?.[1] ?? 0);
-await page.press("Start engine");
 assert.match(await page.text(engine), /Stockfish 19/);
+await page.press("Start engine");
 const first = await until("a depth", depth);
 const second = await until("a greater depth", async () => {
   const now = await depth();
   return now > first && now;
 });
+assert.match(await page.text(`${engine} h2`), /^[+\-#]?\d/);
+assert.doesNotMatch(await page.text(engine), /thread/);
 console.log(`Stockfish 19 went from depth ${first} to depth ${second}.`);
 photograph("2-engine");
 
 // There is room for one Stockfish, so its settings must not need a second one.
-await page.press("Settings for Stockfish 19");
+const menu = '[role="menu"]';
+await page.press("Engine tools");
+assert.match(await page.text(menu), /Increase number of lines/);
+assert.match(await page.text(menu), /Show Lichess line/);
+photograph("3-menu");
+// The first touch closes the menu and selects nothing, so no move follows.
+await page.play("a7", "a6");
+assert.equal(await page.count(menu), 0);
+assert.equal(await page.text(notation), before, "the touch closed the menu");
+await page.press("Engine tools");
+await page.pressText("Engine settings…");
 await until("the settings while the engine runs", async () =>
   /Threads/.test(await page.text("dialog[open]")),
 );
@@ -407,31 +426,33 @@ adb("shell", "input", "keyevent", "KEYCODE_BACK");
 await says("the list after the back key", list, /club 2/);
 await page.press("Back");
 
-const search = 'section[aria-label="Position search"]';
+const search = 'section[aria-label="Opening book"]';
 await page.press("New game");
 await says("the start position", notation, /Play a move/);
 await page.press("Start engine");
 await until("a depth before the search", depth);
-await page.pressText("Position search");
+await page.press("Opening book");
 await says("the moves of three games", search, /3 games with a next move/);
-photograph("10-search");
+const inBook = await depth();
+await until("a greater depth beside the book", async () => {
+  return (await depth()) > inBook;
+});
+assert.equal(await page.count(notation), 0);
+photograph("10-book");
 await page.pressText("d4");
 await until(
   "one game with d4",
   async () => (await page.count(`${search} li`)) === 1,
 );
-await page.pressText("Notation");
-await until(
-  "the engine that ran on",
-  async () => (await page.count('button[aria-label="Stop engine"]')) === 1,
-);
+await page.press("Opening book");
+await says("the move of the book in the notation", notation, /d4/);
 await page.press("Stop engine");
-await page.pressText("Position search");
+await page.press("Opening book");
 await page.pressText("Ada Example");
 await page.pressText("Open game");
 await says("the whole found game", notation, /d4.*d5.*c4/s);
 await page.play("a7", "a6");
-await page.pressText("Position search");
+await page.press("Opening book");
 await says("no games", search, /No game reaches this position/);
 photograph("11-none");
 
