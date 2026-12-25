@@ -253,7 +253,7 @@
 .panel {
   --accent: var(--analysis-accent);
   max-width: calc(1240px + 2 * var(--page-content-inset));
-  padding: 0 var(--page-content-inset) var(--page-content-gap);
+  padding: var(--page-content-gap) var(--page-content-inset);
 }
 .panel .localChoice {
   width: 100%;
@@ -311,14 +311,9 @@
   color: var(--file-line-color);
   font-size: var(--refused-save-size);
 }
-/* The first heading looks like the others. Its box is the first row of the page, so it stands
-   where the Files toolbar does and keeps the side padding of the panel inside. */
 .panel > :first-child > .heading,
 .panel > .heading:first-child {
-  min-height: var(--page-row-height);
   margin-top: 0;
-  margin-inline: calc(-1 * var(--page-content-inset));
-  padding: var(--page-row-padding) var(--page-content-inset);
 }
 .name h3 span {
   color: var(--file-line-color);
