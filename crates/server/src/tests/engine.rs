@@ -912,6 +912,54 @@ async fn a_start_that_fails_costs_nothing_and_others_hear_at_once_that_the_engin
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_silent_engine_costs_nothing_even_if_less_than_a_minute_is_left() {
+    let site = Site::new().await;
+    let bob = &site.preview.bob;
+    site.credit("bob", -3560).await;
+    let _silent = site.replace_program();
+    let start = Instant::now();
+    assert_eq!(site.begin(bob).await.1, ended("unavailable"));
+    assert_eq!(start.elapsed().as_secs(), 60);
+    sleep(Duration::from_secs(1)).await;
+    let hours = site.hours().await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 40);
+    assert_eq!(hours["usedSeconds"], 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_outlasts_the_time_left_still_counts() {
+    let site = Site::new().await;
+    let bob = &site.preview.bob;
+    site.credit("bob", -3560).await;
+    let slow = site.replace_program();
+    let mut player = site.redeem(&site.ticket(bob).await).await;
+    sleep(Duration::from_secs(50)).await;
+    let program = site.heard.clone().program();
+    tokio::spawn(async { axum::serve(slow, program).await });
+    let mut last = Value::Null;
+    while let Some(message) = player.next().await {
+        last = message;
+    }
+    assert_eq!(last, ended("hours"));
+    sleep(Duration::from_secs(1)).await;
+    let hours = site.hours().await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 0);
+    assert_eq!(hours["usedSeconds"], 50);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_start_waits_a_second_after_one_that_failed() {
+    let site = Site::new().await;
+    let bob = &site.preview.bob;
+    fs::remove_file(site.preview.directory.path().join("engine")).unwrap();
+    let start = Instant::now();
+    for seconds in 0..3 {
+        assert_eq!(site.begin(bob).await.1, ended("unavailable"));
+        assert_eq!(start.elapsed().as_secs(), seconds);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_player_who_breaks_off_a_start_pays_for_it() {
     let site = Site::new().await;
     let silent = site.replace_program();

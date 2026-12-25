@@ -6,6 +6,7 @@ mod program;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, interval_at, sleep_until, timeout};
-use zobrist_engine::remote::{Answer, Follow, Progress, Reason, Request};
+use zobrist_engine::remote::{Answer, Follow, Program, Progress, Reason, Request};
 
 use crate::accounts::Accounts;
 use crate::administration::authorize;
@@ -32,7 +33,7 @@ use crate::origin::single;
 use crate::storage::{Standing, Storage};
 use crate::{ApiError, User, no_store};
 use hours::{Book, Hours, Meter, WRITING};
-use program::Mouth;
+use program::{Ears, Mouth};
 
 /// The version of the messages. A page that is older than the server can so be refused.
 const PROTOCOL: &str = "zobrist-engine-1";
@@ -250,22 +251,35 @@ impl Remote {
             Ok(meter) => meter,
             Err(reason) => return Some(reason),
         };
+        let mut watch = pin!(self.watch(&account, sign_in));
+        // The start may outlast the time that is left, because only its end shows whether it counts.
+        let start = tokio::select! {
+            engine = program::call(&self.0.socket) => Ok(engine),
+            reason = &mut watch => Err(reason),
+            _ = &mut seat.replaced => Err(Reason::Replaced),
+        };
+        let engine = match start {
+            Ok(Some(engine)) => engine,
+            // Nothing that a player does can make a start fail, so nobody gets time for free here.
+            Ok(None) => {
+                meter.cancel();
+                return Some(Reason::Unavailable);
+            }
+            Err(reason) => {
+                meter.stop();
+                return Some(reason);
+            }
+        };
         let seconds = meter.seconds();
-        let mut failed_start = false;
         // The limits run beside the conversation and beside each other, so neither a player who
         // accepts nothing nor a slow disk can hold them up.
         let reason = tokio::select! {
             reason = meter.run() => Some(reason),
-            reason = self.watch(&account, sign_in) => Some(reason),
+            reason = &mut watch => Some(reason),
             _ = &mut seat.replaced => Some(Reason::Replaced),
-            reason = self.converse(socket, seconds, &mut failed_start) => reason,
+            reason = converse(socket, engine, seconds) => reason,
         };
-        // Nothing that a player does can make a start fail, so nobody gets time for free this way.
-        if failed_start {
-            meter.cancel();
-        } else {
-            meter.stop();
-        }
+        meter.stop();
         reason
     }
 
@@ -287,29 +301,23 @@ impl Remote {
             }
         }
     }
+}
 
-    async fn converse(
-        &self,
-        socket: &mut WebSocket,
-        seconds: u64,
-        failed_start: &mut bool,
-    ) -> Option<Reason> {
-        let start = Instant::now();
-        let Some((program, mut ears, mouth)) = program::call(&self.0.socket).await else {
-            *failed_start = true;
-            return Some(Reason::Unavailable);
-        };
-        let started = Answer::Started {
-            program,
-            seconds_left: seconds.saturating_sub(start.elapsed().as_secs()),
-        };
-        send(socket, &started).await?;
-        // Only the newest lines count, however slowly a player takes them.
-        let (newest, lines) = watch::channel(None);
-        tokio::select! {
-            () = ears.listen(&newest) => Some(Reason::Unavailable),
-            reason = talk(socket, mouth, lines) => reason,
-        }
+async fn converse(
+    socket: &mut WebSocket,
+    (program, mut ears, mouth): (Program, Ears, Mouth),
+    seconds_left: u64,
+) -> Option<Reason> {
+    let started = Answer::Started {
+        program,
+        seconds_left,
+    };
+    send(socket, &started).await?;
+    // Only the newest lines count, however slowly a player takes them.
+    let (newest, lines) = watch::channel(None);
+    tokio::select! {
+        () = ears.listen(&newest) => Some(Reason::Unavailable),
+        reason = talk(socket, mouth, lines) => reason,
     }
 }
 

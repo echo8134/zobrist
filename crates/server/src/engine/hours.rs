@@ -12,7 +12,7 @@ use tempfile::NamedTempFile;
 use time::OffsetDateTime;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{Duration, Instant, sleep_until, timeout, timeout_at};
+use tokio::time::{Duration, Instant, sleep, sleep_until, timeout, timeout_at};
 use zobrist_engine::remote::Reason;
 
 use super::TimeLeft;
@@ -26,6 +26,8 @@ const VERSION: u8 = 1;
 const PIECE: u64 = 60;
 /// How long the disk may take to write that down. The next piece is due this long before its use.
 pub(super) const WRITING: Duration = Duration::from_secs(10);
+/// How long the engine rests after a start that failed.
+const RECOVERY: Duration = Duration::from_secs(1);
 
 #[derive(Deserialize, Serialize)]
 struct Stored {
@@ -303,11 +305,12 @@ impl Meter {
         }
     }
 
-    /// What the account had left at the start.
+    /// What the account has left now.
     pub(super) fn seconds(&self) -> u64 {
         let left = self.hours.left(&self.account);
         self.taken
             .saturating_add(left.map_or(0, |balance| balance.seconds_left))
+            .saturating_sub(self.start.elapsed().as_secs())
     }
 
     /// When the time that was taken so far is over.
@@ -320,7 +323,10 @@ impl Meter {
         loop {
             let end = self.end();
             sleep_until(end - WRITING).await;
-            match timeout_at(end, self.extend()).await {
+            let now = Instant::now();
+            // The start of the engine may have outlasted the time. The disk gets its time even so.
+            let due = if end > now { end } else { now + WRITING };
+            match timeout_at(due, self.extend()).await {
                 Ok(Ok(())) => {}
                 Ok(Err(reason)) => {
                     sleep_until(end).await;
@@ -343,31 +349,36 @@ impl Meter {
         Ok(())
     }
 
-    /// Counts the time since the start. A second that has begun counts.
-    pub(super) fn stop(self) {
+    /// Counts the time since the start, without holding up the player for it. A second that has
+    /// begun counts.
+    pub(super) fn stop(mut self) {
         let time = self.start.elapsed();
-        self.settle(time);
+        tokio::spawn(async move { self.settle(time).await });
     }
 
-    /// Counts nothing, because the engine never began to work.
-    pub(super) fn cancel(self) {
-        self.settle(Duration::ZERO);
-    }
-
-    /// Writes down the time that counts, without holding up the player for it.
-    fn settle(mut self, time: Duration) {
+    /// Counts nothing, because the engine never began to work. The next analysis waits a moment.
+    pub(super) fn cancel(mut self) {
         tokio::spawn(async move {
-            if self.next.is_some() {
-                self.extend().await.ok();
-            }
-            let begun = u64::try_from(time.as_millis().div_ceil(1000)).unwrap_or(u64::MAX);
-            // The analysis ends a moment after its time is over, and that moment is free.
-            let used = time.as_secs().max(begun.min(self.taken));
-            if used != self.taken {
-                // If this fails, the account loses little more than a minute.
-                let settle = move || self.hours.settle(&self.account, self.taken, used);
-                drop(spawn_blocking(settle).await);
-            }
+            self.settle(Duration::ZERO).await;
+            sleep(RECOVERY).await;
+            drop(self);
         });
+    }
+
+    /// Writes down the time that counts.
+    async fn settle(&mut self, time: Duration) {
+        if self.next.is_some() {
+            self.extend().await.ok();
+        }
+        let taken = self.taken;
+        let begun = u64::try_from(time.as_millis().div_ceil(1000)).unwrap_or(u64::MAX);
+        // The analysis ends a moment after its time is over, and that moment is free.
+        let used = time.as_secs().max(begun.min(taken));
+        if used != taken {
+            let (hours, account) = (self.hours.clone(), self.account.clone());
+            // If this fails, the account loses little more than a minute.
+            let settle = move || hours.settle(&account, taken, used);
+            drop(spawn_blocking(settle).await);
+        }
     }
 }
