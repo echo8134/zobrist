@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { searchText } from "../controls/searchText";
 import { Accounts } from "./Accounts";
-import { type Client, type Feedback, message } from "./api";
+import { type Client, type Destination, type Feedback, message } from "./api";
 
-const parts = ["Accounts", "Feedback"] as const;
+const parts = ["Accounts", "Feedback", "Email"] as const;
 
 /** Everything that only administrators see. The server refuses these requests to anyone else. */
 export function Administration({ api }: { api: Client }) {
@@ -25,6 +25,7 @@ export function Administration({ api }: { api: Client }) {
       </nav>
       {part === "Accounts" && <Accounts api={api} />}
       {part === "Feedback" && <Inbox api={api} />}
+      {part === "Email" && <Emails api={api} />}
     </>
   );
 }
@@ -176,6 +177,7 @@ export function FeedbackList({
               <time dateTime={new Date(item.time * 1000).toISOString()}>
                 {clock.format(item.time * 1000)}
               </time>
+              {item.notEmailed && <span className="missing">Not emailed</span>}
             </div>
             <p>{item.text}</p>
             <button
@@ -190,5 +192,135 @@ export function FeedbackList({
         ))}
       </ul>
     </>
+  );
+}
+
+function Emails({ api }: { api: Client }) {
+  const [destination, setDestination] = useState<Destination>();
+  const [changes, setChanges] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    api
+      .destination(request.signal)
+      .then(setDestination)
+      .catch((error) => {
+        if (!request.signal.aborted) setError(message(error));
+      });
+    return () => request.abort();
+  }, [api]);
+
+  async function change(answer: Promise<Destination>) {
+    setBusy(true);
+    setError("");
+    try {
+      setDestination(await answer);
+      setChanges((changes) => changes + 1);
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+      {destination === undefined && !error && (
+        <p className="notice" role="status">
+          Loading email settings…
+        </p>
+      )}
+      {destination !== undefined && (
+        <EmailSettings
+          // Each change starts a new form, which no longer holds the key.
+          key={changes}
+          destination={destination}
+          busy={busy}
+          start={(to, key) => void change(api.sendEmails(to, key))}
+          stop={() => void change(api.stopEmails())}
+        />
+      )}
+    </>
+  );
+}
+
+export function EmailSettings({
+  destination,
+  busy,
+  start,
+  stop,
+}: {
+  destination: Destination;
+  busy: boolean;
+  start: (to: string, key: string) => void;
+  stop: () => void;
+}) {
+  return (
+    <form
+      className="feedback"
+      autoComplete="off"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const entered = new FormData(form);
+        start(
+          String(entered.get("to")).trim(),
+          String(entered.get("key")).trim(),
+        );
+      }}
+    >
+      <p role="status">
+        {destination
+          ? `Each new feedback is emailed to ${destination.to}.`
+          : "Feedback is not emailed. You find it only on this page."}
+      </p>
+      <label>
+        Email address
+        <input
+          name="to"
+          type="email"
+          required
+          defaultValue={destination?.to}
+          disabled={busy}
+        />
+      </label>
+      <label>
+        Key from Resend
+        <input
+          name="key"
+          type="password"
+          autoComplete="off"
+          required
+          disabled={busy}
+        />
+      </label>
+      <p>
+        Create the key in Resend with the permission "Sending access". Resend
+        must have verified the domain of the address. Zobrist first sends a test
+        email and keeps the key only if that works. It never shows the key
+        again.
+      </p>
+      <div className="choices">
+        <button type="submit" className="primary" disabled={busy}>
+          {busy ? "Working…" : destination ? "Change" : "Turn on"}
+        </button>
+        {destination && (
+          <button
+            type="button"
+            className="actionButton"
+            disabled={busy}
+            onClick={stop}
+          >
+            Turn off
+          </button>
+        )}
+      </div>
+    </form>
   );
 }

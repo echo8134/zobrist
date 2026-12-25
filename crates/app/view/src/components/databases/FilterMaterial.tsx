@@ -1,23 +1,9 @@
+import { anyPieces } from "../../controls/gameQuery";
 import type { MaterialFilters } from "../../generated/MaterialFilters";
 import type { PieceCounts } from "../../generated/PieceCounts";
 import styles from "./FilterGames.module.css";
 
 const { choices, wide, counts, centred, option } = styles;
-
-const anyPieces: PieceCounts = {
-  queens: "",
-  rooks: "",
-  bishops: "",
-  knights: "",
-  pawns: "",
-};
-export const noMaterial: MaterialFilters = {
-  white: anyPieces,
-  black: anyPieces,
-  bishops: "Any",
-  reversed: false,
-  moves: null,
-};
 
 const pieces = [
   ["queens", "Queens", "Q"],

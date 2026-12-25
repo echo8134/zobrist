@@ -1,6 +1,5 @@
 import { ArrowLeft, ChevronRight, FolderOpen, Link2, X } from "lucide-react";
 import {
-  type ReactNode,
   Suspense,
   use,
   useActionState,
@@ -32,6 +31,7 @@ import { ImportPage } from "./ImportPage";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
+import { SettingsCategories } from "./SettingsCategories";
 import { SidebarSettings } from "./SidebarSettings";
 import { TablebaseSettings } from "./TablebaseSettings";
 import { ThemeSettings } from "./Theme";
@@ -42,8 +42,6 @@ const {
   back,
   heading,
   versionLine,
-  settings,
-  categoryList,
   about,
   gameLink,
   pasteForm,
@@ -63,17 +61,6 @@ function VersionLine() {
   return <p className={versionLine}>zobrist {use(version).version}</p>;
 }
 
-const categories = [
-  "Board appearance",
-  "Theme",
-  "Sidebar",
-  "Keyboard shortcuts",
-  "Local library",
-  "Endgame tablebases",
-  "About",
-] as const;
-type Category = (typeof categories)[number];
-
 function Settings({
   onAccountChange,
   onTablebaseFilesChange,
@@ -81,8 +68,7 @@ function Settings({
   onAccountChange: () => void;
   onTablebaseFilesChange: () => void;
 }) {
-  const [selected, select] = useState<Category>("Board appearance");
-  const controls: Record<Category, ReactNode> = {
+  const controls = {
     "Board appearance": <BoardSettingsForm />,
     Theme: <ThemeSettings />,
     Sidebar: <SidebarSettings />,
@@ -101,29 +87,7 @@ function Settings({
     ),
   };
 
-  return (
-    <div className={settings}>
-      <ul className={categoryList} aria-label="Categories">
-        {categories.map((category) => (
-          <li key={category}>
-            <button
-              type="button"
-              aria-current={category === selected ? "true" : undefined}
-              onClick={() => select(category)}
-            >
-              {category}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {/* A hidden form stays mounted, so its draft and its running request outlast the visit. */}
-      {categories.map((category) => (
-        <div key={category} hidden={category !== selected}>
-          {controls[category]}
-        </div>
-      ))}
-    </div>
-  );
+  return <SettingsCategories controls={controls} />;
 }
 
 /** A component with a page, and the handle that the frame made for it. */
@@ -671,13 +635,6 @@ export function PageArea({
         />
       ) : page === "Feedback" ? (
         <Feedback version={version} />
-      ) : page === "Assistant" ? (
-        <div className={overview}>
-          <p className={empty}>
-            Assistant is coming later. To write feedback, choose Feedback just
-            above it in the sidebar.
-          </p>
-        </div>
       ) : repertoire && shown ? (
         <shown.component.page.view
           app={{
