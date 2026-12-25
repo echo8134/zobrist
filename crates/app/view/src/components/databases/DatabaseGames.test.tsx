@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { basicColumns, GameRows, selectGames } from "../../controls/GameRows";
+import { firstPage } from "../../controls/gameQuery";
 import type { GameRow } from "../../generated/GameRow";
 import { ask } from "../../ipc";
-import { DatabaseGames, firstPage } from "./DatabaseGames";
+import { DatabaseGames } from "./DatabaseGames";
 import { activeFilters } from "./FilterGames";
 import { withoutNames } from "./PreparePlayer";
 

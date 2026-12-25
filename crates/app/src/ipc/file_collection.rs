@@ -298,6 +298,23 @@ impl FileCollection {
     }
 }
 
+/// What the Assistant learns about an entry of Files that is no database.
+#[derive(Serialize)]
+pub(super) struct FileSetup {
+    kind: EntryKind,
+    name: String,
+}
+
+pub(super) fn setup(directory: &Path) -> io::Result<Vec<FileSetup>> {
+    match FileCollection::load(directory, false) {
+        FileCollection::Ready { entries } => Ok(entries
+            .into_iter()
+            .map(|CollectionEntry { kind, name, .. }| FileSetup { kind, name })
+            .collect()),
+        FileCollection::Unavailable { message, .. } => Err(io::Error::other(message)),
+    }
+}
+
 impl CollectionEntry {
     fn new(kind: EntryKind, path: PathBuf) -> io::Result<Self> {
         if !path.is_absolute() {
@@ -632,13 +649,18 @@ fn pick_conversion(
     picker_path(dialog.blocking_save_file())
 }
 
-/// The file name for a database that the player named. It is not taken in the folder.
-pub(super) fn new_database_name(folder: Option<&Path>, name: &str) -> String {
+/// The name with a dash for each character that no file name can hold everywhere.
+pub(super) fn allowed_name(name: &str) -> String {
     // Windows refuses these characters, and a slash would lead into another folder.
-    let name = name.replace(": ", " - ").replace(
+    name.replace(
         |letter: char| letter.is_control() || r#"<>:"/\|?*"#.contains(letter),
         "-",
-    );
+    )
+}
+
+/// The file name for a database that the player named. It is not taken in the folder.
+pub(super) fn new_database_name(folder: Option<&Path>, name: &str) -> String {
+    let name = allowed_name(&name.replace(": ", " - "));
     // Most systems refuse a file name of more than 255 bytes, which 100 emoji exceed.
     let name = name[..name.floor_char_boundary(200)].trim();
     let taken = |name: &str| folder.is_some_and(|folder| folder.join(name).exists());
@@ -651,6 +673,18 @@ pub(super) fn new_database_name(folder: Option<&Path>, name: &str) -> String {
     suggestion
 }
 
+/// The path of a new database in the library of a phone, named after its source if it has one.
+fn new_phone_database(folder: &Path, source: Option<&Path>, name: Option<&str>) -> PathBuf {
+    let stem = |file: &Path| file.file_stem().map(PathBuf::from);
+    let source = source.and_then(stem).map(|name| {
+        // The name of a compressed PGN has two endings.
+        let inner = is_pgn(&name).then(|| stem(&name)).flatten();
+        inner.unwrap_or(name).to_string_lossy().into_owned()
+    });
+    let name = source.as_deref().or(name).unwrap_or("Database");
+    folder.join(new_database_name(Some(folder), name))
+}
+
 fn pick_new_database(
     window: &Window,
     source: Option<&Path>,
@@ -661,6 +695,13 @@ fn pick_new_database(
         .path()
         .app_local_data_dir()
         .map_err(io::Error::other)?;
+    // A phone has no dialog that gives a path.
+    if cfg!(mobile) {
+        let folder = LibraryFolder::Databases
+            .destination(&directory)
+            .ok_or_else(|| io::Error::other("Could not create the folder for databases."))?;
+        return Ok(Some(new_phone_database(&folder, source, name)));
+    }
     if let Some(source) = source {
         return pick_conversion(window, &directory, source);
     }
@@ -722,21 +763,30 @@ impl PickerChoice {
 }
 
 fn pick_database_source(window: &Window) -> io::Result<Option<PathBuf>> {
-    let path = picker_path(
-        file_dialog(window)
-            .add_filter("PGN files", &["pgn", "zip", "zst"])
-            .blocking_pick_file(),
-    )?;
-    if path
-        .as_deref()
-        .is_some_and(|file| !is_database_source(file))
-    {
-        return Err(io::Error::new(
-            ErrorKind::InvalidInput,
-            "Choose a .pgn, .zip or .pgn.zst file.",
-        ));
+    let dialog = file_dialog(window);
+    // Android often does not know the type of a PGN and would not let the player choose it.
+    #[cfg(desktop)]
+    let dialog = dialog.add_filter("PGN files", &["pgn", "zip", "zst"]);
+    let selected = dialog.blocking_pick_file();
+    #[cfg(target_os = "android")]
+    if let Some(FilePath::Url(address)) = &selected {
+        return super::picked_files::copy(window, address).map(Some);
+    }
+    let path = picker_path(selected)?;
+    if let Some(file) = &path {
+        check_database_source(file)?;
     }
     Ok(path)
+}
+
+pub(super) fn check_database_source(file: &Path) -> io::Result<()> {
+    if is_database_source(file) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        ErrorKind::InvalidInput,
+        "Choose a .pgn, .zip or .pgn.zst file.",
+    ))
 }
 
 fn collection_file(selected: Option<tauri_plugin_dialog::FilePath>) -> io::Result<Response> {
@@ -788,7 +838,7 @@ pub(super) fn is_chess_base(file: &Path) -> bool {
     extension.eq_ignore_ascii_case("cbh") || extension.eq_ignore_ascii_case("2cbh")
 }
 
-pub(super) fn is_database_source(file: &Path) -> bool {
+fn is_database_source(file: &Path) -> bool {
     matches!(
         collection_kind(file),
         Some(CollectionFileKind::Pgn | CollectionFileKind::Zip | CollectionFileKind::Zstandard)
@@ -1132,6 +1182,30 @@ mod tests {
                 name: Some(name)
             } if name == "Lines backup 2026-12-24"
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_phone_names_a_database_after_its_pgn_and_keeps_it_in_the_library() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let folder = folder.path();
+        let named = |source: &str| new_phone_database(folder, Some(Path::new(source)), None);
+        assert_eq!(named("/cache/Club.pgn"), folder.join("Club.zobrist"));
+        fs::write(folder.join("Club.zobrist"), "")?;
+        assert_eq!(named("/cache/Club.pgn"), folder.join("Club 2.zobrist"));
+        assert_eq!(named("/cache/Lines.PGN.zst"), folder.join("Lines.zobrist"));
+        assert_eq!(
+            named("/cache/Round 1.2.zip"),
+            folder.join("Round 1.2.zobrist")
+        );
+        assert_eq!(
+            new_phone_database(folder, None, Some("../My games")),
+            folder.join("..-My games.zobrist")
+        );
+        assert_eq!(
+            new_phone_database(folder, None, None),
+            folder.join("Database.zobrist")
+        );
         Ok(())
     }
 

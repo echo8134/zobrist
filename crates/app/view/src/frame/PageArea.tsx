@@ -1,6 +1,5 @@
 import { ArrowLeft, ChevronRight, FolderOpen, Link2, X } from "lucide-react";
 import {
-  type ReactNode,
   Suspense,
   use,
   useActionState,
@@ -28,9 +27,11 @@ import { IconButton } from "../controls/IconButton";
 import { ask } from "../ipc";
 import { Feedback } from "./Feedback";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
+import { ImportPage } from "./ImportPage";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
+import { SettingsCategories } from "./SettingsCategories";
 import { SidebarSettings } from "./SidebarSettings";
 import { TablebaseSettings } from "./TablebaseSettings";
 import { ThemeSettings } from "./Theme";
@@ -41,8 +42,6 @@ const {
   back,
   heading,
   versionLine,
-  settings,
-  categoryList,
   about,
   gameLink,
   pasteForm,
@@ -62,17 +61,6 @@ function VersionLine() {
   return <p className={versionLine}>zobrist {use(version).version}</p>;
 }
 
-const categories = [
-  "Board appearance",
-  "Theme",
-  "Sidebar",
-  "Keyboard shortcuts",
-  "Local library",
-  "Endgame tablebases",
-  "About",
-] as const;
-type Category = (typeof categories)[number];
-
 function Settings({
   onAccountChange,
   onTablebaseFilesChange,
@@ -80,8 +68,7 @@ function Settings({
   onAccountChange: () => void;
   onTablebaseFilesChange: () => void;
 }) {
-  const [selected, select] = useState<Category>("Board appearance");
-  const controls: Record<Category, ReactNode> = {
+  const controls = {
     "Board appearance": <BoardSettingsForm />,
     Theme: <ThemeSettings />,
     Sidebar: <SidebarSettings />,
@@ -100,29 +87,7 @@ function Settings({
     ),
   };
 
-  return (
-    <div className={settings}>
-      <ul className={categoryList} aria-label="Categories">
-        {categories.map((category) => (
-          <li key={category}>
-            <button
-              type="button"
-              aria-current={category === selected ? "true" : undefined}
-              onClick={() => select(category)}
-            >
-              {category}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {/* A hidden form stays mounted, so its draft and its running request outlast the visit. */}
-      {categories.map((category) => (
-        <div key={category} hidden={category !== selected}>
-          {controls[category]}
-        </div>
-      ))}
-    </div>
-  );
+  return <SettingsCategories controls={controls} />;
 }
 
 /** A component with a page, and the handle that the frame made for it. */
@@ -281,6 +246,7 @@ function FilesOverview({
   active: boolean;
 }) {
   const [current, show] = useState<Panel>();
+  const [importing, setImporting] = useState(false);
   const databases = pages.find(
     ({ component }) => component.name === "Databases",
   );
@@ -310,9 +276,14 @@ function FilesOverview({
                   pgn={pgn}
                   show={show}
                   setup={setup}
+                  importing={importing}
+                  setImporting={setImporting}
                 />
               )}
-              <div className={overview}>
+              {importing && !database.picker && (
+                <ImportPage pages={pages} active={active} />
+              )}
+              <div className={overview} hidden={importing && !database.picker}>
                 {database.picker}
                 <div hidden={!!database.picker}>
                   {current && (
@@ -355,15 +326,11 @@ function FilesOverview({
                     change={change}
                     board={lastBoard}
                     pages={pages}
-                    active={active && !database.picker}
+                    active={active && !importing && !database.picker}
                   />
                   {database.content}
-                  <div className={groups}>
-                    {pgn.content}
-                    {database.online}
-                  </div>
+                  <div className={groups}>{pgn.content}</div>
                   {!database.count &&
-                    !database.online &&
                     !pgn.count &&
                     !pgn.busy &&
                     database.ready &&

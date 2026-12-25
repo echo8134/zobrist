@@ -18,7 +18,7 @@ import type { TrainingQuery } from "./TrainingQuery";
 /**
  * An operation on the local database catalog.
  */
-export type DatabaseRequest = { "type": "LibraryCards" } | { "type": "SaveCollectionCard", 
+export type DatabaseRequest = { "type": "LibraryCards" } | { "type": "ListCitations" } | { "type": "SaveCollectionCard", 
 /**
  * A registered source.
  */

@@ -1,5 +1,6 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { BoardSettingsForm } from "../board/BoardSettings";
 import { CloudButton } from "../controls/CloudCatalog";
 import { ThemeSettings } from "../frame/Theme";
 import { Analyses, type Editor } from "./Analyses";
@@ -69,6 +70,7 @@ type Part = ReactElement<{
   name?: string;
   label?: string;
   title?: string;
+  href?: string;
   value?: string;
   checked?: boolean;
   disabled?: boolean;
@@ -85,6 +87,7 @@ type Part = ReactElement<{
   edit?: (intent: object) => void;
   focused?: boolean;
   panel?: { content: ReactNode };
+  controls?: Record<string, ReactNode>;
   active?: boolean;
   split?: Parameters<typeof CloudButton>[0]["split"];
   "aria-label"?: string;
@@ -593,7 +596,21 @@ test("User holds the account controls and Settings the themes of the desktop app
   await press("User");
   expect(signOut()).not.toHaveLength(0);
   await press("Settings");
-  expect(parts(page).map(({ type }) => type)).toContain(ThemeSettings);
+  const controls =
+    parts(page).find(({ props }) => props.controls)?.props.controls ?? {};
+  expect(Object.keys(controls)).toEqual(["Board appearance", "Theme"]);
+  const board = parts(controls["Board appearance"]);
+  expect(board).toContainEqual(<BoardSettingsForm moveHints={false} />);
+  expect(controls["Theme"]).toEqual(<ThemeSettings />);
+  const licenses = board.filter(({ type }) => type === "a");
+  expect(licenses.map(({ props }) => [props.children, props.href])).toEqual([
+    ["Cburnett", "/pieces/cburnett/LICENSE.txt"],
+    ["Merida", "/pieces/merida/LICENSE.txt"],
+    ["MPChess", "/pieces/mpchess/LICENSE.txt"],
+    ["Chessnut", "/pieces/chessnut/LICENSE.txt"],
+    ["Studio", "/pieces/studio/LICENSE.txt"],
+    ["Firi", "/pieces/firi/LICENSE.txt"],
+  ]);
 });
 
 test("Databases and the View menu still reach the saved analyses", async () => {

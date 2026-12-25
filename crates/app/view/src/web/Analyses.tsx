@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  Fragment,
   type ReactNode,
   useCallback,
   useEffect,
@@ -25,6 +26,7 @@ import {
 } from "react";
 import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
 import menuStyles from "../board/BoardMenus.module.css";
+import { BoardSettingsForm, pieceSets } from "../board/BoardSettings";
 import type { GameEdit } from "../component";
 import {
   CloudButton,
@@ -37,6 +39,7 @@ import { Menu } from "../controls/Menu";
 import { searchText } from "../controls/searchText";
 import { ToolbarButton } from "../controls/ToolbarButton";
 import iconBarStyles from "../frame/IconBar.module.css";
+import { SettingsCategories } from "../frame/SettingsCategories";
 import { ThemeSettings } from "../frame/Theme";
 import tabs from "../frame/TopBar.module.css";
 import type { GamePicture } from "../generated/GamePicture";
@@ -912,8 +915,32 @@ export function Analyses({
           {page === "Feedback" && feedback}
           {page === "User" && <div className="account">{account}</div>}
           {page === "Settings" && (
-            <div className="desktop settings">
-              <ThemeSettings />
+            <div className="desktop">
+              <SettingsCategories
+                controls={{
+                  "Board appearance": (
+                    <>
+                      <BoardSettingsForm moveHints={false} />
+                      <p>
+                        Authors and licenses of the pieces:
+                        {pieceSets.map(([set, name]) => (
+                          <Fragment key={set}>
+                            {" "}
+                            <a
+                              href={`/pieces/${set}/LICENSE.txt`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {name}
+                            </a>
+                          </Fragment>
+                        ))}
+                      </p>
+                    </>
+                  ),
+                  Theme: <ThemeSettings />,
+                }}
+              />
             </div>
           )}
         </section>

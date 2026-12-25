@@ -2,7 +2,8 @@
 // Usage: node e2e/phone.ts APK FOLDER. The folder takes the screenshots.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -53,6 +54,51 @@ async function until<T>(
   ]);
   console.error(`The page says:\n${text}`);
   throw new Error(`Waited in vain: ${what}`, { cause: problem });
+}
+
+/** Taps a text or a described control outside the page of the app, if the screen shows it. */
+function tapOutside(label: string) {
+  adb("shell", "uiautomator", "dump", "/sdcard/screen.xml");
+  const screen = adb("shell", "cat", "/sdcard/screen.xml");
+  for (const [node] of screen.matchAll(/<node [^>]*>/g)) {
+    if (!node.includes(`text="${label}"`) && !node.includes(`desc="${label}"`))
+      continue;
+    const edges = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node);
+    if (!edges) continue;
+    const [left = 0, top = 0, right = 0, bottom = 0] = edges
+      .slice(1)
+      .map(Number);
+    const middle = [(left + right) / 2, (top + bottom) / 2];
+    adb("shell", "input", "tap", ...middle.map((at) => `${Math.round(at)}`));
+    return true;
+  }
+  return false;
+}
+
+/** Chooses a file of the folder Downloads in the picker of the system. */
+async function choose(file: string) {
+  await until(`${file} in the picker`, async () => {
+    if (tapOutside(file)) return true;
+    // The picker starts with recent files, which do not hold every new one.
+    if (!tapOutside("Downloads")) tapOutside("Show roots");
+    return false;
+  });
+}
+
+/** The part of the system or of an app that has the screen. */
+const front = () =>
+  adb("shell", "dumpsys activity activities | grep -i resumedactivity");
+
+/** Leaves the picker of the system without a choice. */
+async function closePicker() {
+  const open = () => /documentsui/i.test(front());
+  await until("the picker", async () => open());
+  await until("the app after the picker", async () => {
+    // The first press can close no more than the keyboard.
+    if (open()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    else return true;
+    return false;
+  });
 }
 
 /** Opens the app and connects to its page through the developer tools of the WebView. */
@@ -140,6 +186,27 @@ async function open() {
     press: async (name: string) => {
       const { x, y, width, height } = await box(`button[aria-label="${name}"]`);
       await touch(x + width / 2, y + height / 2);
+    },
+    /** Touches the button with this text in its first line, or else the first that holds it. */
+    pressText: async (text: string) => {
+      const { x, y } = await until(`${text} on the page`, () =>
+        read<{ x: number; y: number } | undefined>(`(() => {
+          const text = ${JSON.stringify(text)};
+          const buttons = [...document.querySelectorAll("button:enabled")];
+          const found =
+            buttons.find(({ innerText }) => innerText.trim().split("\\n")[0].trim() === text) ??
+            buttons.find(({ innerText }) => innerText.includes(text));
+          const box = found?.getBoundingClientRect();
+          return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        })()`),
+      );
+      await touch(x, y);
+    },
+    /** Touches a field and types into it. */
+    type: async (name: string, text: string) => {
+      const { x, y, width, height } = await box(`input[aria-label="${name}"]`);
+      await touch(x + width / 2, y + height / 2);
+      await send("Input.insertText", { text });
     },
     play: async (from: string, to: string) => {
       const { x, y, width } = await box("cg-board");
@@ -236,5 +303,108 @@ await until("the game after a restart", async () =>
 );
 assert.equal(await page.count('[role="alert"]'), 0);
 photograph("5-restarted");
-page.close();
 console.log("The game was there after a restart.");
+
+const files = mkdtempSync(join(tmpdir(), "zobrist-phone-"));
+const club = `[Event "Club"]
+[White "Ada Example"]
+[Black "Ben Sample"]
+[Result "1-0"]
+
+1. d4 d5 2. c4 1-0
+
+[Event "Club"]
+[White "Cleo Test"]
+[Black "Ada Example"]
+[Result "0-1"]
+
+1. c4 e5 0-1
+
+[Event "Club"]
+[White "Ben Sample"]
+[Black "Cleo Test"]
+[Result "*"]
+
+1. Nf3 *
+`;
+for (const [name, text] of [
+  ["club.pgn", club],
+  ["notes.txt", "This is no game."],
+] as const) {
+  writeFileSync(join(files, name), text);
+  adb("push", join(files, name), `/sdcard/Download/${name}`);
+}
+for (const round of ["round1.pgn", "round2.pgn"])
+  writeFileSync(join(files, round), `[Event "${round}"]\n\n1. b3 *\n`);
+execFileSync("zip", ["league.zip", "round1.pgn", "round2.pgn"], { cwd: files });
+adb("push", join(files, "league.zip"), "/sdcard/Download/league.zip");
+const list = 'section[aria-label="Databases"]';
+const found = 'section[aria-label="club"]';
+const says = (what: string, selector: string, text: RegExp) =>
+  until(what, async () => text.test(await page.text(selector)));
+
+await page.press("Databases");
+await says("the empty list", list, /There are no databases yet/);
+photograph("6-no-databases");
+await page.press("Import PGN");
+await choose("notes.txt");
+await says("the refusal", list, /Choose a \.pgn, \.zip or \.pgn\.zst file/);
+await page.press("Import PGN");
+await closePicker();
+await until("the list after the closed picker", async () =>
+  page.count('button[aria-label="Import PGN"]:enabled'),
+);
+assert.equal(await page.count('[role="alert"]'), 0);
+for (const name of ["club", "club 2"]) {
+  await page.press("Import PGN");
+  await choose("club.pgn");
+  await says("an import", list, new RegExp(`Imported 3 games into ${name}\\.`));
+}
+await page.press("Import PGN");
+await choose("league.zip");
+await page.pressText("round2.pgn");
+await says("a PGN of the ZIP", list, /Imported 1 game into league\./);
+photograph("7-imported");
+await page.pressText("club");
+await says("three games", found, /Ada.*Cleo.*Ben/s);
+await page.type("Find a player", "Ada");
+await until(
+  "the two games of Ada",
+  async () => (await page.count(`${found} li`)) === 2,
+);
+photograph("8-games");
+await page.pressText("Cleo Test");
+// The game of the first part has moves, so the app asks before it deletes them.
+await page.pressText("Open game");
+await says("the game on the board", notation, /c4.*e5/s);
+assert.equal(await page.count(list), 0);
+photograph("9-opened");
+page.close();
+
+adb("shell", "am", "force-stop", app);
+page = await open();
+await says("the opened game after a restart", notation, /c4.*e5/s);
+await page.press("Databases");
+await says(
+  "both databases",
+  list,
+  /club 2\s+3 games\s+club\s+3 games\s+league\s+1 game/,
+);
+await page.pressText("club");
+await says("the games after a restart", found, /Ada/);
+adb("shell", "input", "keyevent", "KEYCODE_BACK");
+await says("the list after the back key", list, /club 2/);
+page.close();
+const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
+assert.deepEqual(
+  kept
+    .split("\n")
+    .filter((path) => /\.zobrist$|\/picked\//.test(path))
+    .sort(),
+  [
+    "./Zobrist/Databases/club 2.zobrist",
+    "./Zobrist/Databases/club.zobrist",
+    "./Zobrist/Databases/league.zobrist",
+  ],
+);
+console.log("The databases were there after a restart, without a copy.");

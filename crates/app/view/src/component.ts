@@ -14,6 +14,8 @@ import type { Response } from "./generated/Response";
 import type { Side } from "./generated/Side";
 
 /** One topic of the app. It offers faces. The frame decides where a face stands and whether it shows. */
+export type ImportPlace = "Lichess" | "PGN file";
+
 export type Component = {
   /** Unique. The label in the icon bar, the heading of the page, and the key of the layout. */
   name: string;
@@ -26,6 +28,7 @@ export type Component = {
       home?: undefined;
       today?: undefined;
       startGame?: undefined;
+      imports?: undefined;
       hears?: undefined;
     }
   | {
@@ -44,6 +47,13 @@ export type Component = {
         active: boolean;
         otherwise: ReactNode;
       }) => ReactNode;
+      /** What the component brings in on the Import page, by the place that it comes from. */
+      imports?: {
+        readonly [Place in ImportPlace]?: (props: {
+          app: PageApp;
+          active: boolean;
+        }) => ReactNode;
+      };
       /** What the component does when a fact is told. It runs also while no face of the component is shown. */
       hears?: {
         [Notice in keyof Notices]?: (
@@ -198,7 +208,6 @@ export type FileListing = {
   ready: boolean;
   count: number;
   content: ReactNode;
-  online?: ReactNode;
   status?: ReactNode;
   picker?: ReactNode;
 };
@@ -237,10 +246,11 @@ export type Game = {
   draw(picture: GamePicture, from?: BoardPlace): void;
 };
 
-/** The open boards that can take a whole game from a list, the last used one first. */
-export const ReceivingBoards = createContext<
-  readonly (Pick<Game, "id" | "draw"> & { name: string })[]
->([]);
+/** The open boards that can take a game from a list, the last used one first. */
+export const ReceivingBoards = createContext<{
+  boards: readonly (Pick<Game, "id" | "draw"> & { name: string })[];
+  databaseWritten: (path: string) => void;
+}>({ boards: [], databaseWritten: () => {} });
 
 type AskedOfGame = Extract<DesktopRequest, { game: number }>;
 /** Every request about one game that Rust answers with the new picture, without the game. */

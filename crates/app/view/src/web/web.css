@@ -661,8 +661,17 @@ pre {
   font-weight: var(--analysis-main-weight);
 }
 .page {
+  /* The shared settings lay themselves out by this container and these spaces. */
+  --page-row-height: var(--bar);
+  --page-row-padding: 3px;
+  --page-row-inset: 4px;
+  --page-content-inset: 10px;
+  container: page / inline-size;
   border-radius: 0;
   scroll-margin-top: var(--bar);
+}
+.page a {
+  color: var(--analysis-accent);
 }
 .page:focus {
   outline: none;
@@ -835,10 +844,6 @@ pre {
 }
 .feedback p:not([role="alert"]) {
   color: var(--muted);
-}
-.settings {
-  max-width: var(--board-settings-width);
-  padding: var(--collection-gap);
 }
 .gameFrame > :is(.empty, .page),
 .editor {

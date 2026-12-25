@@ -314,6 +314,13 @@ impl Storage {
         }
     }
 
+    /// Whether the account may use collections and analyses.
+    pub(super) fn is_active(&self, id: &str) -> bool {
+        self.accounts()
+            .get(id)
+            .is_some_and(|account| matches!(account.record.standing, Standing::Active { .. }))
+    }
+
     pub(super) fn account(&self, id: &str) -> Option<Overview> {
         self.accounts()
             .get(id)

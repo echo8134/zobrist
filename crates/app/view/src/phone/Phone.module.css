@@ -50,9 +50,16 @@
   border-top: 1px solid var(--analysis-line);
 }
 
+/* Lies over every page, because a page can close before its answer comes. */
 .message {
+  position: fixed;
+  z-index: 3;
+  inset: auto 0 0;
   margin: 0;
-  padding: 8px 12px;
+  padding: 12px;
+  border-top: 1px solid var(--analysis-line);
+  background: var(--top-bar-background-color);
+  overflow-wrap: anywhere;
 }
 
 .question {
@@ -68,4 +75,99 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Lies over the board, which stays as it is underneath. */
+.page {
+  position: fixed;
+  z-index: 2;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--background-color);
+}
+
+.page .bar {
+  padding-left: 0;
+}
+
+.page .bar h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.text {
+  margin: 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.text p {
+  margin: 0 0 12px;
+}
+
+.refusal {
+  color: var(--refusal-color);
+}
+
+.search {
+  flex: none;
+  height: var(--button-height);
+  margin: 8px 12px;
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+  font: inherit;
+}
+
+.rows {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-content: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px;
+  border: none;
+  border-bottom: 1px solid var(--list-line-color);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Both players matter, so long names take a second line. */
+.row span:first-child {
+  white-space: normal;
+}
+
+.row .detail {
+  color: var(--analysis-muted);
+}
+
+.turning {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-top: 1px solid var(--analysis-line);
 }
