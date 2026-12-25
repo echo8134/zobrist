@@ -165,8 +165,10 @@ export function UserPage({
   );
 }
 
-/** Why the player cannot sign out yet, or how many open games have unsaved changes. */
-export async function signOutObstacle(): Promise<string | number> {
+/** Why the player cannot sign out yet, or how many games of the account would lose changes. */
+export async function signOutObstacle(
+  account: string,
+): Promise<string | number> {
   // The press on the button can have sent the text of a field.
   await answersOnTheirWay("boards");
   const { games, keeper } = await openBoards();
@@ -174,7 +176,7 @@ export async function signOutObstacle(): Promise<string | number> {
     return "A game is still being saved. Try again in a moment.";
   if (hasUnfinishedComment(games.numbers()))
     return "You have not finished a comment. Go back to its game and save or cancel it before you sign out.";
-  return keeper.unsaved();
+  return keeper.unsavedBeforeSignOut(account);
 }
 
 /**
@@ -183,19 +185,22 @@ export async function signOutObstacle(): Promise<string | number> {
  */
 export function useSignOut({
   api,
+  account,
   signOut,
   reopen,
 }: {
   api: Client;
+  account: string;
   /** Shows the sign-in page to a player who came with an access code. */
   signOut: () => void;
-  /** Draws the open games again, after some of them were saved here. */
+  /** Draws the open games again, after some of them were saved or opened here. */
   reopen: () => void;
 }) {
   const [unsaved, setUnsaved] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [saved, setSaved] = useState(false);
+  /** Whether the frame still shows the games as they were before the question. */
+  const [outdated, setOutdated] = useState(false);
   const form = useRef<HTMLFormElement>(null);
 
   async function leave() {
@@ -209,18 +214,24 @@ export function useSignOut({
   async function start() {
     setBusy(true);
     setNotice("");
-    const found = await signOutObstacle();
+    const { games } = await openBoards();
+    const open = games.numbers().length;
+    const found = await signOutObstacle(account);
     if (found === 0) return leave();
     if (typeof found === "string") setNotice(found);
-    else setUnsaved(found);
+    else {
+      setUnsaved(found);
+      // The games of closed tabs open here before the question.
+      setOutdated(games.numbers().length !== open);
+    }
     setBusy(false);
   }
 
   async function save() {
-    setSaved(true);
+    setOutdated(true);
     const reason = await keeperOfBoards()?.saveAll().catch(errorText);
     // What changed since the question needs an answer of its own.
-    const found = await signOutObstacle();
+    const found = await signOutObstacle(account);
     if (typeof found === "string") return reason ?? found;
     if (found) setUnsaved(found);
     return reason ?? (found ? "A game has changed since." : undefined);
@@ -248,8 +259,7 @@ export function useSignOut({
             signOut={() => void leave()}
             stay={() => {
               setUnsaved(undefined);
-              setSaved(false);
-              if (saved) reopen();
+              if (outdated) reopen();
             }}
           />
         )}

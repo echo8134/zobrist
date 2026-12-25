@@ -24,7 +24,7 @@ import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { activityLog } from "./activityLog";
 import { type Client, message, readSession, type User } from "./api";
-import { leaveBoards, openBoards } from "./boards";
+import { discardGames, leaveBoards, openBoards } from "./boards";
 import { type Draft, FeedbackForm } from "./Feedback";
 import {
   type LockedDraft,
@@ -199,6 +199,7 @@ function Workspace({
   const active = editor ?? (closed ? undefined : { title: "", pgn: "*" });
   const [pending, setPending] = useState(false);
   const saving = !!editor?.saving || pending;
+  const [leaving, setLeaving] = useState(false);
   const [expiring, setExpiring] = useState(false);
   const [status, setStatus] = useState<"ready" | "checking" | "offline">(
     "ready",
@@ -290,6 +291,7 @@ function Workspace({
   useUnloadWarning(dirty || saving);
   const { signingOut, question: signOutQuestion } = useSignOut({
     api,
+    account: user.id,
     signOut,
     reopen: () => setGeneration(generation + 1),
   });
@@ -377,18 +379,17 @@ function Workspace({
                 <IconButton
                   name="Sign out"
                   icon={LogOut}
-                  disabled={saving}
-                  onClick={(event) => {
-                    if (
-                      dirty &&
-                      !window.confirm("Discard unsaved changes and sign out?")
-                    )
-                      return;
+                  disabled={saving || leaving}
+                  onClick={async (event) => {
+                    const { form } = event.currentTarget;
+                    setLeaving(true);
+                    if (!(await discardGames(user.id, dirty)))
+                      return setLeaving(false);
                     if (!api.nonce) return signOut();
                     edit();
                     api.notifySignOut();
                     window.removeEventListener("beforeunload", warn);
-                    event.currentTarget.form?.requestSubmit();
+                    form?.requestSubmit();
                   }}
                 />
               </form>

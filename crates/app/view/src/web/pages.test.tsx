@@ -9,7 +9,11 @@ const open = vi.hoisted(() => ({ games: [7], unsaved: 0, saving: false }));
 vi.mock("./boards", () => ({
   openBoards: async () => ({
     games: { numbers: () => open.games },
-    keeper: { unsaved: () => open.unsaved, saving: () => open.saving },
+    keeper: {
+      unsavedBeforeSignOut: async (account: string) =>
+        account === "ann" ? open.unsaved : 0,
+      saving: () => open.saving,
+    },
   }),
 }));
 afterEach(() => {
@@ -49,7 +53,7 @@ test("the page User names the account and says why it cannot sign out yet", () =
 
 test("signing out ends the session of this tab on the server", () => {
   function Question({ auth }: { auth: Parameters<typeof client>[0] }) {
-    const parts = { signOut: vi.fn(), reopen: vi.fn() };
+    const parts = { account: "ann", signOut: vi.fn(), reopen: vi.fn() };
     return useSignOut({ api: client(auth, vi.fn()), ...parts }).question;
   }
   const session = { nonce: "abc", expiresAt: 0 };
@@ -61,9 +65,9 @@ test("signing out ends the session of this tab on the server", () => {
 });
 
 test("signing out waits for a save and an unfinished comment, and asks about unsaved games", async () => {
-  expect(await signOutObstacle()).toBe(0);
+  expect(await signOutObstacle("ann")).toBe(0);
   open.unsaved = 2;
-  expect(await signOutObstacle()).toBe(2);
+  expect(await signOutObstacle("ann")).toBe(2);
 
   const board = {};
   const drafts = new Set<object>();
@@ -83,17 +87,17 @@ test("signing out waits for a save and an unfinished comment, and asks about uns
       <View game={{ id: 7 } as never} app={{} as never} focused={false} />
     </BoardIdentity>,
   );
-  expect(await signOutObstacle()).toBe(2);
+  expect(await signOutObstacle("ann")).toBe(2);
   drafts.add(board);
-  expect(await signOutObstacle()).toBe(
+  expect(await signOutObstacle("ann")).toBe(
     "You have not finished a comment. Go back to its game and save or cancel it before you sign out.",
   );
   // The player closed that game and gave the comment up.
   open.games = [8];
-  expect(await signOutObstacle()).toBe(2);
+  expect(await signOutObstacle("ann")).toBe(2);
 
   open.saving = true;
-  expect(await signOutObstacle()).toBe(
+  expect(await signOutObstacle("ann")).toBe(
     "A game is still being saved. Try again in a moment.",
   );
 });
