@@ -469,6 +469,32 @@ test("a new game becomes an analysis named after its players, and the next save 
   );
 });
 
+test("the title of an analysis names one player too and follows the players until it is a name of its own", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  await restore();
+  const sent = async (tags: string, title?: string) => {
+    const held = title ? { ...analysis(1, "1. e4"), title } : null;
+    const text = { ...fresh(""), pgn: `${tags}\n1. e4 *\n`, held };
+    const { game } = games.open(text);
+    save.mockResolvedValueOnce(analysis(2, "1. e4"));
+    const type = title ? "SaveGame" : "SaveGameAs";
+    await ask({ type, game, path: newAnalysisPath });
+    return save.mock.lastCall?.[0].title;
+  };
+  const white = '[White "Ann"]\n';
+  const black = '[Black "Bob"]\n';
+  expect(await sent("")).toBe("New game");
+  expect(await sent(white)).toBe("Ann - Black");
+  expect(await sent(black)).toBe("White - Bob");
+  expect(await sent(white, "New game")).toBe("Ann - Black");
+  expect(await sent(white + black, "New game")).toBe("Ann - Bob");
+  expect(await sent(white + black, "Ann - Black")).toBe("Ann - Bob");
+  expect(await sent(white + black, "White - Bob")).toBe("Ann - Bob");
+  expect(await sent(white + black, "My preparation")).toBe("My preparation");
+});
+
 test("saves run in turn, each with the version of the one before", async () => {
   const { page } = browser();
   const { games, keeper } = await page("one");
