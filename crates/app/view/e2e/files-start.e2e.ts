@@ -179,7 +179,9 @@ describe("the top of Files", () => {
           ).toBeDisplayed();
           await showFiles(app);
           await today().$("button=Watch").click();
-          await expect(main(app).$("h2")).toHaveText("Club Night");
+          await expect(
+            main(app).$('button[title="Club Night"]'),
+          ).toBeDisplayed();
           await showFiles(app);
           await live().$("button=Open game").click();
           await expect(
