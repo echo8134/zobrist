@@ -17,6 +17,7 @@ pub use opponent::{Candidate, set_rating};
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -239,6 +240,11 @@ impl Position {
     }
 }
 
+/// Stockfish ends itself when one of the two counters of a FEN is very large. A game is a draw after
+/// 150 of these halfmoves.
+const MOST_HALFMOVES: u32 = 150;
+const MOST_FULLMOVES: NonZeroU32 = NonZeroU32::new(5000).unwrap();
+
 /// How a game reached a position, in the notation of UCI.
 struct History {
     /// The FEN of the start, unless the game began at the usual one.
@@ -251,7 +257,9 @@ impl History {
     fn of(start: &ChessPosition, moves: &[Move], position: &ChessPosition) -> Self {
         let rules = start.castling_rules();
         let fen = |position: &ChessPosition| {
-            let fen = position.written();
+            let mut fen = position.written();
+            fen.halfmoves = fen.halfmoves.min(MOST_HALFMOVES);
+            fen.fullmoves = fen.fullmoves.min(MOST_FULLMOVES);
             (fen != WrittenPosition::start()).then(|| fen.to_string())
         };
         let legal = moves.iter().map(|played| match *played {

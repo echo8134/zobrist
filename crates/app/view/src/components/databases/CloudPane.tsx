@@ -65,6 +65,8 @@ function reconnection(refused: CloudRefusal, app: App): Action | undefined {
       return undefined;
     case "SignedOut":
       return { name: "Sign in", run: () => openSignIn(app) };
+    case "SecondStep":
+      return { name: "Continue", run: () => openSignIn(app) };
     case "Waiting":
       return { name: "Check again", run: cloudSession.connect };
     case "Expired":
@@ -243,15 +245,16 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
           Could not open the browser.
         </p>
       )}
-      {session.type === "Refused" && session.refusal === "SignedOut" ? (
+      {session.type === "Refused" &&
+      (session.refusal === "SignedOut" || session.refusal === "SecondStep") ? (
         <div className={signIn} role="status">
-          <span>{cloudMessages.SignedOut}</span>
+          <span>{cloudMessages[session.refusal]}</span>
           <button
             type="button"
             className="actionButton"
             onClick={() => openSignIn(app)}
           >
-            Sign in
+            {session.refusal === "SignedOut" ? "Sign in" : "Continue"}
           </button>
         </div>
       ) : session.type === "Refused" ? (

@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
 use zobrist_core::game::{Game, GameBuilder, Move, Outcome, Tag};
 use zobrist_core::rules::{Board, ChessMove, ChessPosition, Color, Piece};
-use zobrist_fuzz::{Collection, random, scratch, within_memory, write};
+use zobrist_fuzz::{Collection, VERSION, mutate_collection, random, scratch, within_memory, write};
 use zobrist_store::{
     AnnotationKind, AnnotationQuery, Database, DatabaseWriter, GameColumn, GameKey, GameQuery,
     GameSet, HeaderRanges, MaterialQuery, NameColumn, NameKind, NameQuery, OpenError, PgnBatch,
@@ -399,50 +399,5 @@ fuzz_mutator!(|data: &mut [u8], size: usize, max_size: usize, seed: u32| {
     if random(&mut seed).is_multiple_of(32) {
         return fuzzer_mutate(data, size, max_size);
     }
-    let Some(mut collection) = Collection::read(&data[..size]).or_else(|| Collection::read(SOUND))
-    else {
-        return size;
-    };
-    // The reader replays the games when an index does not fit, so none is better than a wrong one.
-    collection.indexes.clear();
-    let segments = &mut collection.segments;
-    if segments.is_empty() || random(&mut seed).is_multiple_of(8) {
-        // The same games again, with the tag values that the file has already.
-        let count = segments.len();
-        let mut again = segments
-            .get(random(&mut seed) % count.max(1))
-            .cloned()
-            .unwrap_or_default();
-        again.1[4].clear();
-        segments.push(again);
-    } else if segments.len() > 1 && random(&mut seed).is_multiple_of(8) {
-        segments.pop();
-    }
-    let used = collection.file().len();
-    let segments = &mut collection.segments;
-    let chosen = random(&mut seed) % segments.len();
-    let (games, parts) = &mut segments[chosen];
-    if random(&mut seed).is_multiple_of(16) {
-        *games = games
-            .wrapping_add(random(&mut seed) as u64 % 5)
-            .wrapping_sub(2);
-    }
-    let part = &mut parts[random(&mut seed) % 5];
-    let length = part.len();
-    let room = max_size.saturating_sub(used) + length;
-    part.resize(room.max(1), 0);
-    let length = fuzzer_mutate(part, length, room.max(1));
-    part.truncate(length);
-    if random(&mut seed).is_multiple_of(4) {
-        collection.values = collection
-            .values
-            .wrapping_add(random(&mut seed) as u64 % 5)
-            .wrapping_sub(2);
-    }
-    let file = collection.file();
-    if file.len() > max_size {
-        return size;
-    }
-    data[..file.len()].copy_from_slice(&file);
-    file.len()
+    mutate_collection(data, size, max_size, seed, VERSION, SOUND)
 });
