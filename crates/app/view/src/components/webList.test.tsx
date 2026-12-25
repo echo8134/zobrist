@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { Answered } from "../component";
+import { Answered, type Component } from "../component";
 import { IconBar } from "../frame/IconBar";
 import {
   compareTiles,
@@ -9,6 +9,7 @@ import {
   startTiling,
   type TileKind,
 } from "../frame/tiles";
+import { components } from "./webList";
 
 vi.mock("./list", () => import("./webList"));
 
@@ -19,6 +20,13 @@ test("the web app offers no tile of a component that it leaves out", () => {
     "Comments",
   ]);
   expect(compareTiles(startTiling)).toBeUndefined();
+});
+
+test("no page of the web app promises something for today that it cannot have", () => {
+  const promising = (components as readonly Component[]).filter(
+    ({ today }) => today,
+  );
+  expect(promising.map(({ name }) => name)).toEqual([]);
 });
 
 test("the icon bar of the web app names only pages that work there", () => {

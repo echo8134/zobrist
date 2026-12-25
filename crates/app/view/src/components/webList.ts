@@ -12,5 +12,6 @@ import { tactics } from "./tactics";
 export const components = [
   watchDrafts(notation),
   comments,
-  tactics,
+  // Its line for today is about mistakes in own databases, and the web app has none.
+  { name: tactics.name, page: tactics.page },
 ] as const satisfies readonly Component[];
