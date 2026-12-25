@@ -316,8 +316,9 @@ async fn callback(
     Ok(workos.redirect("/", &id, lifetime))
 }
 
-pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
-    let agent = ureq::Agent::config_builder()
+/// Every request that this server makes to another one goes through this client.
+pub(super) fn client() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .tls_config(
             TlsConfig::builder()
                 .provider(TlsProvider::NativeTls)
@@ -328,8 +329,11 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
-        .new_agent();
-    let mut response = agent
+        .new_agent()
+}
+
+pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
+    let mut response = client()
         .post("https://api.workos.com/user_management/authenticate")
         .header("Content-Type", "application/json")
         .send(request.to_string().as_bytes())

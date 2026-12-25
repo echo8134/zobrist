@@ -147,6 +147,40 @@ account and does not count towards the storage limit. An administrator reads all
 of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
 `PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
 
+## Downloads for offline use
+
+The server can offer whole collections as files. They lie in a storage service that
+speaks the S3 protocol, and the server only signs links to them. To turn this on,
+write the settings into `preview.json.downloads` beside the configuration, with the
+same owner and mode, and restart. Without this file no download is offered.
+
+```json
+{
+  "endpoint": "https://s3.example.com",
+  "region": "eu-1",
+  "bucket": "offline-games",
+  "keyId": "…",
+  "key": "…"
+}
+```
+
+Use a key that can only read this one bucket. The server never writes to it, and
+the key ID, but not the key, is part of every link. In the bucket:
+
+- `ID.json` lists the versions of the collection with that ID, the newest first. Each
+  entry has `sha256`, `date`, `bytes`, `formatVersion`, `games` and `notice`, a plain
+  text about the source of the games.
+- Each version is a file named after its SHA-256 in lowercase hex. Never change one.
+
+`GET /api/collections/ID/download` answers an account that may read the collection
+with the first entry, a link in `url` and its end in `expiresAt`. `?sha256=` asks for
+another version of the list. A link works for one hour and for anyone who has it.
+
+To offer a new version, upload its file first and then the list. Keep the earlier
+version for 7 days, so that a paused download can go on. To withdraw a download,
+upload an empty list, `[]`, and delete the files. The server reads the list for every
+request, so none of this needs a restart.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`

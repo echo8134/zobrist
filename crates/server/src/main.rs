@@ -4,6 +4,7 @@ mod accounts;
 mod administration;
 mod analyses;
 mod diagnostics;
+mod downloads;
 mod editor;
 mod feedback;
 mod origin;
@@ -34,6 +35,7 @@ use tokio::net::TcpListener;
 
 use accounts::{Accounts, Collection, User};
 use diagnostics::SaveDiagnostics;
+use downloads::Bucket;
 use origin::Origin;
 use reports::Reports;
 use storage::{Overview, Standing};
@@ -98,6 +100,7 @@ fn router(
             }),
         )
         .merge(references::routes())
+        .merge(downloads::routes(Bucket::beside(&arguments.config)?))
         .merge(analyses::routes(
             storage.clone(),
             arguments.save_diagnostics.clone(),
