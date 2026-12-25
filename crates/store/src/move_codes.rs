@@ -6,14 +6,19 @@
 //! the free squares before it and the pieces that it can take, and the en passant square of the
 //! position if it attacks that. On the last rank it reaches each square four times, for a knight,
 //! a bishop, a rook and a queen. A king also reaches its rooks that can still castle.
+//!
+//! The numbers from 255 on take a second byte. Only a set-up position with dozens of queens has them.
 
-use std::io;
+use std::io::{self, Read};
 
 use shakmaty::{Bitboard, Chess, EnPassantMode, Position, Square};
 
 use crate::codec::damaged;
+use crate::read_bytes;
 
-/// The code of a null move. No position has as many moves as this.
+/// The byte of a null move. Where the pieces reach more than 255 moves, a second byte follows, for
+/// a null move or for one of the numbers from 255 on.
+const ESCAPE: u8 = u8::MAX;
 const NULL_MOVE: u8 = u8::MAX;
 
 /// The squares that the piece on each square of the side to move can reach, without a look at
@@ -49,42 +54,76 @@ fn reach(position: &Chess) -> impl Iterator<Item = (Square, Bitboard, bool)> {
     })
 }
 
-/// The number of a move among those of the position, as games store it.
-pub(super) fn code_of(word: u16, position: &Chess) -> io::Result<u8> {
+/// Writes a move, whose number is among those of the position.
+pub(super) fn write_word(output: &mut Vec<u8>, word: u16, position: &Chess) -> io::Result<()> {
     if word == u16::MAX {
-        return Ok(NULL_MOVE);
+        output.push(ESCAPE);
+        if count(position) > u32::from(ESCAPE) {
+            output.push(NULL_MOVE);
+        }
+        return Ok(());
     }
+    let number = number_of(word, position)?;
+    match number.checked_sub(u32::from(ESCAPE)) {
+        None => output.push(u8::try_from(number).map_err(|_| damaged())?),
+        Some(above) => {
+            let above = u8::try_from(above).ok().filter(|above| *above != NULL_MOVE);
+            output.extend([ESCAPE, above.ok_or_else(damaged)?]);
+        }
+    }
+    Ok(())
+}
+
+/// Reads a move that was written for this position.
+pub(super) fn read_word(input: &mut impl Read, position: &Chess) -> io::Result<u16> {
+    let [code] = read_bytes(input)?;
+    if code != ESCAPE {
+        return word_of(u32::from(code), position);
+    }
+    // Hardly any move gets here, so the usual ones need no look at the whole position.
+    if count(position) <= u32::from(ESCAPE) {
+        return Ok(u16::MAX);
+    }
+    match read_bytes(input)? {
+        [NULL_MOVE] => Ok(u16::MAX),
+        [above] => word_of(u32::from(ESCAPE) + u32::from(above), position),
+    }
+}
+
+/// How many moves the pieces can reach.
+fn count(position: &Chess) -> u32 {
+    let each = reach(position);
+    each.map(|(_, squares, promotes)| squares.0.count_ones() * if promotes { 4 } else { 1 })
+        .sum()
+}
+
+/// The number of a move among those of the position.
+fn number_of(word: u16, position: &Chess) -> io::Result<u32> {
     let wanted = Square::new(u32::from(word & 63));
     let to = 1_u64 << ((word >> 6) & 63);
-    let mut code = 0;
+    let mut number = 0;
     for (from, squares, promotes) in reach(position) {
         if from != wanted {
-            code += squares.0.count_ones() * if promotes { 4 } else { 1 };
+            number += squares.0.count_ones() * if promotes { 4 } else { 1 };
             continue;
         }
         if squares.0 & to == 0 {
             return Err(damaged());
         }
         let before = (squares.0 & (to - 1)).count_ones();
-        code += if promotes {
-            before * 4 + u32::from(word >> 12) - 2
-        } else {
-            before
-        };
-        return u8::try_from(code)
-            .ok()
-            .filter(|code| *code != NULL_MOVE)
-            .ok_or_else(damaged);
+        return Ok(number
+            + if promotes {
+                before * 4 + u32::from(word >> 12) - 2
+            } else {
+                before
+            });
     }
     Err(damaged())
 }
 
 /// The squares and the promotion of the move with this number.
-pub(super) fn word_of(code: u8, position: &Chess) -> io::Result<u16> {
-    if code == NULL_MOVE {
-        return Ok(u16::MAX);
-    }
-    let mut left = u32::from(code);
+fn word_of(number: u32, position: &Chess) -> io::Result<u16> {
+    let mut left = number;
     for (from, squares, promotes) in reach(position) {
         let each = if promotes { 4 } else { 1 };
         let count = squares.0.count_ones() * each;
@@ -108,11 +147,14 @@ pub(super) fn word_of(code: u8, position: &Chess) -> io::Result<u16> {
 mod tests {
     use std::error::Error;
 
-    use shakmaty::CastlingMode;
     use shakmaty::fen::Fen;
+    use shakmaty::{CastlingMode, PositionError};
 
     use super::*;
     use crate::codec::{legal_move, write_move};
+
+    /// The queens have 259 moves here.
+    const QUEENS: &str = "knQ1QQQQ/pp5Q/QQ5Q/3Q3Q/Q6Q/Q6Q/Q6Q/QQQQQQQK w - - 0 1";
 
     #[test]
     fn every_legal_move_comes_back_from_its_own_code() -> Result<(), Box<dyn Error>> {
@@ -155,7 +197,7 @@ mod tests {
             let mut codes = Vec::new();
             for played in legal.into_iter().map(Some).chain([None]) {
                 write_move(&mut codes, played, &position)?;
-                let word = word_of(codes[codes.len() - 1], &position)?;
+                let word = read_word(&mut &codes[codes.len() - 1..], &position)?;
                 assert_eq!(legal_move(word, &position)?, played, "{fen}");
             }
             assert_eq!(codes.last(), Some(&255));
@@ -167,13 +209,38 @@ mod tests {
     }
 
     #[test]
+    fn moves_beyond_one_byte_take_a_second_one() -> Result<(), Box<dyn Error>> {
+        let fen: Fen = QUEENS.parse()?;
+        let position: Chess = fen
+            .into_position(CastlingMode::Standard)
+            .or_else(PositionError::ignore_too_much_material)?;
+        let legal = position.legal_moves();
+        assert_eq!(legal.len(), 259);
+        let mut long = 0;
+        for played in legal.into_iter().map(Some).chain([None]) {
+            let mut code = Vec::new();
+            write_move(&mut code, played, &position)?;
+            long += usize::from(code.len() == 2);
+            let mut left = code.as_slice();
+            let word = read_word(&mut left, &position)?;
+            assert_eq!(legal_move(word, &position)?, played);
+            assert_eq!(left, []);
+        }
+        assert_eq!(long, 5);
+        assert!(read_word(&mut &[255, 254][..], &position).is_err());
+        assert!(read_word(&mut &[255][..], &position).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn a_code_beyond_the_moves_of_the_position_is_damage() {
         // The king reaches its two rooks, so there are two more codes than moves.
         let start = Chess::new();
-        assert_eq!(word_of(0, &start).unwrap(), 1 | 16 << 6);
-        assert_eq!(word_of(21, &start).unwrap(), 15 | 31 << 6);
+        let read = |code: u8| read_word(&mut &[code][..], &start);
+        assert_eq!(read(0).unwrap(), 1 | 16 << 6);
+        assert_eq!(read(21).unwrap(), 15 | 31 << 6);
         for code in [22, 254] {
-            assert!(word_of(code, &start).is_err());
+            assert!(read(code).is_err());
         }
     }
 }

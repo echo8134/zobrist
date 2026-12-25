@@ -45,7 +45,7 @@ use crate::codec::{
     self, ANNOTATED, CHESS_960, Encoder, Header, RESULT, START, damaged, read_number, write_number,
 };
 use crate::compose::Replacement;
-use crate::storage::{ANNOTATIONS, GAMES, MOVES, NAMES, Place, Source, State, VALUES};
+use crate::storage::{ANNOTATIONS, GAMES, MOVES, NAMES, PARTS, Place, Source, State, VALUES};
 use crate::writer::Growth;
 use crate::{Database, MAGIC, OpenError, PendingWrite, VERSION, read_bytes};
 
@@ -106,14 +106,12 @@ fn copy_segments(earlier: &Database, file: File, task: &PendingWrite) -> io::Res
             }
             row.clear();
             copy_row(&mut games, &mut row)?;
-            growth.parts[GAMES].extend_from_slice(&row);
-            let [_, new_moves, new_annotations, ..] = &mut growth.parts;
             let mut old = OldMoves {
                 moves: &mut moves,
                 annotations: &mut annotations,
                 copy_text: copy_short_string,
             };
-            old.copy(&row, new_moves, new_annotations)?;
+            old.copy(&row, &mut growth.parts)?;
             growth.games += 1;
             growth.write_full_segment()?;
         }
@@ -165,18 +163,29 @@ struct OldMoves<'a, Input> {
 }
 
 impl<Input: BufRead> OldMoves<'_, Input> {
-    /// Copies the moves and annotations of the game with this row.
-    fn copy(
+    /// Copies the game with this row, which counts its moves. The new row counts their bytes.
+    fn copy(&mut self, row: &[u8], parts: &mut [Vec<u8>; PARTS]) -> io::Result<()> {
+        let mut rest = row;
+        let header = Header::read(&mut rest)?;
+        let [games, moves, annotations, ..] = parts;
+        let first_move = moves.len();
+        self.copy_moves(&header, header.start(&mut &*rest)?, moves, annotations)?;
+        games.push(row[0]);
+        write_number(games, (moves.len() - first_move) as u64);
+        games.extend_from_slice(rest);
+        Ok(())
+    }
+
+    fn copy_moves(
         &mut self,
-        mut row: &[u8],
+        header: &Header,
+        mut position: Chess,
         moves: &mut Vec<u8>,
         annotations: &mut Vec<u8>,
     ) -> io::Result<()> {
-        let header = Header::read(&mut row)?;
-        let mut position = header.start(&mut row)?;
         if !header.annotated() {
             for _ in 0..header.moves {
-                copy_move(self.moves, moves, &mut position)?;
+                copy_move(self.moves, moves, &mut position, codec::write_move)?;
             }
             return Ok(());
         }
@@ -186,17 +195,20 @@ impl<Input: BufRead> OldMoves<'_, Input> {
         let mut outer = Vec::new();
         loop {
             let [instruction] = read_bytes(self.annotations)?;
-            annotations.push(instruction);
+            if instruction != codec::VARIATION_MOVE {
+                annotations.push(instruction);
+            }
             match instruction {
                 codec::END_GAME if outer.is_empty() && main_moves == 0 => return Ok(()),
                 codec::MAIN_MOVE if outer.is_empty() && main_moves > 0 => {
                     before = position.clone();
-                    copy_move(self.moves, moves, &mut position)?;
+                    copy_move(self.moves, moves, &mut position, codec::write_move)?;
                     main_moves -= 1;
                 }
                 codec::VARIATION_MOVE if !outer.is_empty() => {
                     before = position.clone();
-                    copy_move(self.annotations, annotations, &mut position)?;
+                    let write = codec::write_variation_move;
+                    copy_move(self.annotations, annotations, &mut position, write)?;
                 }
                 codec::BEGIN_VARIATION => {
                     outer.push((before.clone(), mem::replace(&mut position, before.clone())));
@@ -215,10 +227,11 @@ fn copy_move(
     input: &mut impl BufRead,
     output: &mut Vec<u8>,
     position: &mut Chess,
+    write: fn(&mut Vec<u8>, Option<shakmaty::Move>, &Chess) -> io::Result<()>,
 ) -> io::Result<()> {
     let word = u16::from_le_bytes(read_bytes(input)?);
     let played = codec::legal_move(word, position)?;
-    codec::write_move(output, played, position)?;
+    write(output, played, position)?;
     codec::advance(position, played)
 }
 
@@ -247,14 +260,12 @@ fn copy_parts(parts: [Part<'_>; 7], file: File) -> io::Result<(Growth, u64)> {
             &mut row,
             &mut move_index,
         )?;
-        growth.parts[GAMES].extend_from_slice(&row);
-        let [_, new_moves, new_annotations, ..] = &mut growth.parts;
         let mut old = OldMoves {
             moves: &mut moves,
             annotations: &mut annotations,
             copy_text: copy_string,
         };
-        old.copy(&row, new_moves, new_annotations)?;
+        old.copy(&row, &mut growth.parts)?;
         growth.games += 1;
         growth.write_full_segment()?;
     }

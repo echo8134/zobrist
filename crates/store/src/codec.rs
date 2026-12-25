@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::{self, BufRead, Read};
+use std::io::{self, BufRead, Read, Take};
 use std::mem;
 use std::ops::RangeInclusive;
 use std::sync::PoisonError;
@@ -17,7 +17,7 @@ use zobrist_core::game::{
 };
 
 use crate::index_file::Card;
-use crate::move_codes::{code_of, word_of};
+use crate::move_codes::{read_word, write_word};
 use crate::storage::{ANNOTATIONS, GAMES, MOVES, NAMES, PARTS, PartReader, VALUES};
 use crate::{Database, PgnGameRow, pgn_year, read_bytes};
 
@@ -37,6 +37,8 @@ pub(super) const BEGIN_VARIATION: u8 = 3;
 pub(super) const END_VARIATION: u8 = 4;
 pub(super) const COMMENT: u8 = 5;
 pub(super) const SYMBOL: u8 = 6;
+/// A variation move of two bytes.
+const LONG_VARIATION_MOVE: u8 = 7;
 
 /// Writes games into the five parts of a segment.
 #[derive(Default)]
@@ -103,19 +105,25 @@ impl Encoder {
     pub(super) fn push(&mut self, game: &Game, parts: &mut [Vec<u8>; PARTS]) -> io::Result<()> {
         let [games, moves, annotations, names, values] = parts;
         let line = game.main_line();
-        let (count, annotated) = match line {
-            MainLine::Empty { comments } => (0, !comments.is_empty()),
+        let start = game.start_position();
+        let first_move = moves.len();
+        let annotated = match line {
+            MainLine::Empty { comments } => !comments.is_empty(),
             MainLine::Moves(line) => {
-                let annotated = line.nodes().any(|node| {
+                let mut position = start.clone();
+                for node in line.nodes() {
+                    let played = legal_part(node.played());
+                    write_move(moves, played, &position)?;
+                    advance(&mut position, played)?;
+                }
+                line.nodes().any(|node| {
                     !node.comments_before().is_empty()
                         || !node.comments_after().is_empty()
                         || !node.annotation_symbols().is_empty()
                         || !node.variations().is_empty()
-                });
-                (line.nodes().count(), annotated)
+                })
             }
         };
-        let start = game.start_position();
         let chess_960 = start.castles().mode().is_chess960();
         let fen = Fen::from_position(start, EnPassantMode::Always);
         let set_up = chess_960 || *fen.as_setup() != Setup::initial();
@@ -125,7 +133,7 @@ impl Encoder {
                 | if chess_960 { CHESS_960 } else { 0 }
                 | if annotated { ANNOTATED } else { 0 },
         );
-        write_number(games, count as u64);
+        write_number(games, (moves.len() - first_move) as u64);
         if set_up {
             write_string(games, &fen.to_string());
         }
@@ -136,17 +144,10 @@ impl Encoder {
         }
         match line {
             MainLine::Empty { comments } => write_comments(annotations, comments, false),
-            MainLine::Moves(line) => {
-                let mut position = start.clone();
-                for node in line.nodes() {
-                    let played = legal_part(node.played());
-                    write_move(moves, played, &position)?;
-                    advance(&mut position, played)?;
-                }
-                if annotated {
-                    write_line(annotations, line, true, start.clone())?;
-                }
+            MainLine::Moves(line) if annotated => {
+                write_line(annotations, line, true, start.clone())?;
             }
+            MainLine::Moves(_) => {}
         }
         if annotated {
             annotations.push(END_GAME);
@@ -205,8 +206,7 @@ fn write_line(
         if main {
             output.push(MAIN_MOVE);
         } else {
-            output.push(VARIATION_MOVE);
-            write_move(output, played, &position)?;
+            write_variation_move(output, played, &position)?;
         }
         for symbol in node.annotation_symbols() {
             output.extend_from_slice(&[SYMBOL, symbol.0]);
@@ -289,7 +289,21 @@ pub(super) fn write_move(
             u16::from(from) | (u16::from(legal.to()) << 6) | (promotion << 12)
         }
     };
-    output.push(code_of(word, position)?);
+    write_word(output, word, position)
+}
+
+/// Writes the instruction for a move in a variation, which tells how many bytes the move takes.
+pub(super) fn write_variation_move(
+    output: &mut Vec<u8>,
+    played: Option<shakmaty::Move>,
+    position: &Chess,
+) -> io::Result<()> {
+    let instruction = output.len();
+    output.push(VARIATION_MOVE);
+    write_move(output, played, position)?;
+    if output.len() > instruction + 2 {
+        output[instruction] = LONG_VARIATION_MOVE;
+    }
     Ok(())
 }
 
@@ -672,8 +686,9 @@ impl<'file> Decoder<'file> {
         let header = self.header()?;
         let mut position = header.start(&mut self.games)?;
         self.skip_tags()?;
-        for _ in 0..header.moves {
-            let played = read_main_move(&mut self.moves, &position)?;
+        let mut moves = self.moves.by_ref().take(header.moves);
+        while moves.limit() > 0 {
+            let played = read_main_move(&mut moves, &position)?;
             inspect(&position, played);
             advance(&mut position, played)?;
         }
@@ -697,7 +712,8 @@ impl<'file> Decoder<'file> {
         let mut position = record.start.clone();
         let mut moves = line.as_slice();
         let required = crate::positions::home_pawns(target);
-        for ply in 0..line.len() {
+        let mut ply = 0;
+        while !moves.is_empty() {
             if required & !crate::positions::home_pawns(&position) != 0 {
                 break;
             }
@@ -710,12 +726,10 @@ impl<'file> Decoder<'file> {
                 break;
             }
             advance(&mut position, legal)?;
+            ply += 1;
         }
         if record.found.is_none() && position == *target {
-            record.found = Some(Occurrence {
-                ply: line.len(),
-                next: None,
-            });
+            record.found = Some(Occurrence { ply, next: None });
         }
         if record.found.is_some() {
             if !self.collect_tags(keep_tags.then_some(&mut record.tags), years)? {
@@ -815,6 +829,7 @@ impl<'file> Decoder<'file> {
                 [END_GAME] => return Ok(()),
                 [MAIN_MOVE | END_VARIATION] => {}
                 [VARIATION_MOVE] => skip(annotations, 1)?,
+                [LONG_VARIATION_MOVE] => skip(annotations, 2)?,
                 [BEGIN_VARIATION] => visit(Annotation::Variation),
                 [COMMENT] => {
                     let text = read_string(annotations, MAX_STORED_GAME_SIZE)?;
@@ -839,14 +854,16 @@ impl<'file> Decoder<'file> {
         let header = self.header()?;
         let mut position = header.start(&mut self.games)?;
         let row = PgnGameRow::from_tags(number, &self.read_tags()?, header.result);
-        for ply in 0..header.moves {
-            let [code] = read_bytes(&mut self.moves)?;
-            let word = word_of(code, &position)?;
+        let mut moves = self.moves.by_ref().take(header.moves);
+        let mut ply = 0;
+        while moves.limit() > 0 {
+            let word = read_word(&mut moves, &position)?;
             let played = legal_move(word, &position)?;
             visit(&position, ply, Some(word));
             advance(&mut position, played)?;
+            ply += 1;
         }
-        visit(&position, header.moves, None);
+        visit(&position, ply, None);
         Ok(IndexedGame {
             row,
             result: header.result,
@@ -863,16 +880,12 @@ impl<'file> Decoder<'file> {
         let header = self.header()?;
         let start = header.start(&mut self.games)?;
         let mut builder = GameBuilder::new(self.read_tags()?, start);
+        let mut moves = self.moves.by_ref().take(header.moves);
         if header.annotated() {
-            read_annotations(
-                &mut self.annotations,
-                &mut self.moves,
-                &mut builder,
-                header.moves,
-            )?;
+            read_annotations(&mut self.annotations, &mut moves, &mut builder)?;
         } else {
-            for _ in 0..header.moves {
-                read_move(&mut self.moves, &mut builder)?;
+            while moves.limit() > 0 {
+                read_move(&mut moves, &mut builder)?;
             }
         }
         if self.remaining == 0 {
@@ -910,22 +923,25 @@ pub(super) fn skip(input: &mut impl BufRead, mut bytes: u64) -> io::Result<()> {
 
 fn read_annotations(
     annotations: &mut impl BufRead,
-    moves: &mut impl Read,
+    moves: &mut Take<impl Read>,
     builder: &mut GameBuilder,
-    mut main_moves: u64,
 ) -> io::Result<()> {
     let mut depth = 0_u32;
     let mut has_move = false;
     loop {
         match read_bytes(annotations)? {
-            [END_GAME] if depth == 0 && main_moves == 0 => return Ok(()),
-            [MAIN_MOVE] if depth == 0 && main_moves > 0 => {
+            [END_GAME] if depth == 0 && moves.limit() == 0 => return Ok(()),
+            [MAIN_MOVE] if depth == 0 && moves.limit() > 0 => {
                 read_move(moves, builder)?;
-                main_moves -= 1;
                 has_move = true;
             }
-            [VARIATION_MOVE] if depth > 0 => {
-                read_move(annotations, builder)?;
+            [instruction @ (VARIATION_MOVE | LONG_VARIATION_MOVE)] if depth > 0 => {
+                let bytes = if instruction == VARIATION_MOVE { 1 } else { 2 };
+                let mut stored = annotations.by_ref().take(bytes);
+                read_move(&mut stored, builder)?;
+                if stored.limit() > 0 {
+                    return Err(damaged());
+                }
                 has_move = true;
             }
             [BEGIN_VARIATION] => {
@@ -954,8 +970,7 @@ fn read_annotations(
 }
 
 fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()> {
-    let [code] = read_bytes(input)?;
-    let word = word_of(code, builder.position())?;
+    let word = read_word(input, builder.position())?;
     builder
         .play_uci(coordinates(word)?)
         .map_err(|_| damaged())?;
@@ -976,6 +991,7 @@ fn skip_annotations(annotations: &mut impl BufRead) -> io::Result<()> {
             [END_GAME] => return Ok(()),
             [MAIN_MOVE | BEGIN_VARIATION | END_VARIATION] => 0,
             [VARIATION_MOVE | SYMBOL] => 1,
+            [LONG_VARIATION_MOVE] => 2,
             [COMMENT] => read_number(annotations)?,
             _ => return Err(damaged()),
         };
@@ -1021,8 +1037,7 @@ pub(super) fn find_position(
 }
 
 fn read_main_move(input: &mut impl Read, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
-    let [code] = read_bytes(input)?;
-    legal_move(word_of(code, position)?, position)
+    legal_move(read_word(input, position)?, position)
 }
 
 /// The stored move in this position, or none for a null move.
@@ -1234,7 +1249,11 @@ mod tests {
         assert_eq!(builder.size(), MAX_STORED_GAME_SIZE);
 
         let mut annotations = &[SYMBOL, 1, END_GAME][..];
-        let result = read_annotations(&mut annotations, &mut io::empty(), &mut builder, 0);
+        let result = read_annotations(
+            &mut annotations,
+            &mut io::Read::take(io::empty(), 0),
+            &mut builder,
+        );
 
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
@@ -1247,7 +1266,11 @@ mod tests {
         bytes.extend_from_slice(b"the text");
         let mut annotations = bytes.as_slice();
 
-        let result = read_annotations(&mut annotations, &mut io::empty(), &mut builder, 0);
+        let result = read_annotations(
+            &mut annotations,
+            &mut io::Read::take(io::empty(), 0),
+            &mut builder,
+        );
 
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
         assert_eq!(annotations, b"the text");

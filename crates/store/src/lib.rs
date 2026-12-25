@@ -51,8 +51,8 @@
 //!
 //! | Part | Fields in file order |
 //! | --- | --- |
-//! | Games | For each game a byte of flags, the number of its main-line moves, its start position if it has one, the number of its tags, and for each tag the numbers that are the indexes of its name and its value. |
-//! | Moves | One byte per main-line move, its number among those that the pieces can reach (see `move_codes.rs`). 255 is a null move. |
+//! | Games | For each game a byte of flags, the number of bytes of its main line in Moves, its start position if it has one, the number of its tags, and for each tag the numbers that are the indexes of its name and its value. |
+//! | Moves | One byte per main-line move, its number among those that the pieces can reach (see `move_codes.rs`). 255 is a null move. In a position with more than 255 such numbers, 255 is followed by a second byte: 255 for a null move, or how far the number is above 255. |
 //! | Annotations | For each game with annotations, a sequence of the instructions below ending with byte 0. |
 //! | Tag names | Strings in order of first appearance. |
 //! | Tag values | Strings in order of first appearance. |
@@ -75,6 +75,7 @@
 //! | 4 | End the current variation. |
 //! | 5 | Add the following string as a comment. |
 //! | 6 | Add the following `u8` annotation symbol to the preceding move. |
+//! | 7 | As 2, for a move of two bytes. |
 //!
 //! An append that finds small segments at the end writes their games again in its own segment,
 //! which keeps their number small.

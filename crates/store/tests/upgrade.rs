@@ -9,7 +9,7 @@ use std::{env, process, thread};
 
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Outcome, Position as _};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Outcome, Position as _, PositionError};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
 use zobrist_store::{
     Database, GameColumn, GameQuery, HeaderRanges, OpenError, PendingWrite, RatedPlayers,
@@ -254,6 +254,46 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
     let mut database = Database::open(&path)?;
     let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
     assert_eq!(read, games);
+    Ok(())
+}
+
+#[test]
+fn a_game_with_more_moves_than_a_byte_counts_can_be_upgraded_and_added() -> Result<()> {
+    let directory = Directory::new("queens")?;
+    let fen: Fen = "knQ1QQQQ/pp5Q/QQ5Q/3Q3Q/Q6Q/Q6Q/Q6Q/QQQQQQQK w - - 0 1".parse()?;
+    let start: Chess = fen
+        .into_position(CastlingMode::Standard)
+        .or_else(PositionError::ignore_too_much_material)?;
+    let game = |main: &str, variations: &[&str]| -> Result<Game> {
+        let mut builder = GameBuilder::new(Vec::new(), start.clone());
+        builder.play_uci(main.parse()?).unwrap();
+        for variation in variations {
+            builder.begin_variation().unwrap();
+            builder.play_uci(variation.parse()?).unwrap();
+            builder.end_variation();
+        }
+        Ok(builder.finish(Outcome::Unknown))
+    };
+    let games = [
+        game("h8d4", &[])?,
+        game("a1b2", &["h8d4", "a1c3"])?,
+        game("h8d4", &["h8e5"])?,
+    ];
+    let path = directory.0.join("games.zobrist");
+    fs::write(&path, version_1(&games))?;
+    upgrade(&path)?;
+    append_database_game(&path, &games[1])?;
+
+    let mut database = Database::open(&path)?;
+    database.verify()?;
+    let stored: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+    assert_eq!(stored, [&games[..], &games[1..2]].concat());
+    let mut after = start.clone();
+    after.play_unchecked("h8d4".parse::<UciMove>()?.to_move(&start)?);
+    for (position, expected) in [(&start, 4), (&after, 2)] {
+        let found = database.search_position(position, None, NonZeroUsize::MIN)?;
+        assert_eq!(found.games.total, expected);
+    }
     Ok(())
 }
 
