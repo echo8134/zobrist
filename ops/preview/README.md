@@ -129,6 +129,7 @@ accounts start:
 | `administrators` in `workos` | List of WorkOS user IDs with the same right | nobody |
 | `signUp` | `approval` lets a new Google or email account wait for an administrator. `open` starts it at once while the server has room | `approval` |
 | `storage` | `totalBytes` for all accounts together and `accountBytes` for a new one | 10 GiB and 1 GiB |
+| `activity` | `true` lets players agree to share [what they use](#what-players-use) | `false` |
 
 Accounts in `users` and administrators start active. Every version of an
 analysis counts towards the limit, in blocks of 4,096 bytes. An account over its
@@ -140,6 +141,9 @@ with `PUT /api/admin/accounts/ID`. The body is
 `{"state":"active","storageBytes":1073741824}`, or the same with `blocked`. The
 answer is the new list. A block takes effect at the next request and deletes
 nothing. Changes need no restart.
+
+Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
+changes with `{"tier":"plus"}`. It is only a label that the player sees.
 
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
@@ -157,6 +161,76 @@ access is enough. The server keeps both in `preview.json.analyses/email.json` an
 sends from `no-reply@` the domain of the address, at most 50 emails a day. It needs
 outgoing HTTPS to `api.resend.com`, which the unit below does not allow. Treat
 backups of that folder like the key.
+
+## What players use
+
+With `"activity": true` the server takes a log of what a player uses in an app,
+such as the pages they open and the imports that fail. It takes entries only from
+accounts that said yes. Tell players what the log is for before you turn this on.
+Without the setting, the addresses below do not exist.
+
+`GET /api/activity/settings` shows the answer of the account, or `null` while
+there is none. `PUT` changes it:
+
+| Body | Effect |
+| --- | --- |
+| `{"log":"yes","topics":true,"text":1}` | Takes entries. `text` is the version of the question that the player saw |
+| `{"log":"yes","topics":false,"text":1}` | The same without the topics of questions to the Assistant. Topics from before are deleted |
+| `{"log":"no","text":1}` | Takes nothing and deletes all entries of the account |
+
+An app sends entries in batches with `POST /api/activity`. Every name in them
+comes from a list in `crates/server/src/activity.rs`. The server skips an entry
+with another name, says how many it skipped, and never stores a field that it does
+not know. `DELETE /api/activity` deletes the entries of the account and keeps its
+answer.
+
+The server answers 429 with the seconds to wait in `Retry-After` while it still
+stores another batch of the same account, and when the account has stored 1 MiB
+that day. The entries do not count towards its storage limit.
+
+The entries lie in `preview.json.analyses/activity/`, with a folder for each day
+and in it a file for each account. When it starts and once an hour, the server
+deletes days older than 90 days, the oldest days while the folder exceeds 1 GiB,
+and the entries of blocked accounts. Your backups keep them as long as you keep
+the backups. Before you turn the setting off for good, delete the folder, because
+then nothing deletes old days anymore.
+
+## Downloads for offline use
+
+The server can offer whole collections as files. They lie in a storage service that
+speaks the S3 protocol, and the server only signs links to them. To turn this on,
+write the settings into `preview.json.downloads` beside the configuration, with the
+same owner and mode, and restart. Without this file no download is offered. The
+server reads the lists from the storage itself, so it needs outgoing HTTPS to the
+endpoint, which the unit below does not allow. Snapshots leave the settings out, so
+that no copy holds the key. Write them again after a restore.
+
+```json
+{
+  "endpoint": "https://s3.example.com",
+  "region": "eu-1",
+  "bucket": "offline-games",
+  "keyId": "…",
+  "key": "…"
+}
+```
+
+Use a key that can only read this one bucket. The server never writes to it, and
+the key ID, but not the key, is part of every link. In the bucket:
+
+- `ID.json` lists the versions of the collection with that ID, the newest first. Each
+  entry has `sha256`, `date`, `bytes`, `formatVersion`, `games` and `notice`, a plain
+  text about the source of the games.
+- Each version is a file named after its SHA-256 in lowercase hex. Never change one.
+
+`GET /api/collections/ID/download` answers an account that may read the collection
+with the first entry, a link in `url` and its end in `expiresAt`. `?sha256=` asks for
+another version of the list. A link works for one hour and for anyone who has it.
+
+To offer a new version, upload its file first and then the list. Keep the earlier
+version for 7 days, so that a paused download can go on. To withdraw a download,
+upload an empty list, `[]`, and delete the files. The server reads the list for every
+request, so none of this needs a restart.
 
 ## Guest layout and startup
 

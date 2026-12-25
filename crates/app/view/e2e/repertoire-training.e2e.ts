@@ -45,6 +45,18 @@ async function asks(
   await expect(panel(app).$(`p=${left} positions left`)).toBeDisplayed();
 }
 
+/** The driver's own choice changes a select without telling the view. */
+const pick = (app: WebdriverIO.Browser, label: string, value: string) =>
+  app.execute(
+    `const select = [...document.querySelectorAll("main:not([hidden]) label")]
+      .find((each) => each.firstChild.textContent === arguments[0])
+      .querySelector("select");
+    select.value = arguments[1];
+    select.dispatchEvent(new Event("change", { bubbles: true }));`,
+    label,
+    value,
+  );
+
 async function train(app: WebdriverIO.Browser, role: string) {
   await allCollections(app);
   await app.$("aria/Manage Lines.zobrist").click();
@@ -82,7 +94,7 @@ describe("the training of an opening repertoire", () => {
       await importPgn(app, source, database);
       const bytes = readFileSync(database);
       await train(app, "White repertoire");
-      await expect(main(app).$("select")).not.toExist();
+      await expect(main(app).$("label*=Play")).not.toExist();
 
       await asks(app, "White", start, "2 of 2");
       await playExercise(app, "white", "d2", "d3");
@@ -111,13 +123,7 @@ describe("the training of an opening repertoire", () => {
     await visitPage(work, "Files", async (app) => {
       await train(app, "Repertoire for both colors");
       await asks(app, "Black", "1. e4", "2 of 4");
-      const play = (value: string) =>
-        app.execute(
-          `const select = document.querySelector("main:not([hidden]) select");
-          select.value = arguments[0];
-          select.dispatchEvent(new Event("change", { bubbles: true }));`,
-          value,
-        );
+      const play = (value: string) => pick(app, "Play", value);
       await play("white");
       await known(app, "You know all 2 positions");
       await play("black");
@@ -128,6 +134,51 @@ describe("the training of an opening repertoire", () => {
       await known(app, "You know all 2 positions");
       await play("");
       await known(app, "You know all 4 positions");
+    });
+  }).timeout(60_000);
+
+  it("asks a few new positions a day and keeps the chosen number", async () => {
+    const pawns = [..."abcdefgh"].map((file) => [`${file}2`, `${file}3`]);
+    const further = [..."abcd"].map((file) => [`${file}3`, `${file}4`]);
+    const moves = [...pawns, ...further] as [string, string][];
+    const reply = (to: string) => `${to[0]}${9 - Number(to[1])}`;
+    const line = moves.map(([, to], i) => `${i + 1}. ${to} ${reply(to)}`);
+    writeFileSync(source, `${line.join(" ")} *\n`);
+    const position = (app: WebdriverIO.Browser, index: number, left: number) =>
+      asks(
+        app,
+        "White",
+        line.slice(0, index).join(" ") || start,
+        `${left} of 12`,
+      );
+
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, database);
+      await train(app, "White repertoire");
+      await position(app, 0, 12);
+      await pick(app, "New positions", "10");
+      for (const [index, [from, to]] of moves.slice(0, 10).entries()) {
+        await position(app, index, 10 - index);
+        await playExercise(app, "white", from, to);
+      }
+      await expect(main(app).$('[role="status"]')).toHaveText(
+        "You are done for today. 2 new positions wait for the next days.",
+      );
+      await pick(app, "New positions", "20");
+      await position(app, 10, 2);
+    });
+    // The choice and the count of the day outlast the app.
+    await visitPage(work, "Files", async (app) => {
+      await train(app, "White repertoire");
+      await expect(main(app).$("label*=New positions").$("select")).toHaveValue(
+        "20",
+      );
+      await position(app, 10, 2);
+      await pick(app, "New positions", "10");
+      await expect(main(app).$('[role="status"]')).toHaveText(
+        "You are done for today. 2 new positions wait for the next days.",
+      );
     });
   }).timeout(60_000);
 

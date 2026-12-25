@@ -688,6 +688,50 @@ describe("the board's position in a collection", () => {
     });
   });
 
+  it("cites and inserts a matching game from the list beside the board", async () => {
+    await onSharedCollection(async (app, _browse) => {
+      await app.$("header").$("aria/New board").click();
+      await choose("View", "Add database", app);
+      const pane = () => tile("Database", app);
+      const act = async (name: string) => {
+        await nativeClick(
+          app,
+          pane()
+            .$('table[aria-label="Matching games"]')
+            .$('button[aria-label="Select Ada – Ben"]'),
+          "right",
+        );
+        await app
+          .$('[role="menu"][aria-label="Game actions"]')
+          .$(`[role="menuitem"][aria-label="${name}"]`)
+          .click();
+      };
+      await act("Cite in New game");
+      const cited = pane().$(
+        "p=Cited at the start. Reference Games has a copy.",
+      );
+      await expect(cited).toBeDisplayed();
+      // The line is as high as its text and leaves the rest of the tile to the games.
+      const spare = await app.execute(
+        `const text = document.createRange();
+        text.selectNodeContents(arguments[0]);
+        const { paddingTop, paddingBottom } = getComputedStyle(arguments[0]);
+        return arguments[0].clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom) - text.getBoundingClientRect().height;`,
+        await cited.getElement(),
+      );
+      expect(Number(spare)).toBeLessThan(10);
+      await expect(
+        tile("Notation", app).$("button*=Ada – Ben"),
+      ).toBeDisplayed();
+      await act("Insert into New game");
+      await expect(tile("Notation", app).$("button=e4")).toBeDisplayed();
+      await act("Insert into New game");
+      await expect(
+        pane().$("p=New game already has all moves of this game"),
+      ).toBeDisplayed();
+    });
+  });
+
   it("keeps a whole game in view below many moves and reaches it by keyboard", async () => {
     const source = join(directory, "First moves.pgn");
     const first =

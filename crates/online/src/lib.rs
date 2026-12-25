@@ -33,7 +33,7 @@ pub use player::{
     LICHESS_GAME, PlayerExportError, download_player_games, download_player_games_for_task,
     download_player_games_with_history, player_games_for_import,
 };
-pub use studies::{RECONNECT_STUDIES, Study, download_study, list_studies};
+pub use studies::{RECONNECT_STUDIES, Study, chapter_study, download_study, list_studies};
 pub use tablebase::{
     TablebaseDistance, TablebaseError, TablebaseMove, TablebaseOutcome, TablebaseResult,
     fetch_table, lookup_tablebase,

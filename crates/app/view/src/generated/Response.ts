@@ -129,7 +129,11 @@ path: string | null,
 /**
  * Every game with something to cite, in the order of the collection.
  */
-games: Array<CitedGame>, } | { "type": "LibraryCards", 
+games: Array<CitedGame>, } | { "type": "ListLibraryStudies", 
+/**
+ * The database of each study, by the ID of the study.
+ */
+studies: { [key in string]: string }, } | { "type": "LibraryCards", 
 /**
  * Personal collection settings.
  */
@@ -541,7 +545,11 @@ appearance: BoardAppearance, } | { "type": "SetBoardAppearance",
 /**
  * The preferences to apply to every board.
  */
-appearance: BoardAppearance, } | { "type": "PickEnginePath", 
+appearance: BoardAppearance, } | { "type": "IsNewPlayer", 
+/**
+ * True from the first start on this device until the welcome ends.
+ */
+new: boolean, } | { "type": "EndWelcome" } | { "type": "PickEnginePath", 
 /**
  * Absent after cancellation.
  */
@@ -713,7 +721,11 @@ games: number | null, } | { "type": "CountGames",
 /**
  * In the order of the request, with none for a database that cannot be read as it is.
  */
-games: Array<number | null>, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
+games: Array<number | null>, } | { "type": "RevealDatabase" } | { "type": "ExportDatabase", 
+/**
+ * How many games it holds, or none if the player closed the dialog.
+ */
+games: number | null, } | { "type": "RemoveDatabase", 
 /**
  * Names and locations after removal.
  */

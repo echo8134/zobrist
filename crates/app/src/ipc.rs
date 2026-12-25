@@ -29,6 +29,7 @@ mod session;
 mod tablebase;
 mod tablebase_download;
 mod tablebase_files;
+mod welcome;
 mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
@@ -50,8 +51,8 @@ pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
     ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training,
-    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    NewPositions, PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult,
+    Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -80,6 +81,7 @@ pub use printing::{DatabaseGame, Diagram, Paper};
 pub use session::{BoardPicture, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
 pub use tablebase_files::{TablebaseFiles, TablebaseFilesAction};
+pub use welcome::WelcomeRequest;
 pub use workos::{ZobristAccount, ZobristRow};
 
 use std::collections::BTreeMap;
@@ -135,6 +137,8 @@ pub enum DesktopRequest {
     Cloud(CloudRequest),
     /// Requests about the player's own language model.
     Assistant(AssistantRequest),
+    /// Requests about the welcome of a new player.
+    Welcome(WelcomeRequest),
 }
 
 /// What the view can ask for.
@@ -750,6 +754,11 @@ pub enum Response {
         /// Every game with something to cite, in the order of the collection.
         games: Vec<CitedGame>,
     },
+    /// The Lichess studies in the library.
+    ListLibraryStudies {
+        /// The database of each study, by the ID of the study.
+        studies: BTreeMap<String, PathBuf>,
+    },
     /// Current profile metadata by path.
     LibraryCards {
         /// Personal collection settings.
@@ -1220,6 +1229,13 @@ pub enum Response {
         /// The preferences to apply to every board.
         appearance: BoardAppearance,
     },
+    /// Whether the player still has to be welcomed.
+    IsNewPlayer {
+        /// True from the first start on this device until the welcome ends.
+        new: bool,
+    },
+    /// The welcome will not show again.
+    EndWelcome,
     /// The executable path selected on this computer.
     PickEnginePath {
         /// Absent after cancellation.
@@ -1406,6 +1422,12 @@ pub enum Response {
     },
     /// The file manager received the selected location.
     RevealDatabase,
+    /// The whole database left the app as PGN.
+    ExportDatabase {
+        /// How many games it holds, or none if the player closed the dialog.
+        #[ts(type = "number | null")]
+        games: Option<u64>,
+    },
     /// The remaining databases after forgetting an entry.
     RemoveDatabase {
         /// Names and locations after removal.

@@ -6,10 +6,13 @@ export type AccountDecision = {
   state: "active" | "blocked";
   storageBytes: number;
 };
+/** A label without any effect. */
+export type Tier = "free" | "plus";
 export type Account = {
   id: string;
   name: string;
   email?: string;
+  tier: Tier;
   usedBytes: number;
   administrator: boolean;
 } & ({ state: "waiting" } | AccountDecision);
@@ -44,6 +47,7 @@ export type LogEntry = {
       storageBytes: number;
     }
   | { kind: "blocked"; account: string }
+  | { kind: "tierChanged"; account: string; tier: Tier }
   | { kind: "emailsOn"; to: string }
 );
 export type LogPage = {
@@ -264,6 +268,11 @@ export function client(
       request<Register>(`admin/accounts/${encodeURIComponent(id)}`, {
         method: "PUT",
         body: JSON.stringify(decision),
+      }),
+    setTier: (id: string, tier: Tier) =>
+      request<Register>(`admin/accounts/${encodeURIComponent(id)}/tier`, {
+        method: "PUT",
+        body: JSON.stringify({ tier }),
       }),
     sendFeedback: (text: string) =>
       request<null>("feedback", {

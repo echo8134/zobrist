@@ -10,6 +10,10 @@ export type Training = {
  */
 positions: number, 
 /**
- * Those that are new, due or missed.
+ * Those that are due or missed, and the new ones of today.
  */
-left: number, next: TrainingStep, };
+left: number, 
+/**
+ * The new ones that are left for later days.
+ */
+waiting: number, next: TrainingStep, };

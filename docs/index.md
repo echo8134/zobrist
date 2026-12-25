@@ -33,7 +33,7 @@ titleTemplate: false
       </li>
       <li style="--topic: var(--topic-engine)">
         <p class="sample">White mates in 2</p>
-        <h3><a href="./first-game.html#_4-ask-an-engine">Ask an engine</a></h3>
+        <h3><a href="./engines.html">Ask an engine</a></h3>
         <p>Install Stockfish or another open-source engine inside the app. It runs on your computer.</p>
       </li>
       <li style="--topic: var(--topic-train)">

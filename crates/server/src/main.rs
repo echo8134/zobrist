@@ -1,9 +1,11 @@
 //! Shared reference searches and private, versioned analyses for the web client.
 
 mod accounts;
+mod activity;
 mod administration;
 mod analyses;
 mod diagnostics;
+mod downloads;
 mod editor;
 mod feedback;
 mod log;
@@ -38,6 +40,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use accounts::{Accounts, Collection, User};
 use diagnostics::SaveDiagnostics;
+use downloads::Bucket;
 use mail::Mail;
 use origin::Origin;
 use reports::Reports;
@@ -111,6 +114,7 @@ fn router(
             }),
         )
         .merge(references::routes())
+        .merge(downloads::routes(Bucket::beside(&arguments.config)?))
         .merge(analyses::routes(
             storage.clone(),
             arguments.save_diagnostics.clone(),
@@ -119,6 +123,11 @@ fn router(
         .merge(feedback::routes(storage.clone(), mail.clone()))
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
+        .merge(if accounts.activity {
+            activity::routes(storage.clone())
+        } else {
+            Router::new()
+        })
         .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports

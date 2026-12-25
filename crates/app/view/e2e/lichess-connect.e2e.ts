@@ -309,6 +309,7 @@ describe("connecting a Lichess account", () => {
       `[Event "Practice"]
 [StudyName "My blitz games"]
 [ChapterName "First"]
+[ChapterURL "https://lichess.org/study/Study002/Chapter1"]
 [White "Ada"]
 [Black "Ben"]
 [Result "*"]
@@ -318,6 +319,7 @@ describe("connecting a Lichess account", () => {
 [Event "Practice"]
 [StudyName "My blitz games"]
 [ChapterName "Second"]
+[ChapterURL "https://lichess.org/study/Study002/Chapter2"]
 [White "Cara"]
 [Black "Dan"]
 [Result "*"]
@@ -354,7 +356,18 @@ describe("connecting a Lichess account", () => {
         await expect(group).toHaveText(
           expect.stringContaining("Imported 2 games from “My blitz games”."),
         );
-        await group.$("button=Open database").click();
+        // The study is in the library now, and no other one is.
+        await expect(group).toHaveText(
+          expect.stringContaining("In your library"),
+        );
+        await expect(choose).not.toExist();
+        await expect(
+          group.$('button[aria-label="Import My blitz games again"]'),
+        ).toBeEnabled();
+        await expect(
+          group.$$('button[aria-label^="Open "]'),
+        ).toBeElementsArrayOfSize(1);
+        await group.$('button[aria-label="Open My blitz games"]').click();
         await expectSelectedCollection(app, saved);
         const main = app.$("main:not([hidden])");
         await expect(main.$("td=Ada")).toBeDisplayed();

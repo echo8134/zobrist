@@ -1,11 +1,14 @@
+mod activity;
 mod analyses;
 mod diagnostics;
+mod downloads;
 mod editor;
 mod feedback;
 mod log;
 mod mail;
 mod reports;
 mod storage;
+mod tiers;
 mod workos;
 
 use std::fs;
@@ -154,6 +157,7 @@ async fn every_api_route_requires_one_valid_bearer_header() {
         "/api/me",
         "/api/collections/club/position?page=0",
         "/api/collections/club/games/1",
+        "/api/collections/club/download",
         &format!("/api/me?code={}", preview.alice),
     ] {
         let request = Request::get(uri).body(Body::empty()).unwrap();
@@ -186,12 +190,12 @@ async fn each_user_only_sees_and_opens_their_own_collections() {
     assert_eq!(
         preview.get("/api/me", &preview.alice, StatusCode::OK).await,
         json!({"id":"alice","name":"Alice","state":"active","storageBytes":1_073_741_824,
-            "usedBytes":0,"administrator":false,"collections":[{"id":"club","name":"Club games"}]})
+            "usedBytes":0,"administrator":false,"tier":"free","collections":[{"id":"club","name":"Club games"}]})
     );
     assert_eq!(
         preview.get("/api/me", &preview.bob, StatusCode::OK).await,
         json!({"id":"bob","name":"Bob","state":"active","storageBytes":1_073_741_824,
-            "usedBytes":0,"administrator":false,"collections":[{"id":"archive","name":"Archive"}]})
+            "usedBytes":0,"administrator":false,"tier":"free","collections":[{"id":"archive","name":"Archive"}]})
     );
     for (code, foreign) in [(&preview.alice, "archive"), (&preview.bob, "club")] {
         for resource in ["position", "games/1"] {
@@ -229,7 +233,7 @@ async fn optional_descriptions_are_shown_only_for_granted_collections() {
     assert_eq!(
         preview.get("/api/me", &preview.alice, StatusCode::OK).await,
         json!({"id":"alice","name":"Alice","state":"active","storageBytes":1_073_741_824,
-            "usedBytes":0,"administrator":false,"collections":[
+            "usedBytes":0,"administrator":false,"tier":"free","collections":[
             {"id":"archive","name":"All Games"},
             {"id":"club","name":"Club & Amateur Games","description":"Games from club players."},
             {"id":"rating-gap","name":"Rating Disparity","description":"At least 300 Elo apart."}
@@ -238,7 +242,7 @@ async fn optional_descriptions_are_shown_only_for_granted_collections() {
     assert_eq!(
         preview.get("/api/me", &preview.bob, StatusCode::OK).await,
         json!({"id":"bob","name":"Bob","state":"active","storageBytes":1_073_741_824,
-            "usedBytes":0,"administrator":false,"collections":[
+            "usedBytes":0,"administrator":false,"tier":"free","collections":[
             {"id":"club","name":"Club & Amateur Games","description":"Games from club players."}
         ]})
     );
