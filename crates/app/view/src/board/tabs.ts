@@ -58,9 +58,11 @@ export type RecentGame = {
 export type PastedText = {
   /** All games of the text, also the one on the board. */
   games: number;
+  /** How many of them are in the account already. Only the web app saves them one by one. */
+  saved?: number;
 } & (
   | { kind: "Offered"; text: string; problem?: string }
-  | { kind: "Saving" }
+  | { kind: "Saving"; stop?: () => void }
   | { kind: "Saved"; path: string; problem: string | null }
 );
 
@@ -1285,7 +1287,9 @@ export type SaveTool =
   | "ConfirmDatabase";
 
 /** Whether the game has a place in a PGN file or a database, which Save writes again. */
-export function savesInPlace(picture: GamePicture) {
+export function savesInPlace(
+  picture: Pick<GamePicture, "file" | "databaseNumber">,
+) {
   return picture.file !== null || picture.databaseNumber !== undefined;
 }
 

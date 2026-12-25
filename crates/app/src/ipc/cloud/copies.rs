@@ -112,12 +112,12 @@ impl CloudFile {
     }
 }
 
-/// A file with the link to it.
+/// A file, with the link to it if the request named its hash.
 #[derive(Deserialize)]
 struct Described {
     #[serde(flatten)]
     file: CloudFile,
-    url: Url,
+    url: Option<Url>,
 }
 
 /// A collection that the player can download.
@@ -306,10 +306,14 @@ const fn explain(refusal: CloudRefusal) -> &'static str {
         CloudRefusal::Unavailable | CloudRefusal::SignedOut | CloudRefusal::Expired => {
             "Sign in to Zobrist to go on with the download."
         }
+        CloudRefusal::SecondStep => "Finish your sign-in to go on with the download.",
         CloudRefusal::Waiting => "Your Zobrist account is waiting for approval.",
         CloudRefusal::Blocked => "Your Zobrist account is blocked.",
         CloudRefusal::Offline => LOST,
         CloudRefusal::CollectionMissing => "Zobrist Cloud no longer offers this database.",
+        CloudRefusal::TooManyDownloads => {
+            "You started or continued too many downloads within 24 hours. Continue later."
+        }
         CloudRefusal::GameMissing
         | CloudRefusal::PageMissing
         | CloudRefusal::Mismatch
@@ -464,7 +468,7 @@ fn wait(attempt: u32, task: &PendingWrite) -> io::Result<()> {
 }
 
 impl CloudState {
-    /// Asks for the newest version of a collection's file, or for the one with this hash.
+    /// Asks for the newest version of a collection's file, or for a link to the one with this hash.
     fn describe(&self, collection: &str, digest: Option<&str>) -> Result<Described, CloudRefusal> {
         let access = self.access()?;
         let epoch = self.desk().epoch;
@@ -477,10 +481,12 @@ impl CloudState {
                 .ok()
                 .filter(|described| {
                     // Only a server on this machine may give a link without encryption.
-                    let safe = described.url.scheme() == "https"
-                        || (described.url.scheme() == "http"
-                            && access.origin.scheme() == "http"
-                            && described.url.host() == access.origin.host());
+                    let safe = described.url.as_ref().is_none_or(|url| {
+                        url.scheme() == "https"
+                            || (url.scheme() == "http"
+                                && access.origin.scheme() == "http"
+                                && url.host() == access.origin.host())
+                    });
                     safe && described.file.plain()
                         && digest.is_none_or(|digest| digest == described.file.sha256)
                 })
@@ -491,6 +497,7 @@ impl CloudState {
                 CloudConnection::Connected { .. } => CloudRefusal::Failed,
             }),
             (404, _) => Err(CloudRefusal::CollectionMissing),
+            (429, _) => Err(CloudRefusal::TooManyDownloads),
             (502..=504, _) => Err(CloudRefusal::Offline),
             _ => Err(CloudRefusal::Failed),
         }
@@ -699,7 +706,7 @@ impl CloudState {
                 Some(link) => Ok(link),
                 None => self
                     .describe(collection, Some(&file.sha256))
-                    .map(|described| described.url),
+                    .and_then(|described| described.url.ok_or(CloudRefusal::Failed)),
             };
             let before = length;
             match found {
