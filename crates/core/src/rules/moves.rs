@@ -313,6 +313,8 @@ impl ChessPosition {
                     continue;
                 }
                 Piece::Knight => reach::knight(from),
+                Piece::Bishop if !reach::diagonal_lines(from).meets(allowed) => continue,
+                Piece::Rook if !reach::straight_lines(from).meets(allowed) => continue,
                 Piece::Bishop => reach::bishop(from, occupied),
                 Piece::Rook => reach::rook(from, occupied),
                 Piece::Queen => reach::bishop(from, occupied) | reach::rook(from, occupied),

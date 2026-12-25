@@ -176,10 +176,11 @@ impl Board {
         let mut attackers = self.pieces(by, Piece::Knight) & reach::knight(square)
             | self.pieces(by, Piece::King) & reach::king(square)
             | self.pieces(by, Piece::Pawn) & reach::pawn(by.other(), square);
-        if !straight.is_empty() {
+        // Mostly no such piece is on a line with the square, and then following them is wasted.
+        if straight.meets(reach::straight_lines(square)) {
             attackers = attackers | straight & reach::rook(square, occupied);
         }
-        if !diagonal.is_empty() {
+        if diagonal.meets(reach::diagonal_lines(square)) {
             attackers = attackers | diagonal & reach::bishop(square, occupied);
         }
         attackers

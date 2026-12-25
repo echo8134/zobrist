@@ -102,12 +102,16 @@ impl WrittenMove {
             }
             Self::Piece(written) => written,
         };
+        let mut from = own(written.piece);
+        // A pawn stays on its file unless it captures.
+        let stays = written.piece == Piece::Pawn && !written.captures;
+        if let Some(file) = written.from_file.or(stays.then_some(written.to.file())) {
+            from = from & Squares::on_file(file);
+        }
         let mut found = None;
-        let another = position.find_move(
-            own(written.piece),
-            Squares::only(written.to),
-            |chess_move| written.fits(chess_move) && found.replace(chess_move).is_some(),
-        );
+        let another = position.find_move(from, Squares::only(written.to), |chess_move| {
+            written.fits(chess_move) && found.replace(chess_move).is_some()
+        });
         if another.is_some() {
             return Err(MoveMismatch::Ambiguous);
         }
@@ -201,9 +205,10 @@ impl fmt::Display for WrittenMove {
         if written.captures {
             formatter.write_char('x')?;
         }
-        write!(formatter, "{}", written.to)?;
+        written.to.fmt(formatter)?;
         if let Some(piece) = written.promotion {
-            write!(formatter, "={}", piece.letter())?;
+            formatter.write_char('=')?;
+            formatter.write_char(piece.letter())?;
         }
         Ok(())
     }
@@ -290,7 +295,8 @@ impl fmt::Display for Coordinates {
         else {
             return formatter.write_str("0000");
         };
-        write!(formatter, "{from}{to}")?;
+        from.fmt(formatter)?;
+        to.fmt(formatter)?;
         match promotion {
             Some(piece) => formatter.write_char(piece.letter().to_ascii_lowercase()),
             None => Ok(()),
