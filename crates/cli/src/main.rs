@@ -97,7 +97,7 @@ enum PgnCommand {
 
 #[derive(Subcommand)]
 enum DatabaseCommand {
-    /// Print how many games a database holds.
+    /// Print how many games a database holds, and check the games and the index.
     Info {
         /// The database file to inspect.
         database: PathBuf,
@@ -669,7 +669,12 @@ fn info(path: &Path) -> Result<usize, Failure> {
     let database = Database::open(path).map_err(cannot_read)?;
     database.verify().map_err(cannot_read)?;
     writeln!(io::stdout().lock(), "games: {}", database.game_count())?;
-    Ok(0)
+    match database.verify_index() {
+        Err(OpenError::Damaged) => Err(Failure::Read(io::Error::other(
+            "the position index is damaged. The games are intact, but lists and searches are slow",
+        ))),
+        checked => checked.map(|()| 0).map_err(cannot_read),
+    }
 }
 
 fn upgrade(path: &Path) -> Result<usize, Failure> {
