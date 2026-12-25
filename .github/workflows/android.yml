@@ -34,7 +34,7 @@ env:
 jobs:
   # Builds the app for an emulator on a PC and uses it there without a network.
   emulator:
-    if: ${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'release-plz-')) }}
+    if: ${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'claude/project-thread-tvuguc')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

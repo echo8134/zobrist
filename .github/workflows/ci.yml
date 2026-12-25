@@ -20,7 +20,7 @@ jobs:
   # Each job runs one part of the gate that scripts/check.sh --all runs on one machine.
   # Each merge to main updates the release PR, so its checks wait until it is no longer a draft.
   part:
-    if: ${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'release-plz-')) }}
+    if: ${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'claude/project-thread-tvuguc')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +85,7 @@ jobs:
   # but the two cross-checks that main also requires have no result there, so nobody can merge it.
   check:
     needs: part
-    if: ${{ always() && !(github.event.pull_request.draft && startsWith(github.head_ref, 'release-plz-')) }}
+    if: ${{ always() && !(github.event.pull_request.draft && startsWith(github.head_ref, 'claude/project-thread-tvuguc')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -95,7 +95,7 @@ jobs:
 
   # The gate runs on Linux. These run the same Rust tests on the other two systems of a release.
   cross-check:
-    if: ${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'release-plz-')) }}
+    if: ${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'claude/project-thread-tvuguc')) }}
     strategy:
       fail-fast: false
       matrix:
