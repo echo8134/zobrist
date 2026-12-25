@@ -475,7 +475,11 @@ further: number, } | { "type": "OpenGameLink",
 /**
  * The outcome of the fetch.
  */
-answer: OpenGameLinkAnswer, } | { "type": "OpenDatabaseGame", 
+answer: OpenGameLinkAnswer, } | { "type": "TakeGameLink", 
+/**
+ * Absent when no link is left.
+ */
+link: string | null, } | { "type": "OpenDatabaseGame", 
 /**
  * Opening a native game never attaches a PGN save target.
  */
