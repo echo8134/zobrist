@@ -1431,11 +1431,17 @@ test("a pasted game that finishes on the other board opens in the background", a
   vi.mocked(ask).mockResolvedValueOnce({
     type: "OpenPgnText",
     opened: { game: 3, picture: pictureAfterE4, problem: null },
+    further: 1,
   });
   const parsed = open();
   change({ type: "showTab", game: 2 });
   await parsed;
   expect(shown().shownTab).toBe(2);
+  expect(shown().tabs[2]?.pasted).toEqual({
+    kind: "Offered",
+    text: "1. e4 *",
+    games: 2,
+  });
   expect(shown().pairs).toEqual([
     { left: { board: 1 }, right: { board: 2 }, share: 50 },
   ]);
@@ -3213,6 +3219,7 @@ test.each([
   vi.mocked(ask).mockResolvedValueOnce({
     type: "OpenPgnText",
     opened: { game: 2, picture, problem: null },
+    further: 0,
   });
   await submit();
   expect(ask).toHaveBeenCalledWith({ type: "OpenPgnText", text });
@@ -3242,6 +3249,7 @@ test("a failed PGN keeps the draft and discards the partial board", async () => 
   vi.mocked(ask).mockResolvedValueOnce({
     type: "OpenPgnText",
     opened: { game: 2, picture, problem: "illegal move Ke3, 2 moves kept" },
+    further: 0,
   });
   await submit();
   expect(ask).toHaveBeenLastCalledWith({ type: "CloseGame", game: 2 });

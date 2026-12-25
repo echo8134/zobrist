@@ -8,7 +8,7 @@ export type SessionRequest = { "type": "PrepareToClose",
 /**
  * Whether the player has closed the window again.
  */
-abandon: boolean, } | { "type": "RestoreBoards" } | { "type": "CheckpointBoards", 
+abandon: boolean, } | { "type": "RestoreBoards" } | { "type": "TakeGameLink" } | { "type": "CheckpointBoards", 
 /**
  * The open boards in tab order.
  */

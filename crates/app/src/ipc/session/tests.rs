@@ -28,6 +28,7 @@ fn ask(games: &SharedGames, directory: &Path, request: Value) -> io::Result<Valu
         | DesktopRequest::Account(_)
         | DesktopRequest::Appearance(_)
         | DesktopRequest::Welcome(_)
+        | DesktopRequest::PuzzlePackages(_)
         | DesktopRequest::Databases(_)
         | DesktopRequest::Broadcast(_)
         | DesktopRequest::Cloud(_)
@@ -876,4 +877,33 @@ fn closing_again_abandons_both_the_download_and_the_import() -> io::Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn hands_out_each_received_game_link_once_and_empties_foreign_addresses() -> io::Result<()> {
+    let directory = directory("game-links")?;
+    let games = SharedGames::default();
+    for address in [
+        "zobrist://game?link=https%3A%2F%2Flichess.org%2FabCD1234",
+        "zobrist://game/?from=extension&link=https://lichess.org/abCD1234/black",
+        "zobrist://game",
+        "zobrist://open?link=https%3A%2F%2Flichess.org%2FabCD1234",
+        "https://game?link=https%3A%2F%2Flichess.org%2FabCD1234",
+        "--profile-id",
+    ] {
+        games.receive_link(address);
+    }
+    let take = || ask(&games, &directory, json!({"type":"TakeGameLink"}));
+    for link in [
+        "https://lichess.org/abCD1234",
+        "https://lichess.org/abCD1234/black",
+        "",
+        "",
+        "",
+        "",
+    ] {
+        assert_eq!(take()?, json!({"type":"TakeGameLink","link":link}));
+    }
+    assert_eq!(take()?, json!({"type":"TakeGameLink","link":null}));
+    fs::remove_dir_all(directory)
 }

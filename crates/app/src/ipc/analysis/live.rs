@@ -12,7 +12,7 @@ use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_engine::{Engine, LineCount, MoveGrade, Position as EnginePosition, grade_moves};
 
-use crate::ipc::engines::{program_to_start, this_computer};
+use crate::ipc::engines::{has_default, program_to_start, this_computer};
 use crate::ipc::{MoveSquares, Response, SharedGames};
 
 /// The colors settle within this time, and the engine then rests until the next position.
@@ -174,12 +174,18 @@ impl LiveSlot {
                 return LiveAnalysis::Stopped;
             }
         };
-        let answer = Run::at(shown, previous, directory).and_then(|run| {
+        let answer = has_default(directory).and_then(|found| {
+            if !found {
+                return Ok(None);
+            }
+            let run = Run::at(shown, previous, directory)?;
             let snapshot = run.engine.snapshot().map_err(io::Error::other)?;
-            Ok((run, snapshot))
+            Ok(Some((run, snapshot)))
         });
         match answer {
-            Ok((run, snapshot)) => {
+            // The grades are on from the start, so a player without an engine never asked for one.
+            Ok(None) => LiveAnalysis::Stopped,
+            Ok(Some((run, snapshot))) => {
                 *slot = Slot::Running(run);
                 if snapshot.revision != revision {
                     // A newer look has already taken the engine to another position.
@@ -424,13 +430,9 @@ done
     }
 
     #[test]
-    fn says_that_an_engine_is_missing_and_needs_none_after_mate() -> io::Result<()> {
+    fn stays_quiet_without_an_engine_and_needs_none_after_mate() -> io::Result<()> {
         let board = Board::new("1. f3 e5 2. g4 Qh4# *")?;
-        assert_eq!(
-            board.live("Look")?,
-            json!({"type":"Failed",
-                "message":"Open Engines to add or install a local UCI engine."})
-        );
+        assert_eq!(board.live("Look")?, json!({"type":"Stopped"}));
         board.ask(json!({"type":"GoTo","game":board.game,"place":[0,0,0,0]}))?;
         assert_eq!(
             board.live("Look")?,
