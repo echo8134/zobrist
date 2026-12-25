@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::error::Error;
+use std::io::{Seek, SeekFrom, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
@@ -15,8 +16,8 @@ use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_store::{
     AnnotationKind, AnnotationQuery, ComparisonGame, ComparisonMove, Database, DatabaseMove,
     DatabaseWriter, GameColumn, GameQuery, HeaderRanges, MaterialQuery, NameColumn, NameKind,
-    NameQuery, PgnGameRow, PlacementQuery, PositionComparison, RatedPlayers, SideMaterial,
-    append_database_game, pgn_year, replace_database_game,
+    NameQuery, OpenError, PgnGameRow, PlacementQuery, PositionComparison, RatedPlayers,
+    SideMaterial, append_database_game, pgn_year, replace_database_game,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -70,6 +71,11 @@ fn indexes(bytes: &[u8]) -> Vec<Range<usize>> {
     places
         .map(|(start, length)| start..start + length)
         .collect()
+}
+
+fn write_at(mut file: &fs::File, bytes: &[u8], place: usize) -> io::Result<()> {
+    file.seek(SeekFrom::Start(place as u64))?;
+    file.write_all(bytes)
 }
 
 /// Opens a copy of a collection whose indexes are damaged, so that every search reads its games.
@@ -1549,5 +1555,53 @@ fn games_with_pieces_on_their_squares_are_found_with_and_without_an_index() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_changed_byte_of_an_index_is_reported_wherever_it_lies() {
+    let directory = Directory::new("verified").unwrap();
+    let path = directory.0.join("games");
+    let games = varied_games(604).unwrap();
+    grow(&path, &games, 400).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let ranges = indexes(&bytes);
+    assert_eq!(ranges.len(), 2);
+    assert!(Database::open(&path).unwrap().verify_index().is_ok());
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    // Every byte would take minutes. The step is a prime, so that it meets all kinds of regions.
+    for place in ranges.into_iter().flat_map(|range| range.step_by(97)) {
+        write_at(&file, &[bytes[place] ^ 1], place).unwrap();
+        let database = Database::open(&path).unwrap();
+        let checked = database.verify_index();
+        assert!(matches!(checked, Err(OpenError::Damaged)), "byte {place}");
+        write_at(&file, &[bytes[place]], place).unwrap();
+    }
+    let database = Database::open(&path).unwrap();
+    assert!(database.verify_index().is_ok());
+    assert!(database.verify().is_ok());
+}
+
+#[test]
+fn a_missing_index_is_reported_only_for_many_games() {
+    let directory = Directory::new("missing").unwrap();
+    for (count, is_sound) in [(127, true), (128, false)] {
+        let path = directory.0.join(count.to_string());
+        store(&path, &varied_games(count).unwrap()).unwrap();
+        assert!(Database::open(&path).unwrap().verify_index().is_ok());
+        let mut bytes = fs::read(&path).unwrap();
+        let state = usize::from_le_bytes(array::from_fn(|index| bytes[12 + index]));
+        let stored = indexes(&bytes).len();
+        // The newest state names no index any more.
+        bytes[state + 40..state + 44].fill(0);
+        bytes.truncate(bytes.len() - 16 * stored);
+        let length = u32::try_from(bytes.len() - state).unwrap();
+        bytes[20..24].copy_from_slice(&length.to_le_bytes());
+        let checksum = crc32fast::hash(&bytes[state..]);
+        bytes[24..28].copy_from_slice(&checksum.to_le_bytes());
+        fs::write(&path, bytes).unwrap();
+        let database = Database::open(&path).unwrap();
+        assert!(database.verify().is_ok());
+        assert_eq!(database.verify_index().is_ok(), is_sound);
     }
 }

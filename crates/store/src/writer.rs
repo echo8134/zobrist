@@ -24,7 +24,7 @@ use crate::{Database, MAGIC, PendingWrite, StagingDirectory, VERSION, open_direc
 /// Games wait in memory until they have this many bytes, and larger segments stay as they are.
 const SEGMENT: u64 = 64 * 1024 * 1024;
 /// A search replays this many games without a noticeable wait.
-const UNINDEXED: u64 = 128;
+pub(super) const UNINDEXED: u64 = 128;
 /// An index of more games is not written again with the games that follow them.
 const LARGE_INDEX: u64 = 100_000;
 /// Superseded bytes that a file may hold whatever its size.
