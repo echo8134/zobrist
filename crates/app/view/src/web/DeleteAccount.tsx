@@ -38,9 +38,9 @@ export async function deleteAccount(api: Client, forget: () => void) {
   window.location.assign(signOut ?? "/");
 }
 
-/** The server deletes no administrator and no account with an access code. */
-export function mayDelete({ nonce }: Client, { administrator }: User) {
-  return !!nonce && !administrator;
+/** The server deletes no administrator, no blocked account and none with an access code. */
+export function mayDelete({ nonce }: Client, { administrator, state }: User) {
+  return !!nonce && !administrator && state !== "blocked";
 }
 
 /**

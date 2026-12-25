@@ -144,8 +144,8 @@ function App() {
     if (user.state !== "active")
       return (
         <NoAccess
+          api={api}
           user={user}
-          nonce={api.nonce}
           dirty={locked}
           check={async () => update(await api.me())}
           signOut={signOut}

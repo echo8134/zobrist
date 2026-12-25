@@ -1,7 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { AccountList, NewAccounts, StorageBar, size } from "./Accounts";
-import { type Account, client, type Register } from "./api";
+import {
+  type Account,
+  type BrowserSession,
+  client,
+  type Register,
+} from "./api";
 import { NoAccess } from "./Login";
 
 const GB = 1_073_741_824;
@@ -158,24 +163,29 @@ test("a refused request asks to check the account, but the check itself does not
 });
 
 test("an account without access sees why and can check again or sign out", () => {
-  const card = (user: Account, nonce: string | null) =>
+  const card = (user: Account, credentials: string | BrowserSession) =>
     renderToStaticMarkup(
       <NoAccess
+        api={client(credentials, vi.fn())}
         user={{ ...user, collections: [] }}
-        nonce={nonce}
         dirty={false}
         check={vi.fn()}
         signOut={vi.fn()}
       />,
     );
-  const waiting = card(bob, "secret");
+  const waiting = card(bob, { nonce: "secret", expiresAt: 0 });
   expect(waiting).toContain("Your account is waiting for approval.");
   expect(waiting).toContain("Signed in as bob@example.test");
   expect(waiting).toContain(">Check again</button>");
   expect(waiting).toContain('name="nonce" value="secret"');
-  const blocked = card(cleo, null);
+  const blocked = card(cleo, "code");
   expect(blocked).toContain("Your account is blocked.");
   expect(blocked).not.toContain('name="nonce"');
+  // The server lets a waiting account go, but not a blocked one.
+  expect(waiting).toContain(">Delete account</button>");
+  expect(card(cleo, { nonce: "secret", expiresAt: 0 })).not.toContain(
+    "Delete account",
+  );
 });
 
 test("a created account waits for its first sign-in with an email to its owner", () => {

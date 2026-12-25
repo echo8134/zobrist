@@ -111,6 +111,8 @@ test("an old sign-in asks for a new one and keeps everything in the browser", as
 test("only a player with a session of their own can delete the account", () => {
   expect(mayDelete(api, ann)).toBe(true);
   expect(mayDelete(api, { ...ann, administrator: true })).toBe(false);
+  expect(mayDelete(api, { ...ann, state: "waiting" })).toBe(true);
+  expect(mayDelete(api, { ...ann, state: "blocked" })).toBe(false);
   expect(mayDelete(client("code", vi.fn()), ann)).toBe(false);
   const page = (askToDelete: (() => void) | undefined) =>
     renderToStaticMarkup(

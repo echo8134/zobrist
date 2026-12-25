@@ -9,6 +9,7 @@ import {
   type User,
 } from "./api";
 import { forgetGames, unsavedGames } from "./boards";
+import { useAccountDeletion } from "./DeleteAccount";
 
 export type Session = { api: Client; user: User; editor?: Editor | undefined };
 export type LockedDraft = { owner: string; editor: Editor };
@@ -51,76 +52,94 @@ export function loginMessage(result: string | null) {
 
 /** Replaces the workspace while an account has no access. */
 export function NoAccess({
+  api,
   user,
-  nonce,
   dirty,
   check,
   signOut,
 }: {
+  api: Client;
   user: User;
-  nonce: string | null;
   dirty: boolean;
   check: () => Promise<void>;
   signOut: () => void;
 }) {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
+  const signOutForm = useRef<HTMLFormElement>(null);
+  const { nonce } = api;
+  const { askToDelete, question } = useAccountDeletion({
+    api,
+    user,
+    signInAgain: () => signOutForm.current?.requestSubmit(),
+    // This page keeps nothing for the account.
+    forget: () => {},
+  });
   return (
-    <main className="login">
-      <div>
-        <h1 className="brand">Zobrist</h1>
-        <p>
-          {user.state === "waiting"
-            ? "Your account is waiting for approval."
-            : "Your account is blocked."}
-        </p>
-        <p>Signed in as {user.email ?? user.name}</p>
-        {notice && <p role="alert">{notice}</p>}
-        <button
-          type="button"
-          className="primary"
-          disabled={pending}
-          onClick={async () => {
-            setNotice("");
-            setPending(true);
-            try {
-              await check();
-            } catch (error) {
-              setNotice(message(error));
-            } finally {
-              setPending(false);
-            }
-          }}
-        >
-          Check again
-        </button>
-        <form
-          action="/auth/logout"
-          method="post"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            const form = event.currentTarget;
-            const kept = await unsavedGames(user.id).catch(() => 0);
-            // With a session on the server the browser itself asks about the edits of this page.
-            const asks = kept > 0 || (dirty && !nonce);
-            if (
-              asks &&
-              !window.confirm("Discard unsaved changes and sign out?")
-            )
-              return;
-            await forgetGames().catch(() => {});
-            // This submit asks no further questions here.
-            if (nonce) form.submit();
-            else signOut();
-          }}
-        >
-          {nonce && <input type="hidden" name="nonce" value={nonce} />}
-          <button type="submit" className="code">
-            Sign out
+    <>
+      {question}
+      <main className="login">
+        <div>
+          <h1 className="brand">Zobrist</h1>
+          <p>
+            {user.state === "waiting"
+              ? "Your account is waiting for approval."
+              : "Your account is blocked."}
+          </p>
+          <p>Signed in as {user.email ?? user.name}</p>
+          {notice && <p role="alert">{notice}</p>}
+          <button
+            type="button"
+            className="primary"
+            disabled={pending}
+            onClick={async () => {
+              setNotice("");
+              setPending(true);
+              try {
+                await check();
+              } catch (error) {
+                setNotice(message(error));
+              } finally {
+                setPending(false);
+              }
+            }}
+          >
+            Check again
           </button>
-        </form>
-      </div>
-    </main>
+          <form
+            ref={signOutForm}
+            action="/auth/logout"
+            method="post"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const kept = await unsavedGames(user.id).catch(() => 0);
+              // With a session on the server the browser itself asks about the edits of this page.
+              const asks = kept > 0 || (dirty && !nonce);
+              if (
+                asks &&
+                !window.confirm("Discard unsaved changes and sign out?")
+              )
+                return;
+              await forgetGames().catch(() => {});
+              // This submit asks no further questions here.
+              if (nonce) form.submit();
+              else signOut();
+            }}
+          >
+            {nonce && <input type="hidden" name="nonce" value={nonce} />}
+            <button type="submit" className="code">
+              Sign out
+            </button>
+          </form>
+          {askToDelete && (
+            <button type="button" className="code" onClick={askToDelete}>
+              Delete account
+            </button>
+          )}
+        </div>
+      </main>
+    </>
   );
 }
 
