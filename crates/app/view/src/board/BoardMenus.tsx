@@ -1,6 +1,6 @@
 import { Redo, Save, SavePlus, Undo } from "lucide-react";
 import { type ReactNode, use, useEffect, useRef, useState } from "react";
-import { BoardIdentity } from "../component";
+import { Answered, BoardIdentity } from "../component";
 import { IconButton } from "../controls/IconButton";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { variationTools } from "../controls/moveTools";
@@ -52,6 +52,7 @@ export function useBoardMenus(
   >();
   const latestCopy = useRef(0);
   const board = use(BoardIdentity);
+  const answered = use(Answered);
   const notationView = useNotationView(board);
   const { training, folded } = notationView;
   const current = result?.picture === picture ? result : undefined;
@@ -206,16 +207,20 @@ export function useBoardMenus(
   if (!inMode)
     menus.push(
       { name: "Layout", entries: tiles.layout },
-      {
-        name: "Analysis",
-        entries: [
-          {
-            name: "Analyse this game…",
-            disabled: !tiles.showEvaluation || !picture.notation.length,
-            run: () => tiles.showEvaluation?.(),
-          },
-        ],
-      },
+      ...(answered("ReviewGame")
+        ? [
+            {
+              name: "Analysis" as const,
+              entries: [
+                {
+                  name: "Analyse this game…",
+                  disabled: !tiles.showEvaluation || !picture.notation.length,
+                  run: () => tiles.showEvaluation?.(),
+                },
+              ],
+            },
+          ]
+        : []),
       {
         name: "Training",
         entries: [
@@ -229,28 +234,36 @@ export function useBoardMenus(
                 training: !training,
               }),
           },
-          {
-            name: "Guess the moves…",
-            disabled: !picture.notation.length,
-            run: () =>
-              change({
-                type: "setPanel",
-                game,
-                panel: {
-                  type: "guess",
-                  training: {
-                    from: picture.place,
-                    side: bottomSide,
-                    guesses: [],
-                  },
+          ...(answered("GuessMove")
+            ? [
+                {
+                  name: "Guess the moves…",
+                  disabled: !picture.notation.length,
+                  run: () =>
+                    change({
+                      type: "setPanel",
+                      game,
+                      panel: {
+                        type: "guess",
+                        training: {
+                          from: picture.place,
+                          side: bottomSide,
+                          guesses: [],
+                        },
+                      },
+                    }),
                 },
-              }),
-          },
-          {
-            name: "Play against the engine…",
-            disabled: !picture.legalMoves.length,
-            run: playEngine,
-          },
+              ]
+            : []),
+          ...(answered("EngineGame")
+            ? [
+                {
+                  name: "Play against the engine…",
+                  disabled: !picture.legalMoves.length,
+                  run: playEngine,
+                },
+              ]
+            : []),
         ],
       },
     );
