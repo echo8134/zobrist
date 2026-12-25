@@ -809,22 +809,13 @@ mod tests {
         #[cfg(windows)]
         let program = {
             let program = directory.join("test-uci.cmd");
+            // PowerShell can take longer to start than an engine has to answer, so this program
+            // plays the engine itself.
             fs::write(
                 &program,
-                concat!(
-                    "@powershell.exe -NoProfile -NonInteractive -Command \"",
-                    "while ($line = [Console]::ReadLine()) { ",
-                    "[IO.File]::AppendAllText('%~f0.commands', $line + [Environment]::NewLine); ",
-                    "switch ($line) { ",
-                    "'uci' { 'id name Engine A'; 'id author A Team'; ",
-                    "'option name MultiPV type spin default 1 min 1 max 5'; ",
-                    "'option name Threads type spin default 1 min 1 max 8'; 'uciok' } ",
-                    "'isready' { 'readyok' } ",
-                    "'go infinite' { ",
-                    "'info depth 30 multipv 1 score cp 34 nps 7555000 pv e2e4 e7e5'; ",
-                    "'info multipv 2 score cp 12 pv d2d4 d7d5'; ",
-                    "'info multipv 3 score cp 10 pv g1f3' } ",
-                    "'quit' { exit } } }\"\r\n"
+                format!(
+                    "@set \"STAND_IN_ENGINE=%~f0\"\r\n@\"{}\" ipc::analysis::tests::plays_the_engine --exact --ignored --quiet\r\n",
+                    env::current_exe()?.display()
                 ),
             )?;
             program
@@ -834,6 +825,39 @@ mod tests {
         }
         .apply(directory)?;
         Ok(program)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "it is the engine that register_engine writes, not a check"]
+    fn plays_the_engine() -> io::Result<()> {
+        use std::io::Write as _;
+        let Some(program) = env::var_os("STAND_IN_ENGINE") else {
+            return Ok(());
+        };
+        let log = Path::new(&program).with_added_extension("commands");
+        for command in io::stdin().lines() {
+            let command = command?;
+            let mut commands = fs::File::options().create(true).append(true).open(&log)?;
+            writeln!(commands, "{command}")?;
+            let answer = match command.as_str() {
+                "uci" => {
+                    "id name Engine A\nid author A Team\n\
+                     option name MultiPV type spin default 1 min 1 max 5\n\
+                     option name Threads type spin default 1 min 1 max 8\nuciok"
+                }
+                "isready" => "readyok",
+                "go infinite" => {
+                    "info depth 30 multipv 1 score cp 34 nps 7555000 pv e2e4 e7e5\n\
+                     info multipv 2 score cp 12 pv d2d4 d7d5\n\
+                     info multipv 3 score cp 10 pv g1f3"
+                }
+                "quit" => break,
+                _ => continue,
+            };
+            writeln!(io::stdout(), "{answer}")?;
+        }
+        Ok(())
     }
 
     #[test]

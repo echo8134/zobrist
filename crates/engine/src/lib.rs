@@ -1321,18 +1321,33 @@ while read -r command; do echo readyok; done
 
         let directory = env::temp_dir().join(format!("zobrist-console-{}", process::id()));
         fs::create_dir_all(&directory)?;
+        // The engine has five seconds to answer, and on a busy machine this compiler alone can
+        // take that long.
+        let compiled = process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"
+$ErrorActionPreference = 'Stop';
+Add-Type -OutputAssembly console.dll -Name ConsoleProbe -MemberDefinition '
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);';
+"#,
+            ])
+            .current_dir(&directory)
+            .status()?;
+        assert!(compiled.success());
         let program = directory.join("engine.cmd");
         // Even a headless test runner can pass its console to the engine. Only the
         // batch file and its PowerShell child should share the windowless console.
-        let probe = r#"
+        let probe = r"
 $ErrorActionPreference = 'Stop';
-$console = Add-Type -PassThru -Name ConsoleProbe -MemberDefinition '
-    [DllImport(\"kernel32.dll\")] public static extern IntPtr GetConsoleWindow();
-    [DllImport(\"kernel32.dll\")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);';
+$console = Add-Type -PassThru -Path '%~dp0console.dll';
 $count = $console::GetConsoleProcessList([uint32[]]::new(1), 1);
 if ($console::GetConsoleWindow() -ne [IntPtr]::Zero) { 'id name window' }
 elseif ($count -gt 2) { 'id name inherited' } else { 'id name windowless' }
-"#
+"
         .replace('\n', " ");
         fs::write(
             &program,
