@@ -26,7 +26,6 @@ pub(crate) mod picked_files;
 mod preparation;
 mod printing;
 mod puzzle_packages;
-pub use long_tasks::RunningWrite;
 pub use puzzle_packages::PuzzlePackages;
 mod session;
 mod tablebase;
