@@ -25,7 +25,7 @@ pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResul
 pub use selection::SelectionAction;
 pub(super) use selection::chosen;
 pub use training::{
-    ColorChoice, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    ColorChoice, NewPositions, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 
 use std::collections::BTreeSet;
