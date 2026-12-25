@@ -106,6 +106,8 @@ pub struct BroadcastGame {
     opening: String,
     eco: String,
     repertoire: Option<String>,
+    /// Whether Lichess marks a player as an engine, with the title BOT.
+    engine: bool,
 }
 
 impl From<zobrist_online::BroadcastRound> for BroadcastRound {
@@ -443,6 +445,7 @@ impl Board {
             opening: tag("Opening"),
             eco: tag("ECO"),
             repertoire,
+            engine: tag("WhiteTitle") == "BOT" || tag("BlackTitle") == "BOT",
         };
         (Self { game, matched }, preview)
     }

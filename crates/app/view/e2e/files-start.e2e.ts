@@ -38,6 +38,7 @@ function liveGame(
   [white, whiteElo]: [string, number],
   [black, blackElo]: [string, number],
   moves: string,
+  title = "",
 ) {
   const url = `https://lichess.org/broadcast/event/round/id/${board}`;
   return `[Event "Pairing"]
@@ -45,6 +46,8 @@ function liveGame(
 [Black "${black}"]
 [WhiteElo "${whiteElo}"]
 [BlackElo "${blackElo}"]
+[WhiteTitle "${title}"]
+[BlackTitle "${title}"]
 [Result "*"]
 [GameURL "${url}"]
 
@@ -87,14 +90,15 @@ describe("the top of Files", () => {
     });
   });
 
-  it("shows the highest rated live game and starts what is waiting today", async () => {
+  it("shows the highest rated live game between people and starts what is waiting today", async () => {
     const club = event("Club Night", "0001");
     const open = event("City Open", "0002");
+    const engines = event("Engine League", "0003");
     const replies = new Map([
       [
         "/api/broadcast/top",
         JSON.stringify({
-          active: [club, open],
+          active: [club, open, engines],
           past: { currentPageResults: [] },
         }),
       ],
@@ -106,6 +110,10 @@ describe("the top of Files", () => {
         "/api/broadcast/round/RND00002.pgn",
         liveGame("BOARD002", ["Elm", 2400], ["Fir", 2390], "1. d4 d5") +
           liveGame("BOARD003", ["Oak, Olga", 2701], ["Pine", 2650], "1. c4 e5"),
+      ],
+      [
+        "/api/broadcast/round/RND00003.pgn",
+        liveGame("BOARD004", ["Rook", 3636], ["Pawn", 3631], "1. f4 e5", "BOT"),
       ],
     ]);
     const server = createServer((request, response) => {
@@ -144,7 +152,7 @@ describe("the top of Files", () => {
           const live = () => section(app, "Live now");
           await expect(live().$("strong")).toHaveText("Oak - Pine");
           await expect(today()).toHaveText(
-            expect.stringContaining("Club Night and 1 more"),
+            expect.stringContaining("Club Night and 2 more"),
           );
           await expectFilePickerReady(app);
           await importPgn(app, lines, join(work, "Lines.zobrist"));

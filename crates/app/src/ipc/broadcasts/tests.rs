@@ -103,7 +103,7 @@ fn a_repertoire_variation_matches_by_position_and_opens_at_the_matching_move() -
         json!({
             "white":"Alice","black":"Beth","whiteElo":"","blackElo":"2560",
             "whiteClock":"0:10:01","blackClock":"0:11:12","opening":"Queen's Gambit Declined","eco":"D55",
-            "turn":"black","lastMove":{"from":"g5","to":"f6"},"repertoire":"5...h6","result":"*",
+            "turn":"black","lastMove":{"from":"g5","to":"f6"},"repertoire":"5...h6","result":"*","engine":false,
             "fen":"rnbqk2r/ppp1bpp1/4pB1p/3p4/2PP4/2N2N2/PP2PPPP/R2QKB1R b KQkq - 0 6"
         })
     );
@@ -123,6 +123,24 @@ fn a_repertoire_variation_matches_by_position_and_opens_at_the_matching_move() -
         open(true)?["opened"]["picture"]["fen"],
         "rnbqk2r/ppp1bpp1/4pn1p/3p2B1/2PP4/2N2N2/PP2PPPP/R2QKB1R w KQkq - 0 6"
     );
+    Ok(())
+}
+
+#[test]
+fn a_player_with_the_title_bot_makes_an_engine_game() -> io::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let round = serde_json::to_value(SharedGames::default().broadcast_round(
+        profile.path(),
+        "round001".into(),
+        vec![
+            game("[WhiteTitle \"BOT\"]\n[BlackTitle \"BOT\"]\n\n1. e4 *")?,
+            game("[WhiteTitle \"GM\"]\n[BlackTitle \"BOT\"]\n\n1. e4 *")?,
+            game("[WhiteTitle \"GM\"]\n\n1. e4 *")?,
+        ],
+    ))?;
+    assert_eq!(round["games"][0]["engine"], true);
+    assert_eq!(round["games"][1]["engine"], true);
+    assert_eq!(round["games"][2]["engine"], false);
     Ok(())
 }
 
