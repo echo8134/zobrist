@@ -1703,3 +1703,14 @@ fn refuses_tags_that_would_change_or_split_a_built_game() {
         );
     }
 }
+
+#[test]
+fn accepts_one_complete_game_with_variations_and_comments_as_an_analysis() {
+    assert!(pgn::is_single_game(
+        b"[Event \"Analysis\"]\n\n1. e4 {best} (1. d4 d5 (1... Nf6)) e5 $1 2. Nf3 1/2-1/2\n"
+    ));
+    assert!(!pgn::is_single_game(b"1. e4 Ke3 *"));
+    assert!(!pgn::is_single_game(b"1. e4 e5"));
+    assert!(!pgn::is_single_game(b"1. e4 * 1. d4 *"));
+    assert!(!pgn::is_single_game(b"1. e4 {open"));
+}
