@@ -194,6 +194,8 @@ function Workspace({
   const [feedback, setFeedback] = useState<Draft>({ text: "" });
   const dirty = hasChanges(editor);
   useEffect(() => {
+    // The frame opens the game on a board of its own.
+    if (frameRequested) return;
     // Unsaved edits from before a new sign-in come first.
     const game = editor ? undefined : takeSentGame();
     if (game) edit(game);

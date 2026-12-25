@@ -117,7 +117,8 @@ file with `zobrist database create` and add the same entry to its
 ## Accounts and storage
 
 Every account has a folder of its own under `preview.json.analyses/`. It holds
-the saved analyses and, once the account signed in through WorkOS or an
+the saved analyses, `training.jsonl` with the training results that the player's
+devices share and, once the account signed in through WorkOS or an
 administrator changed it, `account.json` with its ID, name, email address, state
 and storage limit. Email addresses are personal data, so treat the folder and
 its backups accordingly. These optional members of `preview.json` decide how
@@ -178,6 +179,9 @@ there is none. `PUT` changes it:
 | `{"log":"yes","topics":false,"text":1}` | The same without the topics of questions to the Assistant. Topics from before are deleted |
 | `{"log":"no","text":1}` | Takes nothing and deletes all entries of the account |
 
+The server keeps the last 100 answers of an account with their times in
+`activity.json` in the folder of the account, so you can show who agreed to what.
+
 An app sends entries in batches with `POST /api/activity`. Every name in them
 comes from a list in `crates/server/src/activity.rs`. The server skips an entry
 with another name, says how many it skipped, and never stores a field that it does
@@ -191,9 +195,9 @@ that day. The entries do not count towards its storage limit.
 The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server
 deletes days older than 90 days, the oldest days while the folder exceeds 1 GiB,
-and the entries of blocked accounts. Your backups keep them as long as you keep
-the backups. Before you turn the setting off for good, delete the folder, because
-then nothing deletes old days anymore.
+and the entries and answers of blocked accounts. Your backups keep them as long as
+you keep the backups. Before you turn the setting off for good, delete the folder,
+because then nothing deletes old days anymore.
 
 ## Downloads for offline use
 

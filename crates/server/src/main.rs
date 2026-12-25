@@ -14,6 +14,7 @@ mod origin;
 mod references;
 mod reports;
 mod storage;
+mod training;
 mod web;
 mod workos;
 
@@ -120,6 +121,7 @@ fn router(
             arguments.save_diagnostics.clone(),
         ))
         .merge(editor::routes())
+        .merge(training::routes(storage.clone()))
         .merge(feedback::routes(storage.clone(), mail.clone()))
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
