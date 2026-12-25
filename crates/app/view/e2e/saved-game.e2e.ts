@@ -320,6 +320,7 @@ describe("the games of a file in tabs", () => {
     );
 
     await showFilesPage();
+    await expect(rows()).toBeElementsArrayOfSize(3);
     expect(await listedGames()).toEqual([
       ["1", "Alpha", "Beta", "1-0", "2024.01.01", "Example"],
       ["2", "Epsilon", "Delta", "0-1", "2024.01.01", "Example"],
@@ -346,6 +347,7 @@ describe("the games of a file in tabs", () => {
     await expect(dot(2)).not.toExist();
 
     await showFilesPage();
+    await expect(rows()).toBeElementsArrayOfSize(4);
     expect(await listedGames()).toEqual([
       ["1", "Alpha", "Beta", "1-0", "2024.01.01", "Example"],
       ["2", "Epsilon", "Delta", "0-1", "2024.01.01", "Example"],
@@ -380,6 +382,7 @@ describe("the games of a file in tabs", () => {
     await expect(dot(3)).not.toExist();
     expect(fileText()).toBe(`${changedOutside}\n${firstGameWithVariation}`);
     await showFilesPage();
+    await expect(rows()).toBeElementsArrayOfSize(6);
     expect(await listedGames()).toEqual([
       ["1", "Outside", "?", "*", "?", "?"],
       ["2", "Alpha", "Beta", "1-0", "2024.01.01", "Example"],
