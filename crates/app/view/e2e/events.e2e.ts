@@ -21,8 +21,12 @@ describe("Events", () => {
       tour: { id: "PAST0001", name: "City Cup" },
       round: { id: "ROUND002", name: "Final", finishedAt: Date.now() - 60000 },
     };
+    const earlier = {
+      ...past,
+      round: { id: "ROUND003", name: "Semifinal", finishedAt: 1000 },
+    };
     function game(
-      event: typeof live | typeof past,
+      event: typeof live | typeof past | typeof earlier,
       board: string,
       white: string,
       moves: string,
@@ -48,13 +52,17 @@ ${moves}
           past: { currentPageResults: [past] },
         }),
       ],
-      ...[live, past].map(
-        ({ tour, round }) =>
-          [
-            `/api/broadcast/${tour.id}`,
-            JSON.stringify({ tour, rounds: [round] }),
-          ] as const,
-      ),
+      [
+        "/api/broadcast/LIVE0001",
+        JSON.stringify({ tour: live.tour, rounds: [live.round] }),
+      ],
+      [
+        "/api/broadcast/PAST0001",
+        JSON.stringify({
+          tour: past.tour,
+          rounds: [earlier.round, past.round],
+        }),
+      ],
       [
         "/api/broadcast/round/ROUND001.pgn",
         game(live, "BOARD001", "Ash", "1. e4 c5 *") +
@@ -63,6 +71,10 @@ ${moves}
       [
         "/api/broadcast/round/ROUND002.pgn",
         game(past, "BOARD003", "Oak", "1. f3 e5 2. g4 Qh4# 0-1"),
+      ],
+      [
+        "/api/broadcast/round/ROUND003.pgn",
+        game(earlier, "BOARD004", "Yew", "1. c4 c5 0-1"),
       ],
     ]);
     const server = createServer((request, response) => {
@@ -160,6 +172,18 @@ ${moves}
             .click();
           const finished = app.$('main[data-document="PAST0001"]');
           await expect(finished.$("h2")).toHaveText("City Cup");
+          const shown = finished.$('aside[aria-label="Game preview"] h2');
+          await expect(shown).toHaveText("Oak – Birch");
+          for (const [round, players] of [
+            ["Semifinal", "Yew – Birch"],
+            ["Final", "Oak – Birch"],
+          ] as const) {
+            await finished.$('button[aria-label^="Round: "]').click();
+            await finished
+              .$(`[role="menu"][aria-label="Round"] [aria-label="${round}"]`)
+              .click();
+            await expect(shown).toHaveText(players);
+          }
           await finished.$("button=Open game").click();
           await expect(
             app.$(
