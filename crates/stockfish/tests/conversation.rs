@@ -3,7 +3,8 @@
 #![cfg(stockfish)]
 
 use std::io::{self, BufRead as _, BufReader, ErrorKind, PipeReader, Write as _};
-use std::thread::sleep;
+use std::sync::mpsc;
+use std::thread::{self, sleep};
 use std::time::Duration;
 
 use zobrist_stockfish::{Pipes, has_ended, start};
@@ -53,8 +54,35 @@ fn stockfish_answers_and_makes_room_for_the_next() -> io::Result<()> {
         answers,
     } = start(Duration::from_secs(5))?;
     writeln!(commands, "isready")?;
-    answer(&mut BufReader::new(answers), "readyok")?;
+    let mut answers = BufReader::new(answers);
+    answer(&mut answers, "readyok")?;
+
+    // Each search that is told to stop names its move once, also while Stockfish reads commands.
+    let (send, receive) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in answers.lines().map_while(Result::ok) {
+            drop(send.send(line));
+        }
+    });
+    for round in 0..500 {
+        writeln!(commands, "position startpos")?;
+        writeln!(commands, "go infinite")?;
+        let first = receive.recv_timeout(Duration::from_secs(10));
+        let first = first.map_err(io::Error::other)?;
+        assert!(first.starts_with("info "), "{first} in round {round}");
+        commands.write_all("stop\n".repeat(5000).as_bytes())?;
+        loop {
+            let line = receive.recv_timeout(Duration::from_secs(10));
+            let line = line.map_err(|_| io::Error::other(format!("No move in round {round}")))?;
+            if line.starts_with("bestmove ") {
+                break;
+            }
+            assert!(line.starts_with("info "), "{line} in round {round}");
+        }
+    }
     writeln!(commands, "quit")?;
+    assert!(reader.join().is_ok());
+    assert_eq!(receive.iter().collect::<Vec<_>>(), Vec::<String>::new());
     while !has_ended() {
         sleep(Duration::from_millis(5));
     }

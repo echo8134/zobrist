@@ -92,12 +92,14 @@ jobs:
           # The two tools below look for the device in different folders by default.
           export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd
           mkdir -p "$ANDROID_AVD_HOME"
-          image='system-images;android-36;google_apis;x86_64'
+          # The image with Google's services stopped answering in about half of the runs.
+          image='system-images;android-36;default;x86_64'
           yes | "$tools/sdkmanager" --install emulator platform-tools "$image" >/dev/null
           "$tools/avdmanager" create avd --name phone --package "$image" --device medium_phone
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          # The runner has four cores, and two of them stay free for the check itself.
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -memory 4096 >emulator.log 2>&1 &
+            -gpu swiftshader_indirect -memory 4096 -cores 2 >emulator.log 2>&1 &
           "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           # The log is written from here on, because an emulator that hangs no longer gives it out.
@@ -105,6 +107,15 @@ jobs:
       - name: Use the app in airplane mode
         timeout-minutes: 10
         run: node crates/app/view/e2e/phone.ts zobrist-android-x86_64.apk screenshots
+      - name: Show what the system says about the failure
+        if: failure()
+        run: |
+          date --utc
+          adb devices
+          grep -aE ' F DEBUG | F libc |AndroidRuntime: |lowmemorykiller: Kill|ActivityManager: (Killing|Process|ANR)' logcat.txt | tail -100 || true
+          echo "The log ends with:"
+          tail -5 logcat.txt
+          tail -5 emulator.log
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

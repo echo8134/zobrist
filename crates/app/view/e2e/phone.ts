@@ -20,6 +20,18 @@ function photograph(name: string) {
   writeFileSync(join(folder as string, `${name}.png`), picture);
 }
 
+/** Never hides the failure itself, because an emulator that hangs gives no picture. */
+function photographFailure() {
+  try {
+    photograph("failure");
+  } catch (error) {
+    console.error(`There is no picture of the failure. ${String(error)}`);
+  }
+}
+
+/** Reads the whole page of the app once it is open. */
+let pageText: (() => Promise<string>) | undefined;
+
 async function until<T>(
   what: string,
   read: () => Promise<T | undefined | false>,
@@ -34,7 +46,12 @@ async function until<T>(
     }
     await sleep(500);
   }
-  photograph("failure");
+  photographFailure();
+  const text = await Promise.race([
+    pageText?.().catch(String),
+    sleep(5000, "no answer"),
+  ]);
+  console.error(`The page says:\n${text}`);
   throw new Error(`Waited in vain: ${what}`, { cause: problem });
 }
 
@@ -60,17 +77,31 @@ async function open() {
     socket.onerror = reject;
   });
   let last = 0;
-  const waiting = new Map<number, (result: unknown) => void>();
+  const waiting = new Map<
+    number,
+    { resolve: (result: unknown) => void; reject: (reason: Error) => void }
+  >();
+  let gone: Error | undefined;
+  // Nobody answers what was asked before, and Node would end without a word.
+  socket.onclose = ({ code, reason }) => {
+    gone = new Error(`The page of the app is gone: ${code} ${reason}`);
+    photographFailure();
+    for (const { reject } of waiting.values()) reject(gone);
+    waiting.clear();
+  };
   socket.onmessage = ({ data }) => {
     const { id, result } = JSON.parse(String(data));
-    waiting.get(id)?.(result);
+    waiting.get(id)?.resolve(result);
     waiting.delete(id);
   };
   const send = (method: string, params: object) => {
+    if (gone) return Promise.reject(gone);
     last += 1;
     const id = last;
     socket.send(JSON.stringify({ id, method, params }));
-    return new Promise<unknown>((resolve) => waiting.set(id, resolve));
+    return new Promise<unknown>((resolve, reject) =>
+      waiting.set(id, { resolve, reject }),
+    );
   };
   const read = async <T>(expression: string) => {
     const answer = (await send("Runtime.evaluate", {
@@ -79,6 +110,7 @@ async function open() {
     })) as { result: { value: T } };
     return answer.result.value;
   };
+  pageText = () => read<string>("document.body.innerText");
   const touch = async (x: number, y: number) => {
     await send("Input.dispatchTouchEvent", {
       type: "touchStart",
@@ -120,7 +152,10 @@ async function open() {
         );
       }
     },
-    close: () => socket.close(),
+    close: () => {
+      socket.onclose = null;
+      socket.close();
+    },
   };
 }
 
