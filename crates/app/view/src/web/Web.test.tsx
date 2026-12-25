@@ -262,6 +262,18 @@ test("an active session offers a deliberate return instead of another sign-in", 
   expect(page).not.toContain("Personal access code");
 });
 
+test("a failed sign-out is told in place of the sign-in", () => {
+  const page = (result: string) =>
+    renderToStaticMarkup(
+      <Login google resume error={loginMessage(result)} signIn={vi.fn()} />,
+    );
+  expect(page("sign-out-failed")).toContain(
+    'role="alert">Could not sign you out. Try again.</p>',
+  );
+  expect(page("sign-out-failed")).toContain("Continue existing session");
+  expect(page("failed")).not.toContain("alert");
+});
+
 test.each([
   ["cancelled", "Sign-in was cancelled."],
   ["denied", "Sign-in was denied."],

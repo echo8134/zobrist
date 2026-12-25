@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, to_bytes};
@@ -14,8 +15,9 @@ use url::Url;
 use super::{Preview, arguments, router};
 use crate::origin::Origin;
 use crate::reports::Reports;
+use crate::sessions::now;
 use crate::storage::{Limits, SignUp, Storage};
-use crate::workos::{Failure, WorkOs, account_id, now};
+use crate::workos::{Failure, WorkOs, account_id};
 
 const HOST: &str = "127.0.0.1:8134";
 const ORIGIN: &str = "http://127.0.0.1:8134";
@@ -269,7 +271,7 @@ impl Preview {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        assert!(expires > now && expires <= now + 300);
+        assert!(expires > now && expires <= now + 30 * 86_400);
         assert_eq!(
             data,
             json!({"google":true,"nonce":nonce,"expiresAt":expires})
@@ -364,9 +366,7 @@ async fn sign_in_never_uses_a_matching_name_or_email_to_select_a_profile() {
         json!({"items":[]})
     );
     preview.app = router(&preview.directory.path().join("config.json"), None).unwrap();
-    preview
-        .api(first.get("/api/me"), StatusCode::UNAUTHORIZED)
-        .await;
+    assert_eq!(preview.api(first.get(&path), StatusCode::OK).await, saved);
     let same = preview.login("One").await;
     assert_eq!(preview.api(same.get(&path), StatusCode::OK).await, saved);
 }
@@ -803,17 +803,17 @@ async fn two_sign_ins_of_one_account_stay_independent() {
 }
 
 #[tokio::test]
-async fn a_fifth_sign_in_replaces_only_the_oldest_session_of_the_same_account() {
+async fn an_eleventh_sign_in_replaces_only_the_oldest_session_of_the_same_account() {
     let preview = Preview::google(json!({"clientId":"client_preview"}));
     let other = preview.login("Two").await;
     let mut browsers = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..10 {
         browsers.push(preview.login("One").await);
     }
     for browser in &browsers {
         preview.api(browser.get("/api/me"), StatusCode::OK).await;
     }
-    let fifth = preview.login("One").await;
+    let eleventh = preview.login("One").await;
     preview
         .api(browsers[0].get("/api/me"), StatusCode::UNAUTHORIZED)
         .await;
@@ -821,7 +821,7 @@ async fn a_fifth_sign_in_replaces_only_the_oldest_session_of_the_same_account() 
         preview.metadata(&browsers[0].cookie).await,
         json!({"google":true,"nonce":null,"expiresAt":null})
     );
-    for browser in browsers[1..].iter().chain([&fifth, &other]) {
+    for browser in browsers[1..].iter().chain([&eleventh, &other]) {
         preview.api(browser.get("/api/me"), StatusCode::OK).await;
     }
 }
@@ -931,7 +931,7 @@ async fn an_attempt_ends_on_time_and_cannot_be_changed() {
 async fn only_administrators_see_when_and_how_an_account_signed_up() {
     let mut preview =
         Preview::administered(&json!({"workos":{"clientId":"client_preview"},"signUp":"approval"}));
-    let start = now();
+    let start = now().as_secs();
     // The page for email addresses offers Google too, and only the way in the end counts.
     for account in ["Password", "Code", "One"] {
         let attempt = preview.start_with("/auth/email", "authkit").await;
@@ -953,7 +953,7 @@ async fn only_administrators_see_when_and_how_an_account_signed_up() {
         let signed_up = sign_up(&register, account);
         assert_eq!(signed_up["method"], method);
         let time = signed_up["time"].as_u64().unwrap();
-        assert!((start..=now()).contains(&time));
+        assert!((start..=now().as_secs()).contains(&time));
     }
     assert_eq!(register["accounts"][0]["id"], "alice");
     assert_eq!(register["accounts"][0].get("signedUp"), None);
@@ -976,4 +976,160 @@ async fn only_administrators_see_when_and_how_an_account_signed_up() {
         .get("/api/admin/accounts", &preview.alice, StatusCode::OK)
         .await;
     assert_eq!(sign_up(&register, "One"), first);
+}
+
+/// The session file of the only account that ever signed in.
+fn session_file(preview: &Preview) -> PathBuf {
+    let accounts = preview.directory.path().join("config.json.analyses");
+    let mut files: Vec<_> = fs::read_dir(accounts)
+        .unwrap()
+        .map(|folder| folder.unwrap().path().join("sessions.json"))
+        .filter(|file| file.exists())
+        .collect();
+    assert_eq!(files.len(), 1);
+    files.remove(0)
+}
+
+fn move_start(file: &Path, seconds: u64) {
+    let mut stored: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    for session in stored["sessions"].as_array_mut().unwrap() {
+        session["started"] = json!(session["started"].as_u64().unwrap() - seconds * 1000);
+    }
+    fs::write(file, stored.to_string()).unwrap();
+}
+
+/// Restarts a server that has only the given administrators and lets everyone else in.
+fn restart(preview: &mut Preview, client: &str, administrators: &[&str]) {
+    let path = preview.directory.path().join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["signUp"] = json!("open");
+    config["workos"] = json!({"clientId":client, "administrators":administrators});
+    fs::write(&path, config.to_string()).unwrap();
+    preview.app = router(&path, None).unwrap();
+}
+
+#[tokio::test]
+async fn a_session_lasts_thirty_days_and_one_day_for_an_administrator() {
+    const DAY: u64 = 86_400;
+    for (administrators, lifetime) in [(&[][..], 30 * DAY), (&["user_One"][..], DAY)] {
+        let mut preview = Preview::new();
+        restart(&mut preview, "client_preview", administrators);
+        let attempt = preview.start().await;
+        let response = preview
+            .auth(attempt.callback("One"), StatusCode::SEE_OTHER)
+            .await;
+        let set = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        let age = set
+            .split_once("Max-Age=")
+            .unwrap()
+            .1
+            .parse::<u64>()
+            .unwrap();
+        assert!((lifetime - 5..=lifetime).contains(&age));
+        let cookie = cookie(&response, false);
+        let nonce = preview.metadata(&cookie).await["nonce"].clone();
+        let browser = Browser {
+            cookie,
+            nonce: nonce.as_str().unwrap().to_owned(),
+        };
+
+        let file = session_file(&preview);
+        move_start(&file, lifetime - 60);
+        restart(&mut preview, "client_preview", administrators);
+        preview.api(browser.get("/api/me"), StatusCode::OK).await;
+        move_start(&file, 60);
+        restart(&mut preview, "client_preview", administrators);
+        preview
+            .api(browser.get("/api/me"), StatusCode::UNAUTHORIZED)
+            .await;
+        assert_eq!(
+            preview.metadata(&browser.cookie).await,
+            json!({"google":true,"nonce":null,"expiresAt":null})
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_player_who_becomes_an_administrator_signs_in_again_after_one_day() {
+    let mut preview = Preview::new();
+    restart(&mut preview, "client_preview", &[]);
+    let browser = preview.login("One").await;
+    move_start(&session_file(&preview), 2 * 86_400);
+    restart(&mut preview, "client_preview", &[]);
+    preview.api(browser.get("/api/me"), StatusCode::OK).await;
+    restart(&mut preview, "client_preview", &["user_One"]);
+    preview
+        .api(browser.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+}
+
+#[tokio::test]
+async fn a_restart_ends_only_sessions_that_were_ended_before() {
+    let mut preview = Preview::new();
+    restart(&mut preview, "client_preview", &[]);
+    let ended = preview.login("One").await;
+    let kept = preview.login("One").await;
+    let stored = fs::read_to_string(session_file(&preview)).unwrap();
+    for browser in [&ended, &kept] {
+        assert!(!stored.contains(browser.cookie.split_once('=').unwrap().1));
+        assert!(!stored.contains(&browser.nonce));
+    }
+    preview.auth(ended.logout(), StatusCode::SEE_OTHER).await;
+
+    restart(&mut preview, "client_preview", &[]);
+    preview
+        .api(ended.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    let profile = preview.api(kept.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(profile["usedBytes"], 0);
+    let response = preview.auth(kept.logout(), StatusCode::SEE_OTHER).await;
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "https://api.workos.com/user_management/sessions/logout?session_id=session_Example"
+    );
+}
+
+#[tokio::test]
+async fn a_sign_out_that_cannot_be_stored_fails_and_keeps_the_session() {
+    let mut preview = Preview::new();
+    restart(&mut preview, "client_preview", &[]);
+    let browser = preview.login("One").await;
+    let file = session_file(&preview);
+    let stored = fs::read(&file).unwrap();
+    // A folder in its place makes every write fail, also for root.
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    preview
+        .reject(browser.logout(), "/?login=sign-out-failed")
+        .await;
+    preview.api(browser.get("/api/me"), StatusCode::OK).await;
+
+    fs::remove_dir(&file).unwrap();
+    fs::write(&file, stored).unwrap();
+    preview.auth(browser.logout(), StatusCode::SEE_OTHER).await;
+    for _ in 0..2 {
+        preview
+            .api(browser.get("/api/me"), StatusCode::UNAUTHORIZED)
+            .await;
+        restart(&mut preview, "client_preview", &[]);
+    }
+}
+
+#[tokio::test]
+async fn another_sign_in_application_or_an_unreadable_file_ends_stored_sessions() {
+    let mut preview = Preview::new();
+    restart(&mut preview, "client_preview", &[]);
+    let browser = preview.login("One").await;
+    restart(&mut preview, "client_other", &[]);
+    preview
+        .api(browser.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    restart(&mut preview, "client_preview", &[]);
+    preview.api(browser.get("/api/me"), StatusCode::OK).await;
+    fs::write(session_file(&preview), "{").unwrap();
+    restart(&mut preview, "client_preview", &[]);
+    preview
+        .api(browser.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    preview.login("One").await;
 }

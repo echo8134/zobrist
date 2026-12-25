@@ -16,6 +16,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use axum::routing::any;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::Builder;
@@ -872,6 +873,13 @@ async fn signing_out_in_the_browser_ends_the_analysis() {
     let ticket = site.preview.api(request, StatusCode::OK).await;
     let mut player = site.redeem(ticket["ticket"].as_str().unwrap()).await;
     assert_eq!(player.next().await.unwrap()["type"], "started");
+
+    // The analysis asks for its session every 30 seconds, and that does not extend it.
+    let folder = hex::encode(Sha256::digest(account));
+    let sessions = site.book().with_file_name(folder).join("sessions.json");
+    let stored = fs::read_to_string(&sessions).unwrap();
+    sleep(Duration::from_secs(65)).await;
+    assert_eq!(fs::read_to_string(&sessions).unwrap(), stored);
 
     let unused = browser.change(Method::POST, "/api/engine", &json!(null));
     let unused = site.preview.api(unused, StatusCode::OK).await;

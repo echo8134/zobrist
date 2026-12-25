@@ -9,8 +9,8 @@ use axum::{Json, Router};
 use serde::Serialize;
 
 use crate::administration::authorize;
+use crate::sessions::now;
 use crate::storage::Storage;
-use crate::workos::now;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +32,7 @@ struct Disk {
 }
 
 pub(super) fn routes(storage: Storage) -> Router {
-    let started = now();
+    let started = now().as_secs();
     Router::new()
         .route(
             "/admin/server",

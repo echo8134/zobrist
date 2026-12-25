@@ -21,8 +21,8 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use crate::administration::authorize;
+use crate::sessions::now;
 use crate::storage::Storage;
-use crate::workos::now;
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -93,7 +93,7 @@ impl Errors {
 
     /// What stays in the file after an error goes with the next write.
     fn expire(&self) {
-        let today = now() / DAY;
+        let today = now().as_secs() / DAY;
         let mut counted = self.counted();
         let before = counted.days.len();
         counted.days.retain(|day, _| day + KEPT_DAYS > today);
@@ -113,7 +113,7 @@ impl Errors {
     /// write the counts after a pause.
     fn add(&self, kind: Kind) -> bool {
         // An hour is exact enough to find the reason.
-        let now = now() / HOUR * HOUR;
+        let now = now().as_secs() / HOUR * HOUR;
         let mut counted = self.counted();
         let tally = counted
             .days
@@ -147,7 +147,7 @@ impl Errors {
     }
 
     fn summaries(&self) -> Vec<Summary> {
-        let today = now() / DAY;
+        let today = now().as_secs() / DAY;
         let mut summaries: BTreeMap<Kind, Summary> = BTreeMap::new();
         for (day, kinds) in &self.counted().days {
             if day + KEPT_DAYS <= today {

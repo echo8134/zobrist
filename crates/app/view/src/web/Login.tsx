@@ -42,10 +42,13 @@ export async function openSession(
   }
 }
 
+const signOutFailed = "Could not sign you out. Try again.";
+
 export function loginMessage(result: string | null) {
   if (result === null) return "";
   if (result === "cancelled") return "Sign-in was cancelled.";
   if (result === "denied") return "Sign-in was denied.";
+  if (result === "sign-out-failed") return signOutFailed;
   return "Sign-in failed. Try again.";
 }
 
@@ -185,6 +188,7 @@ export function Login({
       <main className="login">
         <div>
           <h1 className="brand">Zobrist</h1>
+          {error === signOutFailed && <p role="alert">{error}</p>}
           <p>This browser is already signed in.</p>
           <form action="/" method="get">
             <button type="submit" className="primary">
