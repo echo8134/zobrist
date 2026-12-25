@@ -26,6 +26,8 @@ export async function freePort(): Promise<number> {
   const address = (await listen(0)).unref().address();
   if (!address || typeof address === "string") throw Error("Expected a port");
   const port = address.port - 30_000;
+  // WebdriverIO asks the driver with fetch, which refuses some ports up to 10080.
+  if (port <= 10_080) return freePort();
   try {
     const socket = await listen(port);
     await new Promise<void>((done) => socket.close(() => done()));
