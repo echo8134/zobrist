@@ -60,17 +60,31 @@ async function open() {
     socket.onerror = reject;
   });
   let last = 0;
-  const waiting = new Map<number, (result: unknown) => void>();
+  const waiting = new Map<
+    number,
+    { resolve: (result: unknown) => void; reject: (reason: Error) => void }
+  >();
+  let gone: Error | undefined;
+  // Nobody answers what was asked before, and Node would end without a word.
+  socket.onclose = ({ code, reason }) => {
+    gone = new Error(`The page of the app is gone: ${code} ${reason}`);
+    photograph("gone");
+    for (const { reject } of waiting.values()) reject(gone);
+    waiting.clear();
+  };
   socket.onmessage = ({ data }) => {
     const { id, result } = JSON.parse(String(data));
-    waiting.get(id)?.(result);
+    waiting.get(id)?.resolve(result);
     waiting.delete(id);
   };
   const send = (method: string, params: object) => {
+    if (gone) return Promise.reject(gone);
     last += 1;
     const id = last;
     socket.send(JSON.stringify({ id, method, params }));
-    return new Promise<unknown>((resolve) => waiting.set(id, resolve));
+    return new Promise<unknown>((resolve, reject) =>
+      waiting.set(id, { resolve, reject }),
+    );
   };
   const read = async <T>(expression: string) => {
     const answer = (await send("Runtime.evaluate", {
@@ -120,7 +134,10 @@ async function open() {
         );
       }
     },
-    close: () => socket.close(),
+    close: () => {
+      socket.onclose = null;
+      socket.close();
+    },
   };
 }
 

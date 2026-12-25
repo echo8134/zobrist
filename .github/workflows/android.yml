@@ -105,6 +105,12 @@ jobs:
       - name: Use the app in airplane mode
         timeout-minutes: 10
         run: node crates/app/view/e2e/phone.ts zobrist-android-x86_64.apk screenshots
+      - name: Show what the system says about the failure
+        if: failure()
+        run: |
+          grep -aE 'FATAL|Fatal signal|F DEBUG|F libc|crash_dump|Killing|has died|lowmemorykiller|lmkd|ANR in|io\.github\.echo8134' \
+            logcat.txt | tail -200 || true
+          tail -20 emulator.log || true
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
