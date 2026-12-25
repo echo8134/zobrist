@@ -51,6 +51,19 @@ impl Offered {
             format_version: 4,
         }
     }
+
+    /// The answer of Zobrist Cloud, with a link if this origin is named.
+    fn description(&self, origin: Option<&str>) -> String {
+        let mut body = json!({
+            "sha256": self.digest, "date": self.date, "bytes": self.size,
+            "formatVersion": self.format_version, "games": 40, "notice": NOTICE
+        });
+        if let Some(origin) = origin {
+            body["url"] = json!(format!("{origin}/file/{}", self.digest));
+            body["expiresAt"] = json!(1);
+        }
+        body.to_string()
+    }
 }
 
 struct Host {
@@ -61,6 +74,8 @@ struct Host {
     /// The start that each request for the file asked for.
     starts: Arc<Mutex<Vec<u64>>>,
     descriptions: Arc<AtomicU32>,
+    /// How many links the account still gets.
+    allowance: Arc<AtomicU32>,
     /// Connections of `Act::Hold`.
     held: Arc<Mutex<Vec<TcpStream>>>,
     profile: tempfile::TempDir,
@@ -83,6 +98,7 @@ impl Host {
             acts: Arc::new(Mutex::new(acts.to_vec())),
             starts: Arc::default(),
             descriptions: Arc::default(),
+            allowance: Arc::new(AtomicU32::new(20)),
             held: Arc::default(),
             profile: tempfile::tempdir().unwrap(),
         };
@@ -90,6 +106,7 @@ impl Host {
         let (offered, acts) = (Arc::clone(&host.offered), Arc::clone(&host.acts));
         let held = Arc::clone(&host.held);
         let (starts, descriptions) = (Arc::clone(&host.starts), Arc::clone(&host.descriptions));
+        let allowance = Arc::clone(&host.allowance);
         thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -151,21 +168,21 @@ impl Host {
                 } else {
                     descriptions.fetch_add(1, Ordering::Relaxed);
                     let offered = offered.lock().unwrap();
-                    let file = target
-                        .strip_prefix("/api/collections/archive/download")
-                        .and_then(|query| match query.strip_prefix("?sha256=") {
-                            Some(digest) => offered.iter().find(|file| file.digest == digest),
-                            None => offered.first(),
-                        });
+                    let query = target.strip_prefix("/api/collections/archive/download");
+                    let named = query.and_then(|query| query.strip_prefix("?sha256="));
+                    let file = query.and_then(|_| match named {
+                        Some(digest) => offered.iter().find(|file| file.digest == digest),
+                        None => offered.first(),
+                    });
                     match file {
+                        Some(_) if named.is_some() && allowance.load(Ordering::Relaxed) == 0 => {
+                            answer(&mut stream, 429, "Retry-After: 60\r\n", b"", 0);
+                        }
                         Some(file) => {
-                            let body = json!({
-                                "sha256": file.digest, "date": file.date, "bytes": file.size,
-                                "formatVersion": file.format_version, "games": 40,
-                                "notice": NOTICE, "url": format!("{origin}/file/{}", file.digest),
-                                "expiresAt": 1
-                            })
-                            .to_string();
+                            if named.is_some() {
+                                allowance.fetch_sub(1, Ordering::Relaxed);
+                            }
+                            let body = file.description(named.map(|_| origin.as_str()));
                             answer(&mut stream, 200, "", body.as_bytes(), body.len());
                         }
                         None => answer(&mut stream, 404, "", b"", 0),
@@ -182,7 +199,7 @@ impl Host {
             host: self,
             cloud: CloudState::new(
                 CloudAccess::preview(&self.origin, CODE.as_bytes()),
-                ZobristAccount::sample(None),
+                ZobristAccount::disabled(),
             ),
             games: SharedGames::default(),
         }
@@ -321,6 +338,18 @@ fn a_download_lists_the_checked_file_with_its_credit() {
 }
 
 #[test]
+fn a_new_download_starts_with_a_file_of_its_own() {
+    let bytes = database("First");
+    let host = Host::serve(vec![Offered::new(bytes.clone(), "2026-12-01")], &[]);
+    let other = host.profile.path().join("Other.zobrist");
+    fs::write(&other, "other games").unwrap();
+    fs::hard_link(&other, host.part()).unwrap();
+    assert!(host.app().start().unwrap()["installed"].is_object());
+    assert_eq!(fs::read(host.path()).unwrap(), bytes);
+    assert_eq!(fs::read_to_string(other).unwrap(), "other games");
+}
+
+#[test]
 fn a_broken_connection_goes_on_where_it_stopped() {
     let bytes = database("First");
     let host = Host::serve(
@@ -351,6 +380,29 @@ fn an_expired_link_is_replaced_once_for_the_same_version() {
     let download = &host.app().start().unwrap()["download"];
     assert_eq!(download["stage"], "Paused");
     assert_eq!(download["message"], UNEXPECTED);
+}
+
+#[test]
+fn an_account_without_links_keeps_what_has_arrived_and_goes_on_later() {
+    let bytes = database("First");
+    let host = Host::serve(
+        vec![Offered::new(bytes.clone(), "2026-12-01")],
+        &[Act::Break(5000), Act::Expire],
+    );
+    host.allowance.store(1, Ordering::Relaxed);
+    let app = host.app();
+    let download = &app.start().unwrap()["download"];
+    assert_eq!(download["stage"], "Paused");
+    assert_eq!(download["received"], 5000);
+    assert_eq!(
+        download["message"],
+        "You started or continued too many downloads within 24 hours. Continue later."
+    );
+
+    host.allowance.store(1, Ordering::Relaxed);
+    assert!(app.go_on()["installed"].is_object());
+    assert_eq!(host.starts(), [0, 5000, 4096]);
+    assert_eq!(fs::read(host.path()).unwrap(), bytes);
 }
 
 #[test]

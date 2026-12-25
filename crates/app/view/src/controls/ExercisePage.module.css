@@ -53,12 +53,17 @@
   gap: var(--collection-gap);
   margin-top: var(--list-gap-above);
 }
-/* The board leaves room for the bars and the choices above it, and for the text beside it. */
+/* The board leaves room for the bars and the choices above it, and for the text beside it. A view
+   with other bars says how much. */
 .board {
   flex: none;
   width: round(
     down,
-    clamp(200px, min(100cqw - 340px, 100dvh - 170px), 720px),
+    clamp(
+      200px,
+      min(100cqw - 340px, 100dvh - var(--exercise-surroundings, 170px)),
+      720px
+    ),
     8px
   );
 }
@@ -99,6 +104,10 @@
 }
 @container page (width < 576px) {
   .board {
-    width: round(down, min(100%, 100dvh - 170px), 8px);
+    width: round(
+      down,
+      min(100%, 100dvh - var(--exercise-surroundings, 170px)),
+      8px
+    );
   }
 }

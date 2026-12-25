@@ -95,6 +95,12 @@ function finished(pgn: string): FoundGame {
   };
 }
 
+/** The address that opens a Lichess game in the desktop app, which loads the game itself. */
+export function appAddress(id: string) {
+  const link = encodeURIComponent(`https://lichess.org/${id}`);
+  return `zobrist://game?link=${link}`;
+}
+
 /**
  * The address that opens the game on the board. Browsers keep the part behind the # to
  * themselves, so the game stays out of the logs of the server.

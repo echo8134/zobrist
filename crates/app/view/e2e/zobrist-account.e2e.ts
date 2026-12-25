@@ -1,13 +1,12 @@
-import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { freePort, visitPage } from "./desktop-session";
+import { accountServer, browserAddress, sessionToken } from "./account-server";
+import { visitPage } from "./desktop-session";
 import { nativeKey } from "./native-key";
 import { removeFolder } from "./remove-folder";
 
@@ -17,12 +16,6 @@ const pictures = fileURLToPath(
 
 const zobrist = (app: WebdriverIO.Browser) =>
   app.$('section[aria-labelledby="zobrist-account"]');
-
-async function expectOtherProvidersDisabled(app: WebdriverIO.Browser) {
-  await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
-  // Matches both "email" and "Email".
-  await expect(zobrist(app).$("button*=mail")).toBeDisabled();
-}
 
 describe("optional Zobrist account", () => {
   it("shows the account without any way to sign in when no client is configured", async () => {
@@ -34,7 +27,10 @@ describe("optional Zobrist account", () => {
         await expect(
           zobrist(app).$("button=Sign in with Google"),
         ).toBeDisabled();
-        await expectOtherProvidersDisabled(app);
+        await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
+        await expect(
+          zobrist(app).$("button=Sign in with email"),
+        ).toBeDisabled();
         expect(existsSync(join(profile, "browser-addresses"))).toBe(false);
       });
     } finally {
@@ -45,7 +41,16 @@ describe("optional Zobrist account", () => {
   it("stacks Google, Apple and email at one size in both themes and starts Google from the keyboard", async () => {
     mkdirSync(pictures, { recursive: true });
     const work = mkdtempSync(join(tmpdir(), "zobrist-sign-in-layout-"));
+    const account = accountServer(() => "");
+    const provider = createServer((request, response) => {
+      void account.handle(request, response);
+    });
+    provider.listen(0, "127.0.0.1");
+    await once(provider, "listening");
+    const address = provider.address();
     try {
+      if (!address || typeof address === "string")
+        throw Error("Expected a port");
       await visitPage(
         work,
         "User",
@@ -141,27 +146,34 @@ describe("optional Zobrist account", () => {
             }
           }
 
-          await expectOtherProvidersDisabled(app);
+          await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
           await expect(app.$("button=Connect")).toBeEnabled();
           await app.execute(
             "arguments[0].focus()",
             await google().getElement(),
           );
           nativeKey("tab");
+          await expect(
+            zobrist(app).$("button=Sign in with email"),
+          ).toBeFocused();
+          nativeKey("tab");
           await expect(app.$("button=Connect")).toBeFocused();
+          nativeKey("shift-tab");
           nativeKey("shift-tab");
           await expect(google()).toBeFocused();
           nativeKey("enter");
           await expect(zobrist(app).$('[role="status"]')).toHaveText(
-            "Waiting for Google in your browser",
+            "Waiting for your sign-in in the browser",
           );
           await zobrist(app).$("button=Cancel").click();
           await expect(google()).toBeEnabled();
         },
-        // Nothing asks this provider for anything before the browser returns.
-        { ZOBRIST_TEST_WORKOS_PORT: String(await freePort()) },
+        { ZOBRIST_TEST_ACCOUNT_PORT: String(address.port) },
       );
+      // The server only names its client before the browser returns.
+      expect(account.requests).toEqual(["GET /auth/desktop"]);
     } finally {
+      provider.close();
       removeFolder(work);
     }
   }).timeout(60_000);
@@ -169,44 +181,11 @@ describe("optional Zobrist account", () => {
   it("binds one browser return to this app, exchanges with PKCE and signs out locally first", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-sign-in-"));
     const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
-    const addresses = join(profile, "browser-addresses");
-    let challenge = "";
-    let exchanges = 0;
+    let origin = "";
+    const account = accountServer(() => origin);
     const provider = createServer(async (request, response) => {
-      const fields = JSON.parse(await text(request));
-      if (
-        request.method !== "POST" ||
-        request.url !== "/user_management/authenticate" ||
-        request.headers.cookie ||
-        request.headers.authorization ||
-        fields.client_id !== "client_fixture" ||
-        fields.grant_type !== "authorization_code" ||
-        fields.code !== "fixture" ||
-        Object.keys(fields).length !== 4 ||
-        typeof fields.code_verifier !== "string" ||
-        createHash("sha256")
-          .update(fields.code_verifier)
-          .digest("base64url") !== challenge
-      ) {
+      if (!(await account.handle(request, response)))
         response.writeHead(400).end();
-        return;
-      }
-      exchanges++;
-      const claims = {
-        client_id: "client_fixture",
-        sub: "user_One",
-        sid: "session_One",
-        exp: Math.floor(Date.now() / 1000) + 300,
-      };
-      const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
-      response.end(
-        JSON.stringify({
-          user: { id: "user_One", first_name: "Alice" },
-          authentication_method: "GoogleOAuth",
-          access_token: `header.${payload}.signature`,
-          refresh_token: "unused",
-        }),
-      );
     });
     try {
       provider.listen(0, "127.0.0.1");
@@ -214,42 +193,40 @@ describe("optional Zobrist account", () => {
       const address = provider.address();
       if (!address || typeof address === "string")
         throw Error("Expected a port");
-      const origin = `http://127.0.0.1:${address.port}`;
+      origin = `http://127.0.0.1:${address.port}`;
       await visitPage(
         work,
         "User",
         async (app) => {
           const section = () => zobrist(app);
-          const read = () =>
-            existsSync(addresses) ? readFileSync(addresses, "utf8") : "";
           async function open(button: string) {
-            const previous = read();
-            await app.$(`button=${button}`).click();
-            await app.waitUntil(() => read() !== previous);
-            const url = new URL(read().slice(previous.length).trim());
+            const url = await browserAddress(app, profile, () =>
+              app.$(`button=${button}`).click(),
+            );
             expect(url.origin).toBe(origin);
             return url;
           }
-          async function start() {
-            const url = await open("Sign in with Google");
+          async function start(method = "Google", page = "GoogleOAuth") {
+            const url = await open(`Sign in with ${method}`);
             expect(url.pathname).toBe("/user_management/authorize");
             const params = url.searchParams;
-            expect(params.get("provider")).toBe("GoogleOAuth");
+            expect(params.get("provider")).toBe(page);
             expect(params.get("code_challenge_method")).toBe("S256");
-            challenge = params.get("code_challenge") ?? "";
+            expect(params.get("client_id")).toBe("client_fixture");
+            account.expectChallenge(params.get("code_challenge") ?? "");
             const state = params.get("state");
             const callback = params.get("redirect_uri");
             expect(state).toMatch(/^[\w-]{43}$/);
             expect(callback).toMatch(
-              /^http:\/\/127\.0\.0\.1:\d+\/desktop\/callback$/,
+              /^http:\/\/127\.0\.0\.1:\d+\/desktop\/127\.0\.0\.1:\d+\/callback$/,
             );
             return { state, callback };
           }
           await expect(section().$("button=Sign in with Google")).toBeEnabled();
-          await expectOtherProvidersDisabled(app);
+          await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
           await expect(section()).toHaveText(
             expect.stringContaining(
-              "Use Google to sign in or create an account.",
+              "Use Google or email to sign in or create an account.",
             ),
           );
           await expect(section()).toHaveText(
@@ -272,8 +249,8 @@ describe("optional Zobrist account", () => {
           await expect(section().$('[role="alert"]')).toHaveText(
             "Sign-in cancelled.",
           );
-          expect(exchanges).toBe(0);
-          const third = await start();
+          expect(account.requests).not.toContain("POST /auth/desktop");
+          const third = await start("email", "authkit");
           await app.$("nav").$("aria/Files").click();
           const reply = await fetch(
             `${third.callback}?state=${third.state}&code=fixture`,
@@ -282,27 +259,78 @@ describe("optional Zobrist account", () => {
           expect(await reply.text()).toBe(
             "Signed in. You can close this tab and return to Zobrist.",
           );
-          expect(exchanges).toBe(1);
+          expect(account.isOpen()).toBe(true);
           await app.$("nav").$("aria/User").click();
           await expect(section().$('[role="status"]')).toHaveText(
             "Signed in as Alice",
           );
           await expect(app.$("button=Connect")).toBeDisplayed();
           const logout = await open("Sign out");
+          expect(account.isOpen()).toBe(false);
           expect(logout.pathname).toBe("/user_management/sessions/logout");
           expect(logout.searchParams.get("session_id")).toBe("session_One");
           const destination = logout.searchParams.get("return_to") ?? "";
           expect(destination).toMatch(
-            /^http:\/\/127\.0\.0\.1:\d+\/desktop\/signed-out$/,
+            /^http:\/\/127\.0\.0\.1:\d+\/desktop\/127\.0\.0\.1:\d+\/signed-out$/,
           );
           await expect(section().$('[role="status"]')).toHaveText(
             "Signed out here. Waiting for WorkOS…",
           );
           await fetch(destination);
           await expect(app.$("button=Sign in with Google")).toBeDisplayed();
-          expect(existsSync(join(profile, "accounts.json"))).toBe(false);
+          expect(
+            readFileSync(join(profile, "accounts.json"), "utf8"),
+          ).not.toContain(sessionToken);
         },
-        { ZOBRIST_TEST_WORKOS_PORT: String(address.port) },
+        { ZOBRIST_TEST_ACCOUNT_PORT: String(address.port) },
+      );
+    } finally {
+      provider.close();
+      removeFolder(work);
+    }
+  });
+
+  it("sends the player to the website to set up a second step and checks again", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-second-step-"));
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    let origin = "";
+    const account = accountServer(() => origin, "setUp");
+    const provider = createServer(async (request, response) => {
+      if (!(await account.handle(request, response)))
+        response.end('{"id":"workos:0a1b","collections":[],"tier":"free"}');
+    });
+    try {
+      provider.listen(0, "127.0.0.1");
+      await once(provider, "listening");
+      const address = provider.address();
+      if (!address || typeof address === "string")
+        throw Error("Expected a port");
+      origin = `http://127.0.0.1:${address.port}`;
+      await visitPage(
+        work,
+        "User",
+        async (app) => {
+          const { searchParams } = await browserAddress(app, profile, () =>
+            zobrist(app).$("button=Sign in with Google").click(),
+          );
+          account.expectChallenge(searchParams.get("code_challenge") ?? "");
+          await fetch(
+            `${searchParams.get("redirect_uri")}?state=${searchParams.get("state")}&code=fixture`,
+          );
+          const status = () => zobrist(app).$('[role="status"]');
+          await expect(status()).toHaveText("One more step to sign in");
+          const website = await browserAddress(app, profile, () =>
+            zobrist(app).$("button=Open zobrist.app").click(),
+          );
+          expect(website.href).toBe(`${origin}/`);
+          await zobrist(app).$("button=Check again").click();
+          await expect(status()).toHaveText("One more step to sign in");
+          account.finish();
+          await zobrist(app).$("button=Check again").click();
+          await expect(status()).toHaveText("Signed in as Alice");
+          await expect(zobrist(app).$("p*=Plan")).toHaveText("Plan: Free");
+        },
+        { ZOBRIST_TEST_ACCOUNT_PORT: String(address.port) },
       );
     } finally {
       provider.close();

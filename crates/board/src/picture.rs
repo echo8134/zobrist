@@ -117,29 +117,37 @@ pub struct PastedGame {
     pub further: usize,
 }
 
+/// Reads the games of a text that the player pasted. A game that ends in damaged text comes with
+/// the sentence that tells what was kept.
+pub fn pasted_games(text: &str, mut take: impl FnMut(Game, Option<String>)) -> io::Result<()> {
+    pgn::read_games(text.as_bytes(), |entry| {
+        if let Entry::Game { game, problem, .. } = entry {
+            let problem = problem.map(|problem| {
+                let moves = game.counts().main_line_moves;
+                let noun = if moves == 1 { "move" } else { "moves" };
+                format!("{}, {moves} {noun} kept", problem.reason)
+            });
+            take(*game, problem);
+        }
+    })
+}
+
 /// Reads the first game of a text that the player pasted and counts the games after it.
 #[must_use]
 pub fn first_game(text: &str) -> Option<PastedGame> {
     let mut first = None;
     let mut further = 0;
-    pgn::read_games(text.as_bytes(), |entry| {
-        if let Entry::Game { game, problem, .. } = entry {
-            if first.is_none() {
-                first = Some((game, problem));
-            } else {
-                further += 1;
-            }
+    pasted_games(text, |game, problem| {
+        if first.is_none() {
+            first = Some((game, problem));
+        } else {
+            further += 1;
         }
     })
     .ok()?;
     let (game, problem) = first?;
-    let problem = problem.map(|problem| {
-        let moves = game.counts().main_line_moves;
-        let noun = if moves == 1 { "move" } else { "moves" };
-        format!("{}, {moves} {noun} kept", problem.reason)
-    });
     Some(PastedGame {
-        game: *game,
+        game,
         problem,
         further,
     })

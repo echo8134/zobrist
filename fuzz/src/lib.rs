@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use libfuzzer_sys::fuzzer_mutate;
+
 /// Counts the bytes that the program holds, so that a target can fail on an input that takes far
 /// more memory than its size explains, long before the machine runs out.
 struct Counting;
@@ -110,10 +112,14 @@ fn seal(bytes: &mut [u8], content: Range<usize>) -> Option<()> {
 }
 
 const MAGIC: &[u8] = b"ZOBRIST\0";
-const VERSION: u8 = 4;
+/// The current format version.
+pub const VERSION: u8 = 4;
+/// The first version that packs its blocks. Versions 2 and 3 differ in the indexes alone.
+const PACKED: u8 = 4;
 const DATABASE_HEADER: usize = 28;
 const STATE_START: usize = 44;
-const SEGMENT_ENTRY: usize = 68;
+const SEGMENT_ENTRY: usize = 60;
+const PACKED_SEGMENT_ENTRY: usize = 68;
 const BLOCK: usize = 16 * 1024;
 /// The first byte of a block that is not packed.
 const AS_IT_IS: u8 = 0;
@@ -121,6 +127,8 @@ const AS_IT_IS: u8 = 0;
 /// What the newest state of a game database names.
 #[derive(Clone, Default)]
 pub struct Collection {
+    /// The format version, from 2 to the current one.
+    pub version: u8,
     /// The number of games and the five parts of each segment.
     pub segments: Vec<(u64, [Vec<u8>; 5])>,
     /// The number of tag values.
@@ -150,7 +158,8 @@ fn unpack(file: &[u8], start: usize, packed: usize, lengths: [usize; 5]) -> Opti
 
 impl Collection {
     pub fn read(file: &[u8]) -> Option<Self> {
-        if !file.starts_with(MAGIC) || *file.get(MAGIC.len())? != VERSION {
+        let version = *file.get(MAGIC.len())?;
+        if !file.starts_with(MAGIC) || !(2..=VERSION).contains(&version) {
             return None;
         }
         let state = u64_at(file, 12)?;
@@ -163,6 +172,7 @@ impl Collection {
             Some(bytes.to_vec())
         };
         let mut collection = Self {
+            version,
             values: u64_at(file, state.checked_add(28)?)? as u64,
             ..Self::default()
         };
@@ -172,7 +182,12 @@ impl Collection {
             for (index, length) in lengths.iter_mut().enumerate() {
                 *length = u64_at(file, entry + 16 + index * 8)?;
             }
-            let bytes = unpack(file, u64_at(file, entry)?, u64_at(file, entry + 56)?, lengths)?;
+            let start = u64_at(file, entry)?;
+            let bytes = if version < PACKED {
+                part(start, lengths.into_iter().try_fold(0, usize::checked_add)?)?
+            } else {
+                unpack(file, start, u64_at(file, entry + 56)?, lengths)?
+            };
             let mut bytes = bytes.as_slice();
             let mut parts = <[Vec<u8>; 5]>::default();
             for (part, length) in parts.iter_mut().zip(lengths) {
@@ -180,7 +195,11 @@ impl Collection {
             }
             let games = u64_at(file, entry + 8)? as u64;
             collection.segments.push((games, parts));
-            entry += SEGMENT_ENTRY;
+            entry += if version < PACKED {
+                SEGMENT_ENTRY
+            } else {
+                PACKED_SEGMENT_ENTRY
+            };
         }
         for _ in 0..count(40)? {
             let index = part(u64_at(file, entry)?, u64_at(file, entry + 8)?)?;
@@ -215,7 +234,7 @@ impl Collection {
     pub fn file(&self) -> Vec<u8> {
         let mut file = MAGIC.to_vec();
         file.resize(DATABASE_HEADER, 0);
-        file[MAGIC.len()] = VERSION;
+        file[MAGIC.len()] = self.version;
         let mut entries = Vec::new();
         for (games, parts) in &self.segments {
             let start = file.len();
@@ -231,13 +250,19 @@ impl Collection {
             let mut checksums = Vec::new();
             for block in content.chunks(BLOCK) {
                 let first = file.len();
-                file.push(AS_IT_IS);
+                if self.version >= PACKED {
+                    file.push(AS_IT_IS);
+                }
                 file.extend_from_slice(block);
-                table.extend(((file.len() - start) as u32).to_le_bytes());
+                if self.version >= PACKED {
+                    table.extend(((file.len() - start) as u32).to_le_bytes());
+                }
                 checksums.extend(crc32fast::hash(&file[first..]).to_le_bytes());
             }
             table.extend(checksums);
-            entries.extend(((file.len() - start) as u64).to_le_bytes());
+            if self.version >= PACKED {
+                entries.extend(((file.len() - start) as u64).to_le_bytes());
+            }
             entries.extend(crc32fast::hash(&table).to_le_bytes());
             file.extend(table);
         }
@@ -264,6 +289,66 @@ impl Collection {
         file.extend(state);
         file
     }
+}
+
+/// Changes one part of one segment of a game database and repairs the checksums, because the reader
+/// stops at the first wrong one. The result has this format version. `sound` is a start for bytes
+/// that are no game database.
+pub fn mutate_collection(
+    data: &mut [u8],
+    size: usize,
+    max_size: usize,
+    mut seed: u32,
+    version: u8,
+    sound: &[u8],
+) -> usize {
+    let Some(mut collection) = Collection::read(&data[..size]).or_else(|| Collection::read(sound))
+    else {
+        return size;
+    };
+    collection.version = version;
+    // The reader replays the games when an index does not fit, so none is better than a wrong one.
+    collection.indexes.clear();
+    let segments = &mut collection.segments;
+    if segments.is_empty() || random(&mut seed).is_multiple_of(8) {
+        // The same games again, with the tag values that the file has already.
+        let count = segments.len();
+        let mut again = segments
+            .get(random(&mut seed) % count.max(1))
+            .cloned()
+            .unwrap_or_default();
+        again.1[4].clear();
+        segments.push(again);
+    } else if segments.len() > 1 && random(&mut seed).is_multiple_of(8) {
+        segments.pop();
+    }
+    let used = collection.file().len();
+    let segments = &mut collection.segments;
+    let chosen = random(&mut seed) % segments.len();
+    let (games, parts) = &mut segments[chosen];
+    if random(&mut seed).is_multiple_of(16) {
+        *games = games
+            .wrapping_add(random(&mut seed) as u64 % 5)
+            .wrapping_sub(2);
+    }
+    let part = &mut parts[random(&mut seed) % 5];
+    let length = part.len();
+    let room = max_size.saturating_sub(used) + length;
+    part.resize(room.max(1), 0);
+    let length = fuzzer_mutate(part, length, room.max(1));
+    part.truncate(length);
+    if random(&mut seed).is_multiple_of(4) {
+        collection.values = collection
+            .values
+            .wrapping_add(random(&mut seed) as u64 % 5)
+            .wrapping_sub(2);
+    }
+    let file = collection.file();
+    if file.len() > max_size {
+        return size;
+    }
+    data[..file.len()].copy_from_slice(&file);
+    file.len()
 }
 
 const VERSION_1_HEADER: usize = 20;

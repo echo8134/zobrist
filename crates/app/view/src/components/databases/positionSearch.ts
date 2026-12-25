@@ -111,14 +111,15 @@ export function cloudAt(key: string) {
 export const cloudMessages: Record<CloudRefusal, string> = {
   Unavailable: "Zobrist Cloud is not set up on this device.",
   SignedOut: "Sign in to Zobrist to use the Cloud databases.",
-  SignInUnused:
-    "You are signed in, but Zobrist Cloud does not accept sign-ins from the app yet.",
+  SecondStep: "Finish your sign-in to use the Cloud databases.",
   Waiting: "Your Zobrist account is waiting for approval.",
   Blocked: "Your Zobrist account is blocked.",
   Offline:
     "Zobrist Cloud could not be reached. Check your connection and try again.",
   Expired: "The Zobrist Cloud session has expired. Reconnect to continue.",
   CollectionMissing: "This collection is no longer available.",
+  TooManyDownloads:
+    "You started or continued too many downloads within 24 hours. Try again later.",
   GameMissing: "This game is no longer in the collection.",
   PageMissing: "This page is no longer available.",
   Mismatch: "This game does not reach the board position at the listed move.",
@@ -143,7 +144,8 @@ function publish(next: CloudSession) {
 // The end of a session or of a grant concerns every tile, not only the one that asked.
 function heed(refusal: CloudRefusal, collection: string, epoch: number) {
   if (epoch !== grants) return;
-  if (refusal === "Expired") publish({ type: "Refused", refusal });
+  if (refusal === "Expired" || refusal === "SignedOut")
+    publish({ type: "Refused", refusal });
   else if (refusal === "CollectionMissing" && session.type === "Connected")
     publish({
       type: "Connected",
@@ -165,9 +167,9 @@ function permit(collection: string) {
     (!granted || listed());
 }
 
+// The account can change during a connection, so only the answer to the latest one counts.
 function reconnect() {
-  grants += 1;
-  const epoch = grants;
+  const epoch = ++grants;
   publish({ type: "Connecting" });
   void ask({ type: "ConnectCloud" })
     .then(
@@ -175,7 +177,6 @@ function reconnect() {
       () => failed,
     )
     .then((answer) => {
-      // Another account can sign in while the answer for the last one is on its way.
       if (epoch === grants) publish(answer);
     });
 }
@@ -185,10 +186,6 @@ export const cloudSession = {
   epoch: () => grants,
   connect() {
     if (session.type !== "Connecting") reconnect();
-  },
-  /** A sign-in can lift a refusal, while an open session keeps its choices. */
-  accountsChanged() {
-    if (session.type === "Refused") cloudSession.connect();
   },
   /** Another account has other collections, and nobody signed in has none. */
   accountChanged() {
@@ -204,6 +201,10 @@ export const cloudSession = {
 
 const connecting = () =>
   session.type === "Idle" || session.type === "Connecting";
+/** Whether the player can still open the databases on the page User. */
+const signingIn = () =>
+  session.type === "Refused" &&
+  (session.refusal === "SignedOut" || session.refusal === "SecondStep");
 
 // The collection that each board searched last. It counts only on the connection it was chosen on.
 const picks = new WeakMap<object, { collection: string; epoch: number }>();
@@ -383,7 +384,7 @@ function newSearch() {
   const listeners = new Set<() => void>();
   let explorer: ExplorerDatabase | undefined;
   let cloud: CloudScope | undefined;
-  // The scope of a click that came before the grants. It ends once no part of the board shows this face.
+  // The scope of a click that came before the grants. It ends once no part of the board shows this face, unless the player left to sign in.
   let waiting: CloudScope | undefined;
   let granted = grants;
   function forgetCloud(collection?: string) {
@@ -470,11 +471,9 @@ function newSearch() {
       waiting = click;
       const leave = cloudSession.subscribe(() => {
         // A sign-in continues the click that asked for it.
-        const signedOut =
-          session.type === "Refused" && session.refusal === "SignedOut";
-        if (connecting() || signedOut) return;
+        if (connecting() || signingIn()) return;
         leave();
-        if (waiting !== click || cloud !== click || !listeners.size) return;
+        if (waiting !== click || cloud !== click) return;
         const found = cloudDestination(board);
         if (!found) return;
         pickCloud(board, found.id);
@@ -606,7 +605,8 @@ function newSearch() {
       return () => {
         listeners.delete(notify);
         leave();
-        if (!listeners.size) waiting = undefined;
+        // The sign-in is on another page. Choosing a collection sends nothing while the board is hidden.
+        if (!listeners.size && !signingIn()) waiting = undefined;
       };
     },
   };
