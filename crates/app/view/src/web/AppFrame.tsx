@@ -76,7 +76,7 @@ export default function AppFrame({
   }, [api, account]);
 
   return (
-    <div className="desktop">
+    <div className="desktop appFrame">
       {problem && (
         <p className={problemLine} role="alert">
           {problem}{" "}
@@ -91,7 +91,7 @@ export default function AppFrame({
             <ExerciseBoard value={MoveBoard}>
               {phone ? (
                 <>
-                  <Phone saves={answered("SaveGameAs")} />
+                  <Phone inBrowser />
                   <PhoneWelcome />
                 </>
               ) : (
