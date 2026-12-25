@@ -9,11 +9,13 @@ import {
 import {
   type ReactNode,
   type RefObject,
+  use,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { Answered } from "../../component";
 import { AnalyseGames } from "../../controls/AnalyseGames";
 import files from "../../controls/CollectionPage.module.css";
 import styles from "../../controls/DocumentPage.module.css";
@@ -205,6 +207,7 @@ export function DatabaseGames({
         })),
       };
     });
+  const answered = use(Answered);
   const boardEntries = useBoardEntries(async (work) => {
     setFailure("");
     try {
@@ -310,6 +313,7 @@ export function DatabaseGames({
   const selectedEntries = (current: number) => [
     ...gameEntries({
       selected: true,
+      answered,
       boards: boards(current),
       act: (action) => void act(current, action),
       copy: () => void copy(current),
