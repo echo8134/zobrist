@@ -6,7 +6,6 @@ use std::io;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Epd};
 use ts_rs::TS;
@@ -16,7 +15,7 @@ use zobrist_core::game::{Game, Move, Step};
 use super::exercises::{
     EXERCISES, ExerciseMove, ExercisePosition, GAMES, judged_wrong, line_text, numbered_move,
 };
-use super::training::Recall;
+use super::training::{Recall, random_id};
 use super::{database_error, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{MoveSquares, Response, comment_texts};
@@ -209,12 +208,11 @@ fn read_results(directory: &Path) -> io::Result<Results> {
 }
 
 fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<()> {
-    let mut id = [0; 12];
-    getrandom::fill(&mut id).map_err(io::Error::other)?;
+    let id = random_id()?;
     let _lock = lock_collection(directory, "puzzle-training.lock")?;
     let mut results = read_results(directory)?;
     results.entry(key).or_default().push(Try {
-        id: URL_SAFE_NO_PAD.encode(id),
+        id,
         at: now,
         solved,
     });
