@@ -36,12 +36,38 @@ const FAILED: ApiError = ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Cannot rea
 pub(super) enum Event {
     SignedUp,
     SignedIn,
-    Activated { account: String, storage_bytes: u64 },
-    Blocked { account: String },
-    StorageChanged { account: String, storage_bytes: u64 },
-    TierChanged { account: String, tier: Tier },
-    EmailsOn { to: String },
+    Activated {
+        account: String,
+        storage_bytes: u64,
+    },
+    Blocked {
+        account: String,
+    },
+    StorageChanged {
+        account: String,
+        storage_bytes: u64,
+    },
+    TierChanged {
+        account: String,
+        tier: Tier,
+    },
+    EmailsOn {
+        to: String,
+    },
     EmailsOff,
+    /// Read what the account used.
+    Looked {
+        account: String,
+        reason: LookReason,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum LookReason {
+    Support,
+    Error,
+    Abuse,
 }
 
 /// Names its accounts by ID only, so the log always shows their current name and address.
@@ -60,7 +86,8 @@ impl Entry {
             Event::Activated { account, .. }
             | Event::Blocked { account }
             | Event::StorageChanged { account, .. }
-            | Event::TierChanged { account, .. } => Some(account.as_str()),
+            | Event::TierChanged { account, .. }
+            | Event::Looked { account, .. } => Some(account.as_str()),
             Event::SignedUp | Event::SignedIn | Event::EmailsOn { .. } | Event::EmailsOff => None,
         };
         about.into_iter().chain([self.by.as_str()])

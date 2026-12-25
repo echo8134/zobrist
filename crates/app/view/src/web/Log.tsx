@@ -11,8 +11,15 @@ const clock = new Intl.DateTimeFormat("en", {
 const kinds = {
   "Sign-ins": ["signedUp", "signedIn"],
   Accounts: ["activated", "blocked", "storageChanged", "tierChanged"],
+  "Looks into accounts": ["looked"],
   Email: ["emailsOn", "emailsOff"],
 } satisfies Record<string, LogEntry["kind"][]>;
+
+const reasons = {
+  support: "to help",
+  error: "because of an error",
+  abuse: "to check for abuse",
+};
 
 function described(entry: LogEntry, name: (id: string) => string) {
   switch (entry.kind) {
@@ -32,6 +39,8 @@ function described(entry: LogEntry, name: (id: string) => string) {
       return `turned on emails to ${entry.to}`;
     case "emailsOff":
       return "turned off emails";
+    case "looked":
+      return `looked at what ${name(entry.account)} used, ${reasons[entry.reason]}`;
   }
 }
 

@@ -564,3 +564,105 @@ async fn the_log_exists_only_when_the_configuration_turns_it_on() {
             .await;
     }
 }
+
+#[tokio::test]
+async fn an_administrator_sees_what_a_player_used_and_leaves_an_entry() {
+    let mut preview = Preview::logging();
+    preview.configure(&json!({}));
+    let path = "/api/admin/accounts/bob/activity?reason=support";
+    let nothing = json!({"answer":null,"entries":[],"more":false});
+    assert_eq!(
+        preview.get(path, &preview.alice, StatusCode::OK).await,
+        nothing
+    );
+    preview.answer(&preview.bob, &yes(false)).await;
+    let first = batch(&json!([click(990), click(1000)]));
+    let late = json!({"batch":"5b0c7a52-3f5e-4c1b-9a53-0f6f0f3f8f12","app":"desktop",
+        "version":"0.9.1","sent":1000,"entries":[{"time":995,"kind":"opened","page":"files"}]});
+    let before = now();
+    for sent in [first, late] {
+        preview.send(&preview.bob, &sent, StatusCode::OK).await;
+    }
+    let mut used = preview.get(path, &preview.alice, StatusCode::OK).await;
+    let slack = now() - before;
+    let mut ago = Vec::new();
+    for entry in used["entries"].as_array_mut().unwrap() {
+        let time = entry.as_object_mut().unwrap().remove("time").unwrap();
+        ago.push(before + slack - time.as_u64().unwrap());
+    }
+    for (ago, expected) in ago.into_iter().zip([0, 5, 10]) {
+        assert!((expected..=expected + slack).contains(&ago));
+    }
+    let clicked = json!({"app":"web","kind":"clicked","button":"flip-board","count":1});
+    let opened = json!({"app":"desktop","version":"0.9.1","kind":"opened","page":"files"});
+    assert_eq!(
+        used,
+        json!({"answer":yes(false),"entries":[clicked, opened, clicked],"more":false})
+    );
+
+    for (path, code, status, error) in [
+        (
+            "/api/admin/accounts/bob/activity",
+            &preview.alice,
+            StatusCode::BAD_REQUEST,
+            "Give a reason: support, error or abuse.",
+        ),
+        (
+            "/api/admin/accounts/bob/activity?reason=boredom",
+            &preview.alice,
+            StatusCode::BAD_REQUEST,
+            "Give a reason: support, error or abuse.",
+        ),
+        (
+            "/api/admin/accounts/nobody/activity?reason=error",
+            &preview.alice,
+            StatusCode::NOT_FOUND,
+            "Account not found.",
+        ),
+        (
+            path,
+            &preview.bob,
+            StatusCode::FORBIDDEN,
+            "Only for administrators.",
+        ),
+    ] {
+        assert_eq!(
+            preview.get(path, code, status).await,
+            json!({"error":error})
+        );
+    }
+    let log = preview
+        .get("/api/admin/log", &preview.alice, StatusCode::OK)
+        .await;
+    let looks = log["entries"].as_array().unwrap();
+    assert_eq!(looks.len(), 2);
+    for look in looks {
+        assert_eq!(look["by"], "alice");
+        assert_eq!(look["kind"], "looked");
+        assert_eq!(look["account"], "bob");
+        assert_eq!(look["reason"], "support");
+    }
+    assert_eq!(log["people"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn an_administrator_sees_the_thousand_newest_entries_of_a_player() {
+    let mut preview = Preview::logging();
+    preview.configure(&json!({}));
+    let file = format!("{}.jsonl", hex::encode(Sha256::digest("bob")));
+    let today = now() / DAY;
+    for (day, entries) in [(today - 1, vec![click(1)]), (today, vec![click(2); 1000])] {
+        fs::create_dir_all(preview.day(day)).unwrap();
+        let line = json!({"batch":BATCH,"app":"web","entries":entries});
+        fs::write(preview.day(day).join(&file), format!("\n{line}")).unwrap();
+    }
+    let path = "/api/admin/accounts/bob/activity?reason=abuse";
+    for more in [true, false] {
+        let used = preview.get(path, &preview.alice, StatusCode::OK).await;
+        assert_eq!(used["more"], more);
+        let entries = used["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1000);
+        assert!(entries.iter().all(|entry| entry["time"] == 2));
+        fs::remove_dir_all(preview.day(today - 1)).unwrap_or_default();
+    }
+}

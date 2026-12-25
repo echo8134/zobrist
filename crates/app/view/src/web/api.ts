@@ -49,6 +49,7 @@ export type LogEntry = {
   | { kind: "blocked"; account: string }
   | { kind: "tierChanged"; account: string; tier: Tier }
   | { kind: "emailsOn"; to: string }
+  | { kind: "looked"; account: string; reason: "support" | "error" | "abuse" }
 );
 export type LogPage = {
   /** The newest first. */

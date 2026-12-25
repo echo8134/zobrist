@@ -13,7 +13,7 @@ use tokio::task::spawn_blocking;
 use crate::storage::{Refusal, Register, Standing, Storage, Tier};
 use crate::{ApiError, User};
 
-const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Account not found.");
+pub(super) const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Account not found.");
 const FAILED: ApiError = ApiError(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Cannot change the account.",
