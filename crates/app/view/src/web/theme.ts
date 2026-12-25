@@ -11,5 +11,5 @@ export function startWebTheme() {
   } catch {
     // Without storage there is no earlier choice.
   }
-  startTheme();
+  startTheme({ followSystem: true });
 }
