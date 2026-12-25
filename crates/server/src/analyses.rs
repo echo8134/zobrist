@@ -13,6 +13,7 @@ use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tempfile::NamedTempFile;
+use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use zobrist_core::pgn;
 
@@ -37,6 +38,10 @@ const STORAGE: ApiError = ApiError(
 // Reserve space for the JSON keys and a full u64 version on every restore.
 pub(super) const ANALYSIS_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const TITLE_CHARS: usize = 200;
+
+/// Reading a posted game takes memory, so all accounts together read four at a time and further
+/// requests wait.
+pub(super) static GAMES: Semaphore = Semaphore::const_new(4);
 
 pub(super) fn routes(storage: Storage, diagnostics: Option<SaveDiagnostics>) -> Router {
     Router::new()
@@ -148,6 +153,12 @@ async fn save(
     action: Action,
     work: impl FnOnce(&Path) -> Result<Analysis, Failure> + Send + 'static,
 ) -> Result<Json<Analysis>, SaveError> {
+    let place = GAMES.acquire().await.map_err(|_| STORAGE)?;
+    let work = move |folder: &Path| {
+        // The place stays taken if the client leaves while the game is being read.
+        let _place = place;
+        work(folder)
+    };
     let (step, category) = match with_library(storage, user, work).await {
         Ok(analysis) => return Ok(analysis),
         Err(Failure::Answer(error)) => return Err(error.into()),
