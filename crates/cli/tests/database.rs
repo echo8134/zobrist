@@ -62,7 +62,7 @@ fn upgrade_replaces_an_earlier_format_once_and_keeps_every_game() {
     assert_eq!(
         String::from_utf8(earlier.stderr).unwrap(),
         format!(
-            "zobrist: cannot read {}: database version 1, which `zobrist database upgrade` converts to 3\n",
+            "zobrist: cannot read {}: database version 1, which `zobrist database upgrade` converts to 4\n",
             database.display()
         )
     );
@@ -235,10 +235,9 @@ fn a_truncated_or_changed_database_prints_no_games() {
     );
     let original = fs::read(database).unwrap();
     let cut = &original[..original.len() - 1];
-    let changed: Vec<_> = original
-        .iter()
-        .map(|&byte| if byte == b'a' { b'b' } else { byte })
-        .collect();
+    // The packed games start behind the header of 28 bytes.
+    let mut changed = original.clone();
+    changed[60] ^= 1;
     for (name, bytes) in [("cut", cut), ("changed", &changed[..])] {
         let path = directory.0.join(name);
         fs::write(&path, bytes).unwrap();
