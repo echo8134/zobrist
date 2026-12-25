@@ -37,4 +37,5 @@ pub mod pgn;
 pub mod position;
 pub mod puzzle;
 pub mod recall;
+pub mod rules;
 pub mod shapes;

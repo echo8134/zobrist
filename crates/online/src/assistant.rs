@@ -27,7 +27,7 @@ const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// What the model thinks counts too, so a short limit would cut answers off.
 const ANTHROPIC_ANSWER_TOKENS: u32 = 32_000;
 /// The player pays for each round, so a model that only looks things up must come to an end.
-const MAX_ROUNDS: usize = 8;
+const MAX_ROUNDS: usize = 16;
 
 /// A company whose models the player can use with an account of their own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,8 +90,19 @@ pub struct AssistantTool {
     pub name: &'static str,
     /// When to use it and what it holds.
     pub description: String,
-    /// The model has to name one of these parts. Empty when there is only the whole.
-    pub parts: Vec<String>,
+    /// What the model has to say with it.
+    pub input: AssistantInput,
+}
+
+/// What a lookup takes from the model.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AssistantInput {
+    /// Nothing, because there is only the whole.
+    Nothing,
+    /// One of these parts.
+    Part(Vec<String>),
+    /// Any text.
+    Text,
 }
 
 /// What the model gets to read before it answers.
@@ -112,8 +123,8 @@ pub struct AssistantQuestion<'a> {
 pub struct AssistantLookup {
     /// The name of the tool, as the model wrote it.
     pub tool: String,
-    /// The part, if the model named one.
-    pub part: Option<String>,
+    /// The part or the text, if the model gave one.
+    pub input: Option<String>,
 }
 
 /// Why there is no answer, or only the start of one.
@@ -428,13 +439,16 @@ fn question_body(
         .collect();
     messages.push(json!({"role": "user", "content": question.question}));
     let tools = question.tools.iter().map(|tool| {
-        let input = if tool.parts.is_empty() {
-            json!({"type": "object", "properties": {}, "required": [],
-                "additionalProperties": false})
-        } else {
-            json!({"type": "object", "properties": {"part": {"type": "string", "enum": tool.parts}},
-                "required": ["part"], "additionalProperties": false})
+        let (properties, required) = match &tool.input {
+            AssistantInput::Nothing => (json!({}), json!([])),
+            AssistantInput::Part(parts) => (
+                json!({"part": {"type": "string", "enum": parts}}),
+                json!(["part"]),
+            ),
+            AssistantInput::Text => (json!({"text": {"type": "string"}}), json!(["text"])),
         };
+        let input = json!({"type": "object", "properties": properties, "required": required,
+            "additionalProperties": false});
         match provider {
             AssistantProvider::Anthropic => json!({
                 "name": tool.name, "description": tool.description, "input_schema": input,
@@ -485,14 +499,17 @@ fn lookups(provider: AssistantProvider, round: &[Value]) -> Vec<(String, Assista
         .iter()
         .filter(|item| item["type"] == kind)
         .map(|item| {
-            // OpenAI writes the input as text. What is no JSON names no part.
+            // OpenAI writes the input as text. What is no JSON says nothing.
             let input = item["arguments"].as_str().map_or_else(
                 || item["input"].clone(),
                 |text| serde_json::from_str(text).unwrap_or_default(),
             );
             let lookup = AssistantLookup {
                 tool: item["name"].as_str().unwrap_or_default().to_owned(),
-                part: input["part"].as_str().map(str::to_owned),
+                input: input["part"]
+                    .as_str()
+                    .or_else(|| input["text"].as_str())
+                    .map(str::to_owned),
             };
             (item[call].as_str().unwrap_or_default().to_owned(), lookup)
         })
@@ -878,12 +895,17 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
                 AssistantTool {
                     name: "read_setup",
                     description: "The setup.".to_owned(),
-                    parts: vec![],
+                    input: AssistantInput::Nothing,
                 },
                 AssistantTool {
                     name: "read_guide",
                     description: "The guide.".to_owned(),
-                    parts: vec!["Board".to_owned(), "Files".to_owned()],
+                    input: AssistantInput::Part(vec!["Board".to_owned(), "Files".to_owned()]),
+                },
+                AssistantTool {
+                    name: "send_request",
+                    description: "A request.".to_owned(),
+                    input: AssistantInput::Text,
                 },
             ],
             earlier: &earlier,
@@ -899,6 +921,8 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
         let part = json!({"type": "object",
             "properties": {"part": {"type": "string", "enum": ["Board", "Files"]}},
             "required": ["part"], "additionalProperties": false});
+        let text = json!({"type": "object", "properties": {"text": {"type": "string"}},
+            "required": ["text"], "additionalProperties": false});
         assert_eq!(
             question_body(AssistantProvider::Anthropic, "m", &question),
             (
@@ -908,6 +932,7 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
                     "tools": [
                         {"name": "read_setup", "description": "The setup.", "input_schema": whole},
                         {"name": "read_guide", "description": "The guide.", "input_schema": part},
+                        {"name": "send_request", "description": "A request.", "input_schema": text},
                     ],
                     "messages": messages})
             )
@@ -923,6 +948,8 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
                             "description": "The setup.", "parameters": whole},
                         {"type": "function", "name": "read_guide",
                             "description": "The guide.", "parameters": part},
+                        {"type": "function", "name": "send_request",
+                            "description": "A request.", "parameters": text},
                     ],
                     "input": messages})
             )
@@ -933,11 +960,11 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
     fn a_lookup_goes_back_with_everything_the_model_wrote_before_it() {
         let guide = AssistantLookup {
             tool: "read_guide".to_owned(),
-            part: Some("Files".to_owned()),
+            input: Some("Files".to_owned()),
         };
         let setup = AssistantLookup {
             tool: "read_setup".to_owned(),
-            part: None,
+            input: None,
         };
         let anthropic = r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}
 data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Files, "}}
@@ -1013,6 +1040,24 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
             add_round(provider, &mut body, round, results);
             assert_eq!(body[field], expected);
         }
+    }
+
+    #[test]
+    fn a_text_that_the_model_writes_arrives_as_it_is() {
+        let round = [
+            json!({"type": "tool_use", "id": "toolu_1", "name": "send_request",
+                "input": {"text": "{\"type\": \"ListDatabases\"}"}}),
+        ];
+        assert_eq!(
+            lookups(AssistantProvider::Anthropic, &round),
+            [(
+                "toolu_1".to_owned(),
+                AssistantLookup {
+                    tool: "send_request".to_owned(),
+                    input: Some("{\"type\": \"ListDatabases\"}".to_owned()),
+                }
+            )]
+        );
     }
 
     // Without this feature, a build cannot reach a provider that stands in for the real ones.
