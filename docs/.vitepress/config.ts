@@ -38,6 +38,10 @@ export default defineConfig({
           { text: "Train your openings", link: "/repertoire" },
         ],
       },
+      {
+        text: "Reference",
+        items: [{ text: "Settings and shortcuts", link: "/settings" }],
+      },
     ],
     socialLinks: [
       { icon: "github", link: "https://github.com/echo8134/zobrist" },

@@ -57,9 +57,9 @@ describe("an update from version 0.5.0", () => {
     });
 
     await visitPage(work, "User", async (app) => {
-      await expect(main(app).$("summary")).toHaveText(
-        expect.stringContaining("Connected as RookExample"),
-      );
+      await expect(
+        main(app).$('section[aria-labelledby="chess-accounts"]'),
+      ).toHaveText(expect.stringContaining("Connected as RookExample"));
       await expect(app.$("html")).toHaveAttribute("data-theme", "sepia");
 
       await app.$("nav").$("aria/Settings").click();
