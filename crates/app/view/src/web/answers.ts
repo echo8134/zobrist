@@ -32,3 +32,8 @@ export async function answer<Asked extends Type>(
   if (!found) throw new Error(`The web app cannot answer ${type}.`);
   return found(request);
 }
+
+/** Whether the page or the signed-in player has an answer to this request. */
+export function answers(page: Answers, type: Type) {
+  return type in page || type in signedIn;
+}
