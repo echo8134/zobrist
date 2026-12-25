@@ -1,0 +1,13 @@
+import type { Component } from "../component";
+import { comments } from "./comments";
+import { notation } from "./notation";
+
+/**
+ * The components of the web app, in the order of the list of the desktop app. The build of the
+ * web app puts this list in the place of `list.ts`, so a component without an answer in the
+ * browser shows nowhere.
+ */
+export const components = [
+  notation,
+  comments,
+] as const satisfies readonly Component[];
