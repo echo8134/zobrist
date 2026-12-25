@@ -626,6 +626,26 @@ fn a_finished_file_that_could_not_be_noted_is_not_loaded_again() {
 }
 
 #[test]
+fn a_finished_file_that_files_could_not_list_says_so() {
+    let bytes = database("First");
+    let host = Host::serve(vec![Offered::new(bytes.clone(), "2026-12-01")], &[]);
+    let app = host.app();
+    // Both lists can be read, but the labels take no change.
+    let staged = host.profile.path().join("library.tmp");
+    fs::create_dir(&staged).unwrap();
+    let error = app.start().unwrap_err().to_string();
+    assert!(
+        error.starts_with(&format!(
+            "The database was saved at {}.",
+            host.path().display()
+        )) && error.ends_with("Use “Open file…” to register the saved file."),
+        "{error}"
+    );
+    assert_eq!(app.list()[0]["installed"]["date"], "2026-12-01");
+    assert_eq!(fs::read(host.path()).unwrap(), bytes);
+}
+
+#[test]
 fn a_text_of_the_player_beside_the_file_stays() {
     let bytes = database("First");
     let host = Host::serve(vec![Offered::new(bytes.clone(), "2026-12-01")], &[]);

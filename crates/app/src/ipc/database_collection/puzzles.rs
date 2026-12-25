@@ -7,18 +7,19 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Epd};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
-use zobrist_core::game::{Game, Move, Step};
+use zobrist_core::game::Game;
+use zobrist_core::puzzle::{FirstMove, Puzzle as PuzzleLine};
+use zobrist_core::recall::{self, Standing};
 
-use super::exercises::{
-    EXERCISES, ExerciseMove, ExercisePosition, GAMES, judged_wrong, line_text, numbered_move,
-};
-use super::training::{Recall, random_id};
+use super::exercises::{EXERCISES, GAMES};
+use super::training::random_id;
 use super::{database_error, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
-use crate::ipc::{MoveSquares, Response, comment_texts};
+use crate::ipc::{
+    ExerciseMove, ExercisePosition, PuzzleAnswer, PuzzleResult, Response, comment_texts,
+};
 
 const RESULTS: &str = "puzzle-training.json";
 
@@ -64,15 +65,6 @@ pub struct Puzzle {
     last: Option<PuzzleResult>,
 }
 
-/// What a try at a puzzle came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-pub enum PuzzleResult {
-    /// Without a wrong move and without a look at the solution.
-    Solved,
-    /// With a wrong move or a look at the solution.
-    Missed,
-}
-
 /// The first try of one visit to a puzzle. It is never changed, so the tries of several devices can
 /// be put together.
 #[derive(Debug, Deserialize, Serialize)]
@@ -88,94 +80,6 @@ struct Try {
 /// collection.
 type Results = BTreeMap<String, Vec<Try>>;
 
-/// What became of a move in a puzzle.
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(tag = "type")]
-pub enum PuzzleAnswer {
-    /// The solution does not hold the move.
-    Wrong {
-        /// The move with its number.
-        notation: String,
-    },
-    /// The move is right, and the player has to find another one after the reply.
-    Reply {
-        /// The move with its number.
-        notation: String,
-        /// The position after it.
-        after: ExercisePosition,
-        /// The position after the reply.
-        position: ExercisePosition,
-    },
-    /// The puzzle is over: the move was the last one, or the player gave up.
-    Solved {
-        /// The last move, or the one that the player did not find, with its number.
-        notation: String,
-        /// All moves of the solution with their numbers.
-        solution: String,
-        /// The position at the end.
-        position: ExercisePosition,
-    },
-}
-
-/// The lines that go on with a right move, the main one first.
-fn right_lines<'game>(line: &[Step<'game>]) -> Vec<Vec<Step<'game>>> {
-    let Some(first) = line.first() else {
-        return Vec::new();
-    };
-    std::iter::once(line.to_vec())
-        .chain(first.variations().map(Iterator::collect))
-        .filter(|line| {
-            line.first()
-                .is_some_and(|step| legal(step).is_some() && judged_wrong(step).is_none())
-        })
-        .collect()
-}
-
-fn legal(step: &Step<'_>) -> Option<shakmaty::Move> {
-    match step.node().played() {
-        Move::Legal(played) => Some(played),
-        Move::Null => None,
-    }
-}
-
-/// The reply after a right move and the line in which the player goes on, unless the puzzle is over.
-fn reply<'game>(line: &[Step<'game>]) -> Option<(Step<'game>, Vec<Step<'game>>)> {
-    let [_, reply, onward @ ..] = line else {
-        return None;
-    };
-    (legal(reply).is_some() && !right_lines(onward).is_empty())
-        .then(|| (reply.clone(), onward.to_vec()))
-}
-
-/// The moves from here to the last one that the player has to find.
-fn solution<'game>(line: &[Step<'game>]) -> Vec<Step<'game>> {
-    let mut moves = Vec::new();
-    let mut line = line.to_vec();
-    while let Some(right) = right_lines(&line).into_iter().next() {
-        moves.extend(right.first().cloned());
-        let Some((reply, onward)) = reply(&right) else {
-            break;
-        };
-        moves.push(reply);
-        line = onward;
-    }
-    moves
-}
-
-/// The solution of a game that starts from a set position. A game of Chess960 is no puzzle.
-fn puzzle_line(game: &Game) -> Option<Vec<Step<'_>>> {
-    let start = game.start_position();
-    let line: Vec<_> = game.steps().collect();
-    (*start != Chess::default()
-        && start.castles().mode() == CastlingMode::Standard
-        && !right_lines(&line).is_empty())
-    .then_some(line)
-}
-
-pub(super) fn is_puzzle(game: &Game) -> bool {
-    puzzle_line(game).is_some()
-}
-
 fn name(game: &Game) -> Option<String> {
     let known = |name| {
         game.tag(name)
@@ -186,16 +90,6 @@ fn name(game: &Game) -> Option<String> {
         (Some(white), Some(black)) => Some(format!("{white} – {black}")),
         (white, black) => white.or(black).or_else(|| known("Event")),
     }
-}
-
-fn position_after(step: &Step<'_>) -> ExercisePosition {
-    let last_move = legal(step)
-        .and_then(|played| MoveSquares::from_move(played, step.position_before().turn()));
-    ExercisePosition::new(&step.position_after(), last_move)
-}
-
-fn key(start: &Chess) -> String {
-    Epd::from_position(start, EnPassantMode::Legal).to_string()
 }
 
 fn read_results(directory: &Path) -> io::Result<Results> {
@@ -219,15 +113,6 @@ fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<(
     publish_collection(&directory.join(RESULTS), &results)
 }
 
-/// How well the player knows a puzzle. Solving it again before it comes back changes nothing.
-fn recall(tries: &[Try]) -> Option<Recall> {
-    tries.iter().fold(None, |earlier, Try { at, solved, .. }| {
-        let early =
-            earlier.filter(|recall: &Recall| *solved && recall.streak > 0 && *at < recall.due);
-        early.or_else(|| Some(Recall::after(earlier, *solved, *at)))
-    })
-}
-
 impl PuzzleQuery {
     pub(super) fn list(self, directory: &Path, now: u64) -> io::Result<Response> {
         let Self { path, from, all } = self;
@@ -239,13 +124,16 @@ impl PuzzleQuery {
         let mut number = from;
         for game in database.games_starting_at(from).map_err(database_error)? {
             let game = game.map_err(database_error)?;
-            if let Some(first) = puzzle_line(&game).as_deref().and_then(<[_]>::first) {
-                let tries = results.get(&key(first.position_before()));
-                let tries = tries.map_or(&[][..], Vec::as_slice);
-                // A missed puzzle is left at once, not only after the minutes until it is due.
-                let back = recall(tries)
-                    .filter(|recall| !all && recall.streak > 0 && recall.due > now)
-                    .map(|recall| recall.due);
+            if let Some(puzzle) = PuzzleLine::of(&game, FirstMove::Player) {
+                let tries = results.get(&puzzle.key()).into_iter().flatten();
+                let standing = Standing::after(tries.map(|Try { id, at, solved }| recall::Try {
+                    id,
+                    at: *at,
+                    solved: *solved,
+                }));
+                let back = standing
+                    .and_then(|standing| standing.known_until)
+                    .filter(|back| !all && *back > now);
                 if let Some(back) = back {
                     known += 1;
                     due = Some(due.map_or(back, |due: u64| due.min(back)));
@@ -253,19 +141,10 @@ impl PuzzleQuery {
                     puzzles.push(Puzzle {
                         number,
                         name: name(&game),
-                        task: comment_texts(
-                            first.node().comments_before(),
-                            &mut MoveReadings::default(),
-                        )
-                        .join(" "),
-                        position: ExercisePosition::new(first.position_before(), None),
-                        last: tries.last().map(|last| {
-                            if last.solved {
-                                PuzzleResult::Solved
-                            } else {
-                                PuzzleResult::Missed
-                            }
-                        }),
+                        task: comment_texts(puzzle.comments(), &mut MoveReadings::default())
+                            .join(" "),
+                        position: puzzle.position().into(),
+                        last: standing.map(|standing| PuzzleResult::of(standing.solved)),
                     });
                 }
             }
@@ -300,73 +179,17 @@ impl PuzzleQuestion {
             .game(number)
             .map_err(database_error)?
             .ok_or_else(gone)?;
-        let mut line = puzzle_line(&game).ok_or_else(gone)?;
-        let start = line.first().ok_or_else(gone)?.position_before().clone();
-        let mut walked = Vec::new();
-        for earlier in found {
-            let right = right_line(&line, earlier).ok_or_else(gone)?;
-            let (reply, onward) = reply(&right).ok_or_else(gone)?;
-            walked.extend(right.first().cloned());
-            walked.push(reply);
-            line = onward;
-        }
-        let before = line.first().ok_or_else(gone)?.position_before().clone();
-        let over = |notation, rest: Vec<Step<'_>>, end: Option<ExercisePosition>| {
-            let moves: Vec<_> = walked.iter().cloned().chain(rest).collect();
-            let position = end.or_else(|| moves.last().map(position_after));
-            Ok(PuzzleAnswer::Solved {
-                notation,
-                solution: line_text(&moves),
-                position: position.ok_or_else(gone)?,
-            })
-        };
-        let answer: io::Result<PuzzleAnswer> = if let Some(played) = played {
-            let choice = played.find(&before).ok_or_else(gone)?;
-            let notation = numbered_move(&before, choice);
-            let mut after = before.clone();
-            after.play_unchecked(choice);
-            if let Some(right) = right_line(&line, played) {
-                match (right.first(), reply(&right)) {
-                    (Some(first), Some((reply, _))) => Ok(PuzzleAnswer::Reply {
-                        notation,
-                        after: position_after(first),
-                        position: position_after(&reply),
-                    }),
-                    (first, _) => over(notation, first.cloned().into_iter().collect(), None),
-                }
-            } else if after.is_checkmate() {
-                let end = MoveSquares::from_move(choice, before.turn());
-                let end = ExercisePosition::new(&after, end);
-                over(notation, solution(&line), Some(end))
-            } else {
-                Ok(PuzzleAnswer::Wrong { notation })
-            }
-        } else {
-            let rest = solution(&line);
-            let next = rest.first().and_then(legal).ok_or_else(gone)?;
-            over(numbered_move(&before, next), rest, None)
-        };
-        let answer = answer?;
-        let solved = match answer {
-            PuzzleAnswer::Wrong { .. } => Some(false),
-            PuzzleAnswer::Reply { .. } => None,
-            PuzzleAnswer::Solved { .. } => Some(played.is_some()),
-        };
-        if let Some(solved) = solved
+        let puzzle = PuzzleLine::of(&game, FirstMove::Player).ok_or_else(gone)?;
+        let found: Vec<_> = found.into_iter().map(Into::into).collect();
+        let judgement = puzzle.judge(&found, played.map(Into::into).as_ref());
+        let answer = PuzzleAnswer::from(judgement.ok_or_else(gone)?);
+        if let Some(solved) = answer.result(played.is_none())
             && !missed
         {
-            record(directory, key(&start), solved, now)?;
+            record(directory, puzzle.key(), solved, now)?;
         }
         Ok(Response::AnswerPuzzle { answer })
     }
-}
-
-/// The line that goes on with this move, if it is right.
-fn right_line<'game>(line: &[Step<'game>], played: ExerciseMove) -> Option<Vec<Step<'game>>> {
-    let choice = played.find(line.first()?.position_before())?;
-    right_lines(line)
-        .into_iter()
-        .find(|line| line.first().and_then(legal) == Some(choice))
 }
 
 #[cfg(test)]
@@ -667,8 +490,11 @@ mod tests {
         assert_eq!(club.left(false, NOON + 2)?, missed);
         // So does a look at the solution.
         club.mate("a1", "a8", false, NOON + 3)?;
-        club.answer(3, &[], &Value::Null)?;
-        assert_eq!(club.left(false, NOON + 3)?, missed);
+        let gives_up: PuzzleQuestion = serde_json::from_value(json!({
+            "path":club.path(),"number":3,"found":[],"played":null,"missed":false
+        }))?;
+        gives_up.answer(club.0.path(), NOON + 4)?;
+        assert_eq!(club.left(false, NOON + 4)?, missed);
         Ok(())
     }
 

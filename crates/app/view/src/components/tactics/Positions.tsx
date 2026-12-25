@@ -9,6 +9,7 @@ import {
 import { LibraryRevision, type PageApp } from "../../component";
 import { IconButton } from "../../controls/IconButton";
 import type { DatabaseGameTarget } from "../../generated/DatabaseGameTarget";
+import type { OpenGameAnswer } from "../../generated/OpenGameAnswer";
 import { ask, errorText } from "../../ipc";
 import styles from "./TacticsPage.module.css";
 
@@ -31,12 +32,15 @@ const noneKnown: Known = { count: 0, due: null };
 /** The positions of a database one after the other. More are read while the player solves. */
 export function Positions<Position extends { number: number }>({
   active,
+  start = 1,
   look,
   waiting,
   none,
   children,
 }: {
   active: boolean;
+  /** The first number to look at. Another start needs another key. */
+  start?: number;
   /** Looks from this game on. Another database or player needs another key. */
   look: (from: number) => Promise<Look<Position>>;
   waiting: (from: number) => string;
@@ -53,7 +57,7 @@ export function Positions<Position extends { number: number }>({
 }) {
   const library = use(LibraryRevision);
   const [found, setFound] = useState<Position[]>([]);
-  const [next, setNext] = useState<number | null>(1);
+  const [next, setNext] = useState<number | null>(start);
   const [seen, setSeen] = useState(0);
   const [known, setKnown] = useState(noneKnown);
   const [index, goTo] = useState(0);
@@ -66,7 +70,7 @@ export function Positions<Position extends { number: number }>({
     if (next !== null) return;
     const last = found.at(-1);
     // Without a position the player may have waited for one to come back.
-    setNext(last ? Math.max(seen, last.number) + 1 : 1);
+    setNext(last ? Math.max(seen, last.number) + 1 : start);
   });
   // A database only grows at its end, so the positions found so far stay.
   useEffect(() => {
@@ -84,7 +88,7 @@ export function Positions<Position extends { number: number }>({
         setSeen(answer.seen ?? 0);
         const { count, due } = answer.known ?? noneKnown;
         setKnown((earlier) => {
-          if (next === 1) return { count, due };
+          if (next === start) return { count, due };
           const times = [earlier.due, due].filter((time) => time !== null);
           return {
             count: earlier.count + count,
@@ -99,7 +103,7 @@ export function Positions<Position extends { number: number }>({
     return () => {
       current = false;
     };
-  }, [wanted, next, look, library]);
+  }, [wanted, next, start, look, library]);
 
   const alert = problem && (
     <p role="alert">
@@ -129,10 +133,10 @@ export function Positions<Position extends { number: number }>({
             ? () => {
                 setFound([]);
                 goTo(0);
-                setNext(1);
+                setNext(start);
               }
             : undefined,
-        leftOut: Math.max(0, seen - found.length - known.count),
+        leftOut: Math.max(0, seen + 1 - start - found.length - known.count),
         pager: (
           <nav className={pager} aria-label="Positions">
             <IconButton
@@ -160,16 +164,27 @@ export function Positions<Position extends { number: number }>({
 }
 
 /** Opens a game on a board, or returns why it cannot. */
-export async function openGame(app: PageApp, target: DatabaseGameTarget) {
+export function openGame(app: PageApp, target: DatabaseGameTarget) {
+  const opened = ask({ type: "OpenDatabaseGame", ...target });
+  return showGame(app, opened, target.number, { databaseTarget: target });
+}
+
+/** Shows the answered game on a board, or returns why it cannot. */
+export async function showGame(
+  app: PageApp,
+  opened: Promise<{ answer: OpenGameAnswer }>,
+  number: number,
+  from: { databaseTarget?: DatabaseGameTarget } = {},
+) {
   const stillHere = app.followSelection();
   try {
-    const { answer } = await ask({ type: "OpenDatabaseGame", ...target });
+    const { answer } = await opened;
     if (answer.type === "Refusal")
-      return answer.system ?? `Game ${target.number} could not be opened.`;
+      return answer.system ?? `Game ${number} could not be opened.`;
     app.openOnBoard({
       game: answer.game,
       picture: answer.picture,
-      databaseTarget: target,
+      ...from,
       background: !stillHere(),
     });
   } catch (cause) {

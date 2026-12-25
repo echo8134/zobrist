@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { chooseBoardTool, play, reload, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
+import { withoutLiveAnalysis } from "./engine-session";
 import { pick } from "./file-picker";
 import { refuseTournamentList } from "./game-export";
 import { removeFolder } from "./remove-folder";
@@ -96,6 +97,7 @@ async function onBoard(
     const address = server.address();
     if (!address || typeof address === "string")
       throw Error("Missing test port");
+    withoutLiveAnalysis(work);
     await visitPage(
       work,
       "Engines",
