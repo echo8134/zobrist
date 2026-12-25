@@ -1,4 +1,5 @@
 import type { GameEdit } from "../component";
+import type { ActivityAnswer, ActivityEvent } from "../controls/activityEvents";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveAction } from "../generated/MoveAction";
 
@@ -122,10 +123,19 @@ export type AnalysisPicture = Omit<
   | "database"
 >;
 
+/** An event as the server takes it. The time is in seconds since 1970. */
+export type ActivityEntry = { time: number } & (
+  | Exclude<ActivityEvent, { kind: "clicked" }>
+  /** The count says how many times in a row. */
+  | (Extract<ActivityEvent, { kind: "clicked" }> & { count: number })
+);
+
 const promotionLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
 
 export class ApiError extends Error {
   readonly reference?: string;
+  /** The seconds that the server wants to pass before the same request comes again. */
+  retryAfter?: number;
 
   constructor(
     readonly status: number,
@@ -212,8 +222,12 @@ export function client(
     }
     if (response.status === 403 && path !== "me") refused?.();
     const data = await response.json();
-    if (!response.ok)
-      throw new ApiError(response.status, data.error, data.reference);
+    if (!response.ok) {
+      const error = new ApiError(response.status, data.error, data.reference);
+      const wait = Number(response.headers.get("Retry-After"));
+      if (wait > 0) error.retryAfter = wait;
+      throw error;
+    }
     if (path === "me")
       webErrors = response.headers.get("X-Zobrist-Web-Errors") === "1";
     return data;
@@ -329,6 +343,26 @@ export function client(
         body: JSON.stringify({ to, key }),
       }),
     stopEmails: () => request<Destination>("admin/email", { method: "DELETE" }),
+    /** The answer of the account, null before the first one, or 404 from a server without a log. */
+    activity: () => request<ActivityAnswer | null>("activity/settings"),
+    answerActivity: (answer: ActivityAnswer) =>
+      request<ActivityAnswer>("activity/settings", {
+        method: "PUT",
+        body: JSON.stringify(answer),
+      }),
+    /** The last batch of a page outlives it. */
+    sendActivity: (batch: string, entries: ActivityEntry[], last: boolean) =>
+      request<{ skipped: number }>("activity", {
+        method: "POST",
+        keepalive: last,
+        body: JSON.stringify({
+          batch,
+          app: "web",
+          sent: Math.floor(Date.now() / 1000),
+          entries,
+        }),
+      }),
+    forgetActivity: () => request<null>("activity", { method: "DELETE" }),
     analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>
       request<Analysis>(

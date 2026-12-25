@@ -1,5 +1,6 @@
 import type { Component } from "../component";
 import { watchDrafts } from "../web/drafts";
+import { administration, user } from "../web/pages";
 import { newAnalysisPath } from "../web/saving";
 import { comments } from "./comments";
 import { files } from "./files";
@@ -15,4 +16,6 @@ export const components = [
   { ...files, saveTarget: () => newAnalysisPath },
   watchDrafts(notation),
   comments,
+  user,
+  administration,
 ] as const satisfies readonly Component[];
