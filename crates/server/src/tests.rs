@@ -1,6 +1,8 @@
 mod analyses;
 mod diagnostics;
 mod editor;
+#[cfg(unix)]
+mod engine;
 mod feedback;
 mod mail;
 mod reports;

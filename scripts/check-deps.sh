@@ -10,6 +10,7 @@ zobrist-core
 zobrist-store
 zobrist-online
 zobrist-engine
+zobrist-engine-server
 zobrist-stockfish
 zobrist-browser
 zobrist-cli
@@ -23,6 +24,7 @@ zobrist-online zobrist-core
 zobrist-online zobrist-store
 zobrist-engine zobrist-core
 zobrist-engine zobrist-stockfish
+zobrist-engine-server zobrist-engine
 zobrist-browser zobrist-core
 zobrist-browser zobrist-engine
 zobrist-cli zobrist-core
@@ -35,6 +37,7 @@ zobrist-app zobrist-online
 zobrist-app zobrist-engine
 zobrist-server zobrist-core
 zobrist-server zobrist-store
+zobrist-server zobrist-engine
 "
 # External crates that zobrist-core may depend on, one per line. Empty means none.
 core_allowed="
