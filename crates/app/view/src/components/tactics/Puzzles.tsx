@@ -70,13 +70,7 @@ export function databasePuzzles(path: string): PuzzleSource {
   };
 }
 
-export function Puzzles({
-  source,
-  start,
-  all,
-  app,
-  active,
-}: {
+type List = {
   source: PuzzleSource;
   /** The number of the first puzzle to look at. */
   start?: number;
@@ -84,19 +78,31 @@ export function Puzzles({
   all: boolean;
   app: PageApp;
   active: boolean;
-}) {
+};
+
+export function Puzzles(list: List) {
+  const { results, hold } = useTrainingResults(list.active);
+  return <PuzzleList key={results} {...list} onAnswer={hold} />;
+}
+
+function PuzzleList({
+  source,
+  start,
+  all,
+  app,
+  active,
+  onAnswer,
+}: List & { onAnswer: () => void }) {
   // The list keeps the results from before this visit.
   const [results, setResults] = useState<ReadonlyMap<number, PuzzleResult>>(
     new Map(),
   );
-  const training = useTrainingResults(active);
   const look = useCallback(
     (from: number) => source.look(from, all),
     [source, all],
   );
   return (
     <Positions
-      key={training.results}
       active={active}
       {...(start !== undefined && { start })}
       look={look}
@@ -118,7 +124,7 @@ export function Puzzles({
           app={app}
           next={next}
           again={again}
-          onAnswer={training.hold}
+          onAnswer={onAnswer}
           onResult={(result) => {
             setResults((earlier) => new Map(earlier).set(shown.number, result));
             syncTrainingSoon();

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ask } from "../ipc";
 
-/** Goes up when another device added or deleted training results. */
+/** Goes up when training results were deleted, or came from another device. */
 let revision = 0;
 const listeners = new Set<() => void>();
 function subscribe(hear: () => void) {
@@ -9,6 +9,12 @@ function subscribe(hear: () => void) {
   return () => {
     listeners.delete(hear);
   };
+}
+
+/** Has every page read the results again. */
+export function trainingResultsChanged() {
+  revision += 1;
+  for (const hear of listeners) hear();
 }
 
 let running = false;
@@ -25,10 +31,7 @@ export async function syncTraining() {
     again = false;
     try {
       const { changed } = await ask({ type: "SyncTraining" });
-      if (changed) {
-        revision += 1;
-        for (const hear of listeners) hear();
-      }
+      if (changed) trainingResultsChanged();
     } catch {
       // The page that reads a damaged file reports it.
     }
@@ -44,7 +47,7 @@ export function syncTrainingSoon() {
   soon = setTimeout(() => void syncTraining(), 2000);
 }
 
-/** The revision to read the results at, and how to keep it while the player is answering. */
+/** The revision to read the results at, and how to keep it until the player leaves the page. */
 export function useTrainingResults(active: boolean) {
   const latest = useSyncExternalStore(
     subscribe,
@@ -54,6 +57,7 @@ export function useTrainingResults(active: boolean) {
   const [held, setHeld] = useState<number | null>(null);
   useEffect(() => {
     if (active) void syncTraining();
+    else setHeld(null);
   }, [active]);
   return {
     results: held ?? latest,

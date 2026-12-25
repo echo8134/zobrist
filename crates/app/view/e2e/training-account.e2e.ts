@@ -31,6 +31,10 @@ function trainingServer() {
   let updated = false;
   let refused = 0;
   const entries: Entry[] = [];
+  const deleteAll = () => {
+    round += 1;
+    entries.length = 0;
+  };
   const server = createServer(async (request, response) => {
     if (await account.handle(request, response)) return;
     const { method, url, headers } = request;
@@ -65,8 +69,7 @@ function trainingServer() {
         saving = JSON.parse(body).saving;
         return state();
       case "DELETE /api/sync/training":
-        round += 1;
-        entries.length = 0;
+        deleteAll();
         return answer({ marker: `${round} 0` });
       case "POST /api/sync/training": {
         const news: { marker: string | null; entries: Entry[] } =
@@ -91,6 +94,8 @@ function trainingServer() {
   return {
     entries,
     account,
+    /** As when another computer deletes the results. */
+    deleteAll,
     /** How often an earlier server was asked for what it does not know. */
     refused: () => refused,
     /** Until then the server is one from before the training results. */
@@ -166,6 +171,16 @@ describe("training results in the Zobrist account", () => {
         .$('button[aria-label="Book"]')
         .click();
     };
+    const solve = async (app: WebdriverIO.Browser) => {
+      await playExercise(app, "white", "a1", "a8");
+      await expect(verdict(app)).toHaveText(
+        "30. Ra8# is right. You solved it.",
+      );
+    };
+    const verdict = (app: WebdriverIO.Browser) =>
+      main(app).$('section[aria-label="Puzzle"]').$('[role="status"]');
+    const solvedBefore = (app: WebdriverIO.Browser) =>
+      main(app).$("p=You solved this one last time.");
     const known = (app: WebdriverIO.Browser) =>
       main(app).$("p*=You know the only puzzle for now.");
     const remove = (app: WebdriverIO.Browser) =>
@@ -175,10 +190,7 @@ describe("training results in the Zobrist account", () => {
         // The result is there before the player has an account.
         await importBook(app, "one");
         await openPuzzles(app);
-        await playExercise(app, "white", "a1", "a8");
-        await expect(
-          main(app).$('section[aria-label="Puzzle"]').$('[role="status"]'),
-        ).toHaveText("30. Ra8# is right. You solved it.");
+        await solve(app);
         expect(server.entries).toEqual([]);
         await signIn(app, "one");
         await app.waitUntil(() => server.refused() > 1);
@@ -227,6 +239,26 @@ describe("training results in the Zobrist account", () => {
           main(app).$('section[aria-label="Puzzle"]').$("h2"),
         ).toHaveText("White to move");
         expect(server.entries).toEqual([]);
+
+        // What changed while the player was away shows on the way back.
+        await solve(app);
+        await app.waitUntil(() => server.entries.length === 1);
+        await app.$("nav").$("aria/User").click();
+        await expect(remove(app)).toBeDisplayed();
+        server.deleteAll();
+        await app.$("nav").$("button=Tactics").click();
+        await expect(verdict(app)).toHaveText("");
+        await expect(solvedBefore(app)).not.toBeDisplayed();
+
+        await solve(app);
+        await app.waitUntil(() => server.entries.length === 1);
+        await app.$("nav").$("aria/User").click();
+        await remove(app).click();
+        await account(app).$("button=Delete results").click();
+        await expect(remove(app)).not.toBeDisplayed();
+        await app.$("nav").$("button=Tactics").click();
+        await expect(verdict(app)).toHaveText("");
+        await expect(solvedBefore(app)).not.toBeDisplayed();
       });
     } finally {
       server.close();

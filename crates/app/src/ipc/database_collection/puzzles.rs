@@ -111,9 +111,20 @@ pub(in crate::ipc) fn record(directory: &Path, first_try: PuzzleTry) -> io::Resu
     let id = random_id()?;
     let _lock = lock_collection(directory, PuzzleResults::LOCK)?;
     let mut results = read_results(directory)?;
-    let (key, one) = Try::of(id, first_try);
-    results.entry(key).or_default().push(one);
+    let (key, mut one) = Try::of(id, first_try);
+    let tries = results.entry(key).or_default();
+    // Tries are ordered by their seconds, so two quick ones must not share one.
+    while tries.iter().any(|earlier| earlier.at == one.at) {
+        one.at += 1;
+    }
+    tries.push(one);
+    order(tries);
     publish_collection(&directory.join(RESULTS), &results)
+}
+
+/// The same order on each device, also when their clocks differ.
+fn order(tries: &mut [Try]) {
+    tries.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
 }
 
 impl Try {
@@ -203,7 +214,7 @@ impl Results for PuzzleResults {
             return Ok(false);
         }
         tries.push(one);
-        tries.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+        order(tries);
         Ok(true)
     }
 }
@@ -580,10 +591,10 @@ mod tests {
         assert_eq!(club.left(false, NOON + 2)?, missed);
         // So does a look at the solution.
         club.mate("a1", "a8", false, NOON + 3)?;
-        let gives_up: PuzzleQuestion = serde_json::from_value(json!({
+        let solution: PuzzleQuestion = serde_json::from_value(json!({
             "path":club.path(),"number":3,"found":[],"played":null,"missed":false
         }))?;
-        gives_up.answer(club.0.path(), NOON + 4)?;
+        solution.answer(club.0.path(), NOON + 4)?;
         assert_eq!(club.left(false, NOON + 4)?, missed);
         Ok(())
     }
@@ -609,6 +620,32 @@ mod tests {
         fs::copy(club.path(), &copy)?;
         let list = club.ask(json!({"type":"ListPuzzles","path":copy,"from":1,"all":true}))?;
         assert_eq!(list["puzzles"][1]["last"], "Solved");
+        Ok(())
+    }
+
+    #[test]
+    fn a_try_goes_before_a_later_one_of_a_computer_with_a_fast_clock() -> io::Result<()> {
+        let club = Club::new(PAIR)?;
+        club.mate("a1", "a8", false, NOON + 60)?;
+        club.mate("g1", "f1", false, NOON)?;
+        let saved: Value = serde_json::from_slice(&fs::read(club.0.path().join(RESULTS))?)?;
+        let tries = &saved["6k1/5ppp/8/8/8/8/5PPP/RR4K1 w - -"];
+        assert_eq!(
+            json!([tries[0]["at"], tries[1]["at"]]),
+            json!([NOON, NOON + 60])
+        );
+        assert_eq!(club.left(true, NOON + 61)?[0][1], json!([3, "Solved"]));
+        Ok(())
+    }
+
+    #[test]
+    fn two_tries_in_one_second_keep_their_order() -> io::Result<()> {
+        for _ in 0..8 {
+            let club = Club::new(PAIR)?;
+            club.mate("g1", "f1", false, NOON)?;
+            club.mate("a1", "a8", false, NOON)?;
+            assert_eq!(club.left(true, NOON)?[0][1], json!([3, "Solved"]));
+        }
         Ok(())
     }
 

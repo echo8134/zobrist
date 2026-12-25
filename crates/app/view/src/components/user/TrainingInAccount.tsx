@@ -1,6 +1,9 @@
 import { GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useTrainingResults } from "../../controls/trainingResults";
+import {
+  trainingResultsChanged,
+  useTrainingResults,
+} from "../../controls/trainingResults";
 import type { TrainingAccount } from "../../generated/TrainingAccount";
 import type { TrainingAccountAction } from "../../generated/TrainingAccountAction";
 import { ask, errorText } from "../../ipc";
@@ -50,6 +53,8 @@ export function TrainingInAccount({ active }: { active: boolean }) {
     } catch (reason) {
       setProblem(errorText(reason));
     } finally {
+      // The results can be gone also when the answer after it did not arrive.
+      if (action.type === "DeleteAll") trainingResultsChanged();
       setBusy(false);
     }
   }
