@@ -52,7 +52,7 @@ vi.mock("../ipc", () => ({
     type: "RestoreBoards",
     boards: [],
     selected: null,
-    link: null,
+    answer: null,
   }),
   prepareToClose: vi.fn(),
   finishRequests: vi.fn(),
@@ -424,18 +424,18 @@ test("games from links open one after another, in the order of the links", async
     await settle();
   };
   const requested = () => downloads.map(({ link }) => link);
-  ask.mockImplementation((request: { type: string; link: string }) => {
-    if (request.type === "TakeGameLink")
-      return Promise.resolve({ link: links.shift() ?? null });
-    if (request.type !== "OpenGameLink")
+  ask.mockImplementation((request: { type: string }) => {
+    if (request.type !== "OpenSentGame")
       return Promise.resolve({
         type: "RestoreBoards",
         boards: [],
         selected: null,
       });
+    const link = links.shift();
+    if (link === undefined) return Promise.resolve({ answer: null });
     return new Promise((resolve) =>
       downloads.push({
-        link: request.link,
+        link,
         refuse: (reason) => resolve({ answer: { type: "Refused", reason } }),
       }),
     );

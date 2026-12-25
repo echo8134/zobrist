@@ -27,8 +27,8 @@ pub enum SessionRequest {
     },
     /// Load the board session at startup.
     RestoreBoards,
-    /// Take the oldest link to a game that another program has sent to this app.
-    TakeGameLink,
+    /// Open the oldest game that another program has sent to this app.
+    OpenSentGame,
     /// Keep the settled boards for the next start.
     CheckpointBoards {
         /// The open boards in tab order.
@@ -54,29 +54,67 @@ pub struct BoardTab {
     tiles: Option<String>,
 }
 
-/// How many links can wait. Each one opens a board, so more than these are left out.
-const WAITING_LINKS: usize = 10;
+/// How many games can wait. Each one opens a board, so more than these are left out.
+const WAITING_GAMES: usize = 10;
 
-/// Links to games that other programs have sent and the view has not taken yet.
+/// Games that other programs have sent and the view has not opened yet.
 #[derive(Default)]
-pub(super) struct GameLinks(std::sync::Mutex<VecDeque<String>>);
+pub(super) struct SentGames(std::sync::Mutex<VecDeque<SentGame>>);
 
-impl GameLinks {
-    fn waiting(&self) -> std::sync::MutexGuard<'_, VecDeque<String>> {
+impl SentGames {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, VecDeque<SentGame>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
-/// The link in an address such as `zobrist://game?link=https%3A%2F%2Flichess.org%2FabCD1234`.
-fn game_link(address: &str) -> Option<String> {
-    let url = url::Url::parse(address).ok()?;
-    if url.scheme() != "zobrist" || url.host_str() != Some("game") {
-        return None;
+enum SentGame {
+    Lichess {
+        link: String,
+    },
+    /// Chess.com publishes games only as months of a player.
+    ChessCom {
+        player: String,
+        month: String,
+        link: String,
+    },
+}
+
+impl SentGame {
+    /// Reads an address such as `zobrist://game?link=https%3A%2F%2Flichess.org%2FabCD1234`.
+    /// Any other address becomes a game without a link, which is refused when it is opened, so
+    /// the player learns why nothing came.
+    fn from_address(address: &str) -> Self {
+        let url = url::Url::parse(address)
+            .ok()
+            .filter(|url| url.scheme() == "zobrist" && url.host_str() == Some("game"));
+        let field = |name: &str| {
+            url.iter()
+                .flat_map(url::Url::query_pairs)
+                .find_map(|(field, text)| (field == name).then(|| text.into_owned()))
+        };
+        let link = field("link").unwrap_or_default();
+        match (field("player"), field("month")) {
+            (Some(player), Some(month)) => Self::ChessCom {
+                player,
+                month,
+                link,
+            },
+            _ => Self::Lichess { link },
+        }
     }
-    let mut fields = url.query_pairs();
-    fields.find_map(|(name, link)| (name == "link").then(|| link.into_owned()))
+
+    fn fetch(self) -> io::Result<Game> {
+        match self {
+            Self::Lichess { link } => Ok(zobrist_online::fetch_game(&link)?),
+            Self::ChessCom {
+                player,
+                month,
+                link,
+            } => zobrist_online::chess_com_game(&player, &month, &link),
+        }
+    }
 }
 
 /// A restored game and the picture at its saved place.
@@ -144,13 +182,12 @@ impl SharedGames {
         self.restored_selection.get().is_some()
     }
 
-    /// Keeps a game link from another program until the view takes it. Any other address becomes
-    /// an empty link, which is refused when it is opened, so the player learns why nothing came.
+    /// Keeps a game from the link of another program until the view opens it.
     pub fn receive_link(&self, address: &str) {
-        let link = game_link(address).unwrap_or_default();
-        let mut waiting = self.game_links.waiting();
-        if waiting.len() < WAITING_LINKS {
-            waiting.push_back(link);
+        let sent = SentGame::from_address(address);
+        let mut waiting = self.sent_games.waiting();
+        if waiting.len() < WAITING_GAMES {
+            waiting.push_back(sent);
         }
     }
 
@@ -163,9 +200,17 @@ impl SharedGames {
         let quitting = matches!(request, SessionRequest::QuitWithBoards { .. });
         match request {
             SessionRequest::PrepareToClose { abandon } => Ok(self.prepare_to_close(abandon)),
-            SessionRequest::TakeGameLink => Ok(Response::TakeGameLink {
-                link: self.game_links.waiting().pop_front(),
-            }),
+            SessionRequest::OpenSentGame => {
+                let Some(sent) = self.sent_games.waiting().pop_front() else {
+                    return Ok(Response::OpenSentGame { answer: None });
+                };
+                let fetched = spawn_blocking(move || sent.fetch())
+                    .await
+                    .map_err(io::Error::other)?;
+                Ok(Response::OpenSentGame {
+                    answer: Some(self.games.lock().await.open_fetched(fetched)),
+                })
+            }
             SessionRequest::RestoreBoards => {
                 let mut file = self.one_save.lock().await;
                 if let Some(&selected) = self.restored_selection.get() {

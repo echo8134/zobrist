@@ -32,7 +32,11 @@ test("a Lichess game comes from its public export without the player's cookies",
   const request = answer({
     "https://lichess.org/game/export/abCD1234": () => new Response(pgn),
   });
-  await expect(lichessGame("abCD1234")).resolves.toEqual(found);
+  await expect(lichessGame("abCD1234")).resolves.toEqual({
+    ...found,
+    // The app gets the address of the game, not the game.
+    appAddress: "zobrist://game?link=https%3A%2F%2Flichess.org%2FabCD1234",
+  });
   expect(request).toHaveBeenCalledOnce();
   expect(request.mock.calls[0]?.[1]).toMatchObject({
     credentials: "omit",
@@ -171,7 +175,12 @@ test("an unknown player, a player without games and a failure are told apart", a
 
 test("the game goes behind the # of the address, which no server sees", () => {
   const address = new URL(
-    analysisAddress({ ...found, white: "Rook & Co", pgn: "1. e4+ #1 *" }),
+    analysisAddress({
+      ...found,
+      white: "Rook & Co",
+      pgn: "1. e4+ #1 *",
+      appAddress: "",
+    }),
   );
   expect(address.origin + address.pathname + address.search).toBe(
     "https://zobrist.app/",
@@ -179,4 +188,30 @@ test("the game goes behind the # of the address, which no server sees", () => {
   expect(
     Object.fromEntries(new URLSearchParams(address.hash.slice(1))),
   ).toEqual({ title: "Rook & Co vs CedarExample", pgn: "1. e4+ #1 *" });
+});
+
+test("the app gets the Link tag, the player and the month of a Chess.com game", async () => {
+  const link = `https://www.chess.com/game/live/${uuid}`;
+  answer({
+    [`${player}/archives`]: archives("2026/01", "2026/02"),
+    [`${player}/2026/02`]: month(21),
+    [`${player}/2026/01`]: () =>
+      Response.json({
+        games: [
+          {
+            url: "https://www.chess.com/game/live/11",
+            uuid,
+            pgn: `[Link "${link}"]\n${pgn}`,
+          },
+        ],
+      }),
+  });
+  const { appAddress } = await chessComGame("RookExample", "live/11");
+  const address = new URL(appAddress);
+  expect(address.protocol + address.host).toBe("zobrist:game");
+  expect(Object.fromEntries(address.searchParams)).toEqual({
+    link,
+    player: "RookExample",
+    month: "2026-01",
+  });
 });

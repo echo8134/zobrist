@@ -180,6 +180,25 @@ describe("starting the app with a zobrist: link", () => {
     });
   }).timeout(60_000);
 
+  it("opens the game of a Chess.com link from the month of its player", async () => {
+    using work = temporaryFolder();
+    const played = "https://www.chess.com/game/live";
+    const month = ["Cedar", "Dogwood"].map(
+      (black, number) =>
+        `[White "RookExample"]\n[Black "${black}"]\n[Result "1-0"]\n[Link "${played}/${number + 41}"]\n\n1. e4 e5 1-0\n`,
+    );
+    await replyWith(200, month.join("\n"));
+    await start(
+      join(work.path, "data"),
+      `${sent(`${played}/41`)}&player=RookExample&month=2026-02`,
+      async (app) => {
+        await expectText(() => currentTab(app), "RookExample - Cedar");
+        await expect(tabs(app)).toBeElementsArrayOfSize(1);
+        expect(await exportRequests()).toBe(1);
+      },
+    );
+  }).timeout(60_000);
+
   it("says why a link opens nothing and asks no other site", async () => {
     using work = temporaryFolder();
     await replyWith(200, pgn);

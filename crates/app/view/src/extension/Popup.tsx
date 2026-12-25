@@ -18,9 +18,11 @@ type Search =
 export function Popup({
   page,
   open,
+  openApp,
 }: {
   page: OpenPage;
   open: (address: string) => void;
+  openApp: (address: string) => void;
 }) {
   const [player, setPlayer] = useState(savedPlayer);
   const chessCom = page.site === "Chess.com";
@@ -40,6 +42,7 @@ export function Popup({
           caption="Game on this page"
           find={lichessGame.bind(null, page.game)}
           open={open}
+          openApp={openApp}
         />
       )}
       {chessCom && !player && (
@@ -58,6 +61,7 @@ export function Popup({
             }
             find={() => chessComGame(player, page.game)}
             open={open}
+            openApp={openApp}
           />
           <button type="button" onClick={() => setPlayer("")}>
             Change username
@@ -107,10 +111,12 @@ function Game({
   caption,
   find,
   open,
+  openApp,
 }: {
   caption: string;
   find: () => Promise<FoundGame>;
   open: (address: string) => void;
+  openApp: (address: string) => void;
 }) {
   const [search, setSearch] = useState<Search>({ state: "searching" });
   // The popup closes with the next click elsewhere, so it looks for one game only.
@@ -146,6 +152,13 @@ function Game({
         onClick={() => open(analysisAddress(game))}
       >
         Analyze on Zobrist
+      </button>
+      <button
+        type="button"
+        title="Needs the Zobrist app on this computer"
+        onClick={() => openApp(game.appAddress)}
+      >
+        Open in the app
       </button>
     </section>
   );

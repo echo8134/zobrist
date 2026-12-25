@@ -740,6 +740,69 @@ describe("the Cloud panel of a board", () => {
     }
   }).timeout(60000);
 
+  it("asks for the second step of a sign-in and then goes on with the click on Cloud", async () => {
+    let origin = "";
+    const account = accountServer(() => origin, "code");
+    const cloud = syntheticCloud(
+      accountCollections,
+      Promise.resolve(),
+      account,
+    );
+    cloud.server.listen(0, "127.0.0.1");
+    await once(cloud.server, "listening");
+    const address = cloud.server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing test port");
+    origin = `http://127.0.0.1:${address.port}`;
+    try {
+      await withDesktopApp(
+        join(work, "data"),
+        async (app) => {
+          await app.setWindowSize(1280, 800);
+          await app.$("header").$("aria/New board").click();
+          await cloudButton(app).click();
+          await nativeClick(app, panel(app).$("button=Sign in"));
+          const { searchParams } = await browserAddress(app, work, () =>
+            app.$("button=Sign in with Google").click(),
+          );
+          account.expectChallenge(searchParams.get("code_challenge") ?? "");
+          await app.$("header [data-board-tab]").click();
+          await fetch(
+            `${searchParams.get("redirect_uri")}?state=${searchParams.get("state")}&code=fixture`,
+          );
+          await expect(panel(app).$('[role="status"] span')).toHaveText(
+            "Finish your sign-in to use the Cloud databases.",
+          );
+          await nativeClick(app, panel(app).$("button=Continue"));
+          const form = app.$('form[aria-label="Second step"]');
+          await form.$("input").setValue("000000");
+          await form.$("button=Continue").click();
+          await expect(
+            app.$('section[aria-labelledby="zobrist-account"] [role="alert"]'),
+          ).toHaveText("This code is not right. Try again.");
+          await expect(form.$("input")).toHaveValue("");
+          await form.$("input").setValue("123456");
+          await form.$("button=Continue").click();
+          await expect(
+            app.$('section[aria-labelledby="zobrist-account"] [role="status"]'),
+          ).toHaveText("Signed in as Alice");
+          await app.$("header [data-board-tab]").click();
+          await expect(
+            panel(app).$('button[aria-label="Play Nf3"]'),
+          ).toBeDisplayed();
+          await cloud.expectPositions(app, [`archive ${start}`]);
+        },
+        {
+          ZOBRIST_TEST_ACCOUNT_PORT: String(address.port),
+          ZOBRIST_TEST_BROWSER_DIR: work,
+        },
+      );
+    } finally {
+      cloud.server.close();
+      cloud.server.closeAllConnections();
+    }
+  }).timeout(60000);
+
   it("explains missing access and leaves the comparison usable", async () => {
     await withDesktopApp(join(work, "data"), async (app) => {
       await app.setWindowSize(1280, 800);

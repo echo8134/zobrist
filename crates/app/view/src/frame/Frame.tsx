@@ -505,10 +505,9 @@ export function Frame() {
     };
     const openSentGames = async () => {
       while ((await restoring.current) && !document.body.inert) {
-        const { link } = await ask({ type: "TakeGameLink" });
-        if (link === null) return;
+        const { answer } = await ask({ type: "OpenSentGame" });
+        if (answer === null) return;
         setProblem(undefined);
-        const { answer } = await ask({ type: "OpenGameLink", link });
         if (answer.type === "Refused") {
           setProblem(`Could not open the game from the link. ${answer.reason}`);
           continue;

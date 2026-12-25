@@ -66,7 +66,7 @@ test("a phone shows the engine and the notation of the desktop", () => {
 
 test("the app for phones keeps all of its controls and gets none of the web app", () => {
   const { markup, bar, below } = drawn(<Phone />);
-  expect(bar).toEqual(["Databases", "Undo", "Redo", "New game"]);
+  expect(bar).toEqual(["Databases", "Save", "Undo", "Redo", "New game"]);
   expect(below).toEqual(["Notation", "Position search"]);
   expect(markup).toContain('aria-label="Engine');
   expect(markup).toContain('aria-label="Turn the board"');

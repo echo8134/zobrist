@@ -50,10 +50,9 @@ pub use broadcasts::{
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
-    DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
-    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, NewPositions, Puzzle,
-    PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer, TrainingMove, TrainingQuery,
-    TrainingStep,
+    DatabaseImport, DatabaseMember, DatabaseRequest, Exercise, ExerciseAnswer, ExerciseQuery,
+    ExerciseQuestion, GameAnalysis, GamesToAnalyse, NewPositions, Puzzle, PuzzleQuery,
+    PuzzleQuestion, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -791,10 +790,10 @@ pub enum Response {
         /// The outcome of the fetch.
         answer: OpenGameLinkAnswer,
     },
-    /// A link for [`Request::OpenGameLink`]. Each one is handed out once.
-    TakeGameLink {
-        /// Absent when no link is left.
-        link: Option<String>,
+    /// The next game that another program has sent. Each one is opened once.
+    OpenSentGame {
+        /// Absent when no game is left.
+        answer: Option<OpenGameLinkAnswer>,
     },
     /// The new board tab, or the reason the collection game could not open.
     OpenDatabaseGame {
@@ -1458,6 +1457,25 @@ impl Games {
         }
     }
 
+    fn open_fetched(
+        &mut self,
+        fetched: Result<Game, impl std::fmt::Display>,
+    ) -> OpenGameLinkAnswer {
+        match fetched {
+            Ok(fetched) => {
+                let source = GameSource::copy_of(&fetched);
+                let (game, picture) = self.open(fetched, source);
+                OpenGameLinkAnswer::Opened {
+                    game,
+                    picture: Box::new(picture),
+                }
+            }
+            Err(refusal) => OpenGameLinkAnswer::Refused {
+                reason: refusal.to_string(),
+            },
+        }
+    }
+
     fn new_game(&mut self) -> Response {
         let new = GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown);
         let (game, picture) = self.open(new, GameSource::New);
@@ -1596,19 +1614,7 @@ fn open_game_link(link: String) -> FirstStep {
     FirstStep::blocking_work(move || {
         let fetched = zobrist_online::fetch_game(&link);
         move |games: &mut Games| Response::OpenGameLink {
-            answer: match fetched {
-                Ok(fetched) => {
-                    let source = GameSource::copy_of(&fetched);
-                    let (game, picture) = games.open(fetched, source);
-                    OpenGameLinkAnswer::Opened {
-                        game,
-                        picture: Box::new(picture),
-                    }
-                }
-                Err(refusal) => OpenGameLinkAnswer::Refused {
-                    reason: refusal.to_string(),
-                },
-            },
+            answer: games.open_fetched(fetched),
         }
     })
 }
@@ -1641,7 +1647,7 @@ pub struct SharedGames {
     restored_selection: OnceLock<Option<usize>>,
     file_rows: RwLock<()>,
     history: SaveHistory,
-    game_links: session::GameLinks,
+    sent_games: session::SentGames,
 }
 
 impl SharedGames {

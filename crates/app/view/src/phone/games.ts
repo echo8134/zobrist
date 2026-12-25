@@ -1,13 +1,18 @@
-import { type Change, openTab, type Shown } from "../board/tabs";
-import { hasDraft } from "../controls/Notation";
+import { type Change, openTab, type Shown, savesInPlace } from "../board/tabs";
+import { commentEdit, hasDraft } from "../controls/Notation";
 import type { GamePicture } from "../generated/GamePicture";
 import { ask, errorText } from "../ipc";
 
+/** Whether the board has no game yet. A saved game stays one without its moves. */
+export const isUntouched = (
+  picture: Pick<GamePicture, "file" | "databaseNumber" | "notation">,
+) => picture.notation.length === 0 && !savesInPlace(picture);
+
 /** Whether another game on the board would delete what the player entered there. */
 export const wouldLose = (
-  { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
+  picture: Parameters<typeof isUntouched>[0] & Pick<GamePicture, "unsaved">,
   identity: object,
-) => (unsaved && notation.length > 0) || hasDraft(identity, true);
+) => (picture.unsaved && !isUntouched(picture)) || hasDraft(identity, true);
 
 /** Changes which game is on the one board of the phone. */
 export function phoneGames(
@@ -29,7 +34,10 @@ export function phoneGames(
   function watch(game: number) {
     const state = () => {
       const open = now().tabs.find((other) => other.game === game);
-      return `${open?.picture.editRevision} ${hasDraft(identityOf(game), true)}`;
+      return JSON.stringify([
+        open?.picture.editRevision,
+        commentEdit(identityOf(game)),
+      ]);
     };
     const before = state();
     return () => state() !== before;
