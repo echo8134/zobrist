@@ -707,9 +707,12 @@ describe("the board's position in a collection", () => {
           .click();
       };
       await act("Cite in New game");
-      await expect(
-        pane().$("p=Cited at the start. Reference Games has a copy."),
-      ).toBeDisplayed();
+      const cited = pane().$(
+        "p=Cited at the start. Reference Games has a copy.",
+      );
+      await expect(cited).toBeDisplayed();
+      // The line takes its own height and leaves the rest of the tile to the games.
+      expect(await cited.getSize("height")).toBeLessThan(50);
       await expect(
         tile("Notation", app).$("button*=Ada – Ben"),
       ).toBeDisplayed();

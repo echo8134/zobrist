@@ -909,23 +909,7 @@ export function MatchingGames({
       focused.current.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [picked]);
   return (
-    <GamePreview
-      game={
-        selected && origin && !hidden
-          ? {
-              ...origin,
-              title: `${selected.row.white} – ${selected.row.black}`,
-              initialPly: selected.ply,
-            }
-          : undefined
-      }
-      onClose={() => hide(true)}
-      onInsert={
-        insert && selected && origin
-          ? (moves) => insert(origin.path, origin.number, selected.ply, moves)
-          : undefined
-      }
-    >
+    <>
       {outcome.done && (
         <p className={message} role="status">
           {outcome.done}
@@ -936,121 +920,139 @@ export function MatchingGames({
           {outcome.failure}
         </p>
       )}
-      <div className={scroll}>
-        <table className={games} aria-label="Matching games">
-          <thead>
-            <tr>
-              {!names && <th scope="col">#</th>}
-              {full ? (
-                <>
-                  <th scope="col">White</th>
-                  <th scope="col">Black</th>
-                </>
-              ) : (
-                <th scope="col">Players</th>
-              )}
-              <th scope="col" aria-label="Preview" />
-              {enabled.map((column) => (
-                <th key={column} scope="col">
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((entry, index) => {
-              const { row, origins, san, ply } = entry;
-              const primary = origins[0];
-              if (!primary) return null;
-              function preview() {
-                if (!primary) return;
-                setPicked({ ...primary, reveal: true });
-                hide(false);
+      <GamePreview
+        game={
+          selected && origin && !hidden
+            ? {
+                ...origin,
+                title: `${selected.row.white} – ${selected.row.black}`,
+                initialPly: selected.ply,
               }
-              const match = { ...row, ...primary, ply };
-              function openMatch(target: typeof match, background = false) {
-                if (!busy)
-                  open(target.path, target.number, target.ply, background);
-              }
-              const players = `${row.white} – ${row.black}`;
-              const fields: Record<Column, ReactNode> = {
-                Next: san ?? "–",
-                Result: referenceResult(row.result),
-                Date: row.date,
-                Event: row.event,
-                Sources: (
-                  <div className={sources}>
-                    {origins.map(({ path, number }) => (
+            : undefined
+        }
+        onClose={() => hide(true)}
+        onInsert={
+          insert && selected && origin
+            ? (moves) => insert(origin.path, origin.number, selected.ply, moves)
+            : undefined
+        }
+      >
+        <div className={scroll}>
+          <table className={games} aria-label="Matching games">
+            <thead>
+              <tr>
+                {!names && <th scope="col">#</th>}
+                {full ? (
+                  <>
+                    <th scope="col">White</th>
+                    <th scope="col">Black</th>
+                  </>
+                ) : (
+                  <th scope="col">Players</th>
+                )}
+                <th scope="col" aria-label="Preview" />
+                {enabled.map((column) => (
+                  <th key={column} scope="col">
+                    {column}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((entry, index) => {
+                const { row, origins, san, ply } = entry;
+                const primary = origins[0];
+                if (!primary) return null;
+                function preview() {
+                  if (!primary) return;
+                  setPicked({ ...primary, reveal: true });
+                  hide(false);
+                }
+                const match = { ...row, ...primary, ply };
+                function openMatch(target: typeof match, background = false) {
+                  if (!busy)
+                    open(target.path, target.number, target.ply, background);
+                }
+                const players = `${row.white} – ${row.black}`;
+                const fields: Record<Column, ReactNode> = {
+                  Next: san ?? "–",
+                  Result: referenceResult(row.result),
+                  Date: row.date,
+                  Event: row.event,
+                  Sources: (
+                    <div className={sources}>
+                      {origins.map(({ path, number }) => (
+                        <button
+                          type="button"
+                          key={path}
+                          title={`${path} · #${number}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            drill?.(path);
+                          }}
+                        >
+                          {names?.get(path)}
+                        </button>
+                      ))}
+                    </div>
+                  ),
+                };
+                return (
+                  <GameLine
+                    key={JSON.stringify([primary.path, primary.number])}
+                    row={{
+                      selected: entry === selected,
+                      select: () => setPicked({ ...primary, reveal: false }),
+                      preview,
+                      boards: boardEntries({
+                        path: primary.path,
+                        number: primary.number,
+                      }),
+                    }}
+                    open={(background) => openMatch(match, background)}
+                  >
+                    {!names && <td>{row.number}</td>}
+                    <td>
+                      <ReferenceGame
+                        game={match}
+                        busy={busy}
+                        open={openMatch}
+                        browse={{
+                          className: playerButton,
+                          display: !names ? "single" : full ? "white" : "pair",
+                          selected: entry === selected,
+                          focused,
+                          step: (offset) => {
+                            const next = rows[index + offset]?.origins[0];
+                            if (next) setPicked({ ...next, reveal: true });
+                          },
+                        }}
+                      />
+                    </td>
+                    {full && <td>{row.black}</td>}
+                    <td>
                       <button
                         type="button"
-                        key={path}
-                        title={`${path} · #${number}`}
+                        title="Preview game"
+                        aria-label={`Preview ${players}`}
                         onClick={(event) => {
                           event.stopPropagation();
-                          drill?.(path);
+                          preview();
                         }}
                       >
-                        {names?.get(path)}
+                        <Eye size={14} aria-hidden="true" />
                       </button>
+                    </td>
+                    {enabled.map((column) => (
+                      <td key={column}>{fields[column]}</td>
                     ))}
-                  </div>
-                ),
-              };
-              return (
-                <GameLine
-                  key={JSON.stringify([primary.path, primary.number])}
-                  row={{
-                    selected: entry === selected,
-                    select: () => setPicked({ ...primary, reveal: false }),
-                    preview,
-                    boards: boardEntries({
-                      path: primary.path,
-                      number: primary.number,
-                    }),
-                  }}
-                  open={(background) => openMatch(match, background)}
-                >
-                  {!names && <td>{row.number}</td>}
-                  <td>
-                    <ReferenceGame
-                      game={match}
-                      busy={busy}
-                      open={openMatch}
-                      browse={{
-                        className: playerButton,
-                        display: !names ? "single" : full ? "white" : "pair",
-                        selected: entry === selected,
-                        focused,
-                        step: (offset) => {
-                          const next = rows[index + offset]?.origins[0];
-                          if (next) setPicked({ ...next, reveal: true });
-                        },
-                      }}
-                    />
-                  </td>
-                  {full && <td>{row.black}</td>}
-                  <td>
-                    <button
-                      type="button"
-                      title="Preview game"
-                      aria-label={`Preview ${players}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        preview();
-                      }}
-                    >
-                      <Eye size={14} aria-hidden="true" />
-                    </button>
-                  </td>
-                  {enabled.map((column) => (
-                    <td key={column}>{fields[column]}</td>
-                  ))}
-                </GameLine>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </GamePreview>
+                  </GameLine>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </GamePreview>
+    </>
   );
 }
