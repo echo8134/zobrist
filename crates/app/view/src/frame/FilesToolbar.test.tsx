@@ -1,19 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { Answered } from "../component";
-import { Menu } from "../controls/Menu";
+import { ToolbarMenu } from "../controls/PageToolbar";
 import { FilesToolbar } from "./FilesToolbar";
 
-// Static rendering handles no events, so an open menu arrives as initial state.
-const shown = vi.hoisted(() => ({ menu: undefined as unknown }));
-vi.mock("react", async (original) => {
-  const react = await original<typeof import("react")>();
-  return {
-    ...react,
-    useState: (initial: unknown) => react.useState(initial ?? shown.menu),
-  };
+vi.mock("../controls/PageToolbar", async (original) => {
+  const toolbar = await original<typeof import("../controls/PageToolbar")>();
+  return { ...toolbar, ToolbarMenu: vi.fn(toolbar.ToolbarMenu) };
 });
-vi.mock("../controls/Menu", () => ({ Menu: vi.fn(() => null) }));
 
 function buttons(importing: boolean, answers?: readonly string[]) {
   const listing = {
@@ -61,15 +55,12 @@ test("Files offers Open, New and Import, and Import stays marked on its page", (
 
 test("the menus of Files show every entry in the app and leave out what the web cannot answer", () => {
   const entries = (menu: string, answers?: readonly string[]) => {
-    shown.menu = menu;
-    vi.mocked(Menu).mockClear();
+    vi.mocked(ToolbarMenu).mockClear();
     buttons(false, answers);
-    shown.menu = undefined;
     return vi
-      .mocked(Menu)
-      .mock.calls[0]?.[0].entries.map((entry) =>
-        "name" in entry ? entry.name : "–",
-      );
+      .mocked(ToolbarMenu)
+      .mock.calls.find(([{ name }]) => name === menu)?.[0]
+      .entries.map((entry) => ("name" in entry ? entry.name : "–"));
   };
   expect(entries("Open")).toEqual([
     "Open file…",

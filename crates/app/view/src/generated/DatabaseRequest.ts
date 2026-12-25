@@ -175,7 +175,7 @@ paths: Array<string>, } | { "type": "RevealDatabase",
 /**
  * The exact location selected in Files.
  */
-path: string, } | { "type": "ExportDatabase", 
+path: string, } | { "type": "TakeReceivedFile" } | { "type": "ExportDatabase", 
 /**
  * The database to read.
  */

@@ -8,7 +8,7 @@ const start: BoardAppearance = {
   showCoordinates: true,
   pieceSize: 100,
   highlightRepertoire: false,
-  liveAnalysis: false,
+  ratedMoves: "none",
 };
 const walnut: BoardAppearance = {
   ...start,
@@ -87,4 +87,10 @@ test("a request that the web app cannot answer is refused", async () => {
   await expect(
     invoke("answer", { request: { type: "RestoreBoards" } }),
   ).rejects.toThrow("The web app cannot answer RestoreBoards.");
+});
+
+test("no other app hands a file to the web app", async () => {
+  expect(
+    await invoke("answer", { request: { type: "TakeReceivedFile" } }),
+  ).toEqual({ type: "TakeReceivedFile", path: null });
 });

@@ -157,15 +157,18 @@ pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
                     format!("Could not read {}: {error}", source.display()),
                 )
             })?;
-            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), || ()).map_err(
-                |error| {
+            let complete = |left_out: Option<String>| match left_out {
+                Some(reason) => Err(io::Error::other(reason)),
+                None => Ok(()),
+            };
+            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), complete, || ())
+                .map_err(|error| {
                     let (ImportError::Read(error) | ImportError::Create(error)) = error;
                     io::Error::new(
                         error.kind(),
                         format!("Could not import {}: {error}", source.display()),
                     )
-                },
-            )?;
+                })?;
         }
         registered.insert(path.clone());
         cards.entry(path).or_insert(CollectionCard {

@@ -20,6 +20,7 @@ import styles from "./Assistant.module.css";
 
 const {
   assistant: popup,
+  corner,
   head,
   conversation,
   exchange: exchangeRow,
@@ -146,6 +147,14 @@ function Provider({
   );
 }
 
+/** The steps to the right and down for each arrow key. */
+const arrows: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
 /** The pop-up window over the page. It stays in place while closed, so a draft survives. */
 export function Assistant({
   open,
@@ -167,8 +176,9 @@ export function Assistant({
   const list = useRef<HTMLDivElement>(null);
   const popupWindow = useRef<HTMLElement>(null);
   const follows = useRef(true);
-  /** How far the player has moved the window from the right and the upper edge. */
-  const [place, setPlace] = useState<{ right: number; top: number }>();
+  /** How far the player has moved the window from the right and the lower edge. */
+  const [place, setPlace] = useState<{ right: number; bottom: number }>();
+  const [size, setSize] = useState<{ width: number; height: number }>();
   const grip = useRef({ x: 0, y: 0 });
   const id = useId();
 
@@ -249,6 +259,25 @@ export function Assistant({
     if (await act({ type: "Ask", question, ...seen })) setQuestion("");
   }
 
+  /** Moves the upper left corner of the window. The lower right one stays where it is. */
+  function moveCorner(left: number, top: number) {
+    const page = popupWindow.current;
+    if (!page) return;
+    const { right, bottom } = page.getBoundingClientRect();
+    // The style sheet knows how far the window may reach.
+    const { maxWidth, maxHeight } = getComputedStyle(page);
+    const gap = (window.innerWidth - Number.parseFloat(maxWidth)) / 2;
+    const highest = window.innerHeight - gap - Number.parseFloat(maxHeight);
+    setPlace({
+      right: window.innerWidth - right,
+      bottom: window.innerHeight - bottom,
+    });
+    setSize({
+      width: right - Math.max(left, gap),
+      height: bottom - Math.max(top, highest),
+    });
+  }
+
   return (
     <section
       ref={popupWindow}
@@ -258,17 +287,27 @@ export function Assistant({
       className={popup}
       hidden={!open}
       style={
-        place &&
-        ({
-          "--from-right": `${place.right}px`,
-          "--from-top": `${place.top}px`,
-        } as CSSProperties)
+        {
+          ...(place && {
+            "--from-right": `${place.right}px`,
+            "--from-bottom": `${place.bottom}px`,
+          }),
+          ...(size && {
+            "--wide": `${size.width}px`,
+            "--high": `${size.height}px`,
+          }),
+        } as CSSProperties
       }
       onKeyDown={(event) => {
         // The page behind the window has its own use for Escape.
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         event.stopPropagation();
         onClose();
+      }}
+      onDragStart={(event) => {
+        // From the second time on, WebKit would drag the text of the title and not the window.
+        if (event.target instanceof Element && event.target.closest("header"))
+          event.preventDefault();
       }}
     >
       <header
@@ -280,18 +319,51 @@ export function Assistant({
           )
             return;
           const edge = event.currentTarget.parentElement ?? event.currentTarget;
-          const { right, top } = edge.getBoundingClientRect();
-          grip.current = { x: event.clientX - right, y: event.clientY - top };
+          const { right, bottom } = edge.getBoundingClientRect();
+          grip.current = {
+            x: event.clientX - right,
+            y: event.clientY - bottom,
+          };
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerMove={({ currentTarget, pointerId, clientX, clientY }) => {
           if (!currentTarget.hasPointerCapture(pointerId)) return;
           setPlace({
             right: window.innerWidth - (clientX - grip.current.x),
-            top: clientY - grip.current.y,
+            bottom: window.innerHeight - (clientY - grip.current.y),
           });
         }}
       >
+        <button
+          type="button"
+          className={corner}
+          aria-label="Resize Assistant"
+          title="Drag or use arrow keys to resize."
+          onPointerDown={(event) => {
+            const page = popupWindow.current;
+            if (event.button !== 0 || !page) return;
+            const { left, top } = page.getBoundingClientRect();
+            grip.current = { x: event.clientX - left, y: event.clientY - top };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={({ currentTarget, pointerId, clientX, clientY }) => {
+            if (!currentTarget.hasPointerCapture(pointerId)) return;
+            moveCorner(clientX - grip.current.x, clientY - grip.current.y);
+          }}
+          onKeyDown={(event) => {
+            const [right, down] = arrows[event.key] ?? [];
+            const page = popupWindow.current;
+            if (right === undefined || down === undefined || !page) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const { left, top } = page.getBoundingClientRect();
+            moveCorner(left + 20 * right, top + 20 * down);
+          }}
+        >
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M1 11 11 1M1 6 6 1" stroke="currentColor" />
+          </svg>
+        </button>
         {showsKeys && connections.length > 0 && (
           <IconButton
             name="Back to the conversation"

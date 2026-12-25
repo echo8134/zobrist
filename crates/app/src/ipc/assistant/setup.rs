@@ -156,7 +156,7 @@ mod tests {
                 "connected_sites": {"lichess": true, "chess_com": false},
                 "board_settings": {
                     "piece_set": "cburnett", "board_palette": "azure", "show_coordinates": true,
-                    "piece_size": 100, "highlight_repertoire": false, "live_analysis": false
+                    "piece_size": 100, "highlight_repertoire": false, "rated_moves": "none"
                 }
             })
         );

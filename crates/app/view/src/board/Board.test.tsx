@@ -171,7 +171,6 @@ function show(picture: GamePicture, moves: Move[] = []) {
     const drawn = parts(
       Board({
         picture,
-        repertoire: undefined,
         bottomSide: "white",
         focused: true,
         inert: false,
