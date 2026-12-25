@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import {
   type PointerEvent,
+  use,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -43,6 +44,7 @@ import {
   TablebaseFilesRevision,
 } from "../component";
 import { components, type PageName } from "../components/list";
+import { RecordActivity } from "../controls/activityEvents";
 import { opensGameInBackground } from "../controls/GameRows";
 import { GuidedTour } from "../controls/GuidedTour";
 import type { MenuAction } from "../controls/Menu";
@@ -53,6 +55,7 @@ import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type FilesRequest, type Listed, PageArea } from "./PageArea";
 import { usePaneChanges } from "./PaneChanges";
+import { openedPage } from "./recordedPages";
 import { sidebarOpensAtStart } from "./SidebarSettings";
 import { SplitPicker } from "./SplitPicker";
 import { copyTiles, useTiles } from "./TileLayer";
@@ -249,6 +252,7 @@ export function Frame() {
   // Absent until the first opening, so that the app reads no key before.
   const [assistantOpen, setAssistantOpen] = useState<boolean>();
   const [tour, setTour] = useState<"For a new player" | "From the menu">();
+  const record = use(RecordActivity);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -308,11 +312,13 @@ export function Frame() {
       for (const { id, page, picker } of open)
         if (!picker) visited.set(id, (visited.get(id) ?? new Set()).add(page));
       setShown(newest.current);
+      const page = openedPage(next, before, newest.current);
+      if (page) record({ kind: "opened", page });
       const step = visitOf(next, before, newest.current);
       if (step) setRecording(addStep(step));
       session.changed(before, next);
     },
-    [session, workspaces, visited],
+    [session, workspaces, visited, record],
   );
   const [filesRequest, setFilesRequest] = useState<FilesRequest>();
   const filesShown = useCallback(() => setFilesRequest(undefined), []);
@@ -730,7 +736,10 @@ export function Frame() {
     disabled: false,
     run: () => change({ type: "toggleSplit" }),
   };
-  const openBoard = () => openTab(change);
+  const openBoard = () => {
+    record({ kind: "clicked", button: "new-board" });
+    return openTab(change);
+  };
   const toggleIconBar = () => setIconBarOpen(!iconBarOpen);
   const order = stripOf(shown).flatMap((entry) =>
     "left" in entry ? [entry.left, entry.right] : [entry],

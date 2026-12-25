@@ -15,6 +15,7 @@ import {
   PublishAnalysis,
   StartFaceTasks,
 } from "../../component";
+import { RecordActivity } from "../../controls/activityEvents";
 import { Menu } from "../../controls/Menu";
 import { searchMeasurements } from "../../controls/searchMeasurements";
 import type { EngineOffer } from "../../generated/EngineOffer";
@@ -85,6 +86,34 @@ test("the tile of the web app has no cloud engine", () => {
   expect(stoppedTile([engine])).toContain(lichess);
   const web = stoppedTile([engine], "", (type) => type === "Analysis");
   expect(web).not.toContain(lichess);
+});
+
+test("clicks on the engine and its lines are told to the app around the tile", () => {
+  const record = vi.fn();
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [engine],
+    error: "",
+  });
+  renderToStaticMarkup(
+    createElement(
+      RecordActivity,
+      { value: record },
+      createElement(EngineAnalysis, {
+        game: 7,
+        origin: { revision: 10, place: [] },
+        draw: vi.fn(),
+        inCheck: false,
+        focused: false,
+      }),
+    ),
+  );
+  for (const name of ["Start engine", "More lines", "Fewer lines"])
+    clicks.get(name)?.();
+  expect(record.mock.calls).toEqual([
+    [{ kind: "clicked", button: "engine-analysis" }],
+    [{ kind: "clicked", button: "more-lines" }],
+    [{ kind: "clicked", button: "fewer-lines" }],
+  ]);
 });
 
 test("a download leaves analysis available on the board and toolbar", () => {

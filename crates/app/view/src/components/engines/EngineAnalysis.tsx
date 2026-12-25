@@ -20,6 +20,7 @@ import {
   StartFaceTasks,
   sameBoardPlace,
 } from "../../component";
+import { RecordActivity } from "../../controls/activityEvents";
 import styles from "../../controls/EngineAnalysis.module.css";
 import { IconButton } from "../../controls/IconButton";
 import { Menu, type MenuPoint } from "../../controls/Menu";
@@ -259,6 +260,7 @@ export function EngineAnalysis({
   const number = use(AnalysisTile);
   const board = use(BoardIdentity);
   const identity = use(FaceIdentity);
+  const record = use(RecordActivity);
   const search = useRef<ReturnType<typeof followAnalysis> | undefined>(
     undefined,
   );
@@ -426,6 +428,11 @@ export function EngineAnalysis({
     setRun(undefined);
     setSnapshot(undefined);
     setNotice(undefined);
+  }
+  function toggle() {
+    record({ kind: "clicked", button: "engine-analysis" });
+    if (running) stop();
+    else start();
   }
   useLayoutEffect(() => {
     publish?.(identity, {
@@ -667,7 +674,7 @@ export function EngineAnalysis({
             icon={running ? Square : Play}
             {...(service && !running && { title: cloudDisclosure(service) })}
             disabled={!running && !service && startBlocked}
-            onClick={running ? stop : () => start()}
+            onClick={toggle}
           />
           <h2
             title={
@@ -708,14 +715,20 @@ export function EngineAnalysis({
               name="Fewer lines"
               icon={Minus}
               disabled={shownLines <= 1}
-              onClick={() => chooseLines(shownLines - 1)}
+              onClick={() => {
+                record({ kind: "clicked", button: "fewer-lines" });
+                chooseLines(shownLines - 1);
+              }}
             />
             <output aria-label="Engine lines">{shownLines}</output>
             <IconButton
               name="More lines"
               icon={Plus}
               disabled={shownLines >= lineLimit}
-              onClick={() => chooseLines(shownLines + 1)}
+              onClick={() => {
+                record({ kind: "clicked", button: "more-lines" });
+                chooseLines(shownLines + 1);
+              }}
             />
           </div>
         </header>
@@ -801,7 +814,7 @@ export function EngineAnalysis({
             {
               name: running ? "Stop engine" : "Start engine",
               disabled: !running && !service && startBlocked,
-              run: running ? stop : () => start(),
+              run: toggle,
             },
             ...(!service && shown
               ? [

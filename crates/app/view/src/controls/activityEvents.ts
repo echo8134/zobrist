@@ -2,7 +2,7 @@ import { createContext } from "react";
 
 /** The names an app sends. The server skips one that `crates/server/src/activity.rs` does not list. */
 export const activityNames = {
-  Page: ["analyses", "cloud", "settings", "user"],
+  Page: ["analyses", "cloud", "files", "settings", "tactics", "user"],
   Button: [
     "analyse-game",
     "engine-analysis",
@@ -10,6 +10,8 @@ export const activityNames = {
     "flip-board",
     "more-lines",
     "new-analysis",
+    "new-board",
+    "new-game",
   ],
   Place: ["analyses", "position"],
 } as const;
