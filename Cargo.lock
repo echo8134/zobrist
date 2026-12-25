@@ -6121,8 +6121,11 @@ dependencies = [
 name = "zobrist-browser"
 version = "0.5.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "shakmaty",
  "wasm-bindgen",
+ "zobrist-board",
  "zobrist-core",
  "zobrist-engine",
 ]

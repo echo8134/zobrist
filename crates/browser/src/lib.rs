@@ -1,5 +1,9 @@
-//! Board analysis for the web client. The page runs the engine in a worker and only carries its
+//! The open games and the board analysis of the web client. The page runs the engine in a worker and only carries its
 //! lines here and the commands back.
+
+mod games;
+
+pub use games::{BrowserGame, describe_position};
 
 use shakmaty::{Chess, Position as _};
 use wasm_bindgen::prelude::wasm_bindgen;
