@@ -19,6 +19,8 @@ use zobrist_store::{
     append_database_game, import_pgn, import_pgn_for_task, replace_database_game, upgrade_database,
     zip_pgns,
 };
+#[cfg(target_os = "linux")]
+use zobrist_store::{GameKey, PgnBatch, compose_collection};
 
 struct Directory(PathBuf);
 
@@ -1762,6 +1764,164 @@ fn another_writer_cannot_replace_a_file_even_if_it_won_the_race_to_start() {
     );
     assert_eq!(read(&path).unwrap(), []);
     assert_eq!(directory.0.read_dir().unwrap().count(), 1);
+}
+
+/// Runs the work while the system answers each of these calls with an error.
+#[cfg(target_os = "linux")]
+fn refusing<T: Send>(
+    calls: &[(i64, i32)],
+    work: impl FnOnce() -> io::Result<T> + Send,
+) -> io::Result<T> {
+    use seccompiler::{BackendError, BpfProgram, SeccompAction, SeccompFilter, apply_filter};
+
+    let refuse = || {
+        for &(call, error) in calls {
+            let filter = SeccompFilter::new(
+                iter::once((call, Vec::new())).collect(),
+                SeccompAction::Allow,
+                SeccompAction::Errno(error.unsigned_abs()),
+                std::env::consts::ARCH
+                    .try_into()
+                    .map_err(io::Error::other)?,
+            );
+            let program: Result<BpfProgram, BackendError> = filter.and_then(TryInto::try_into);
+            apply_filter(&program.map_err(io::Error::other)?).map_err(io::Error::other)?;
+        }
+        work()
+    };
+    // The refusal holds for this thread and those that it starts, until they end.
+    std::thread::scope(|scope| scope.spawn(refuse).join())
+        .unwrap_or_else(|_| Err(io::Error::other("the work panicked")))
+}
+
+/// Android answers every hard link of an app like this.
+#[cfg(target_os = "linux")]
+const NO_HARD_LINKS: (i64, i32) = (libc::SYS_linkat, libc::EACCES);
+
+/// Creates a database at each path: written, copied and from a batch. Right before the file of
+/// the batch appears, `before` runs.
+#[cfg(target_os = "linux")]
+fn create_in_every_way(
+    source: &Path,
+    [written, copied, batch]: [&Path; 3],
+    before: impl FnOnce() -> io::Result<()>,
+) -> io::Result<[io::Result<()>; 3]> {
+    let games = read(source).map_err(io::Error::other)?;
+    let mut downloaded = PgnBatch::new()?;
+    downloaded.push("[Site \"one\"]\n[Result \"1-0\"]\n\n1. e4 1-0\n")?;
+    let site = GameKey(&[("Site", |value| Some(value.into()))]);
+    Ok([
+        store(written, &games),
+        compose_collection(&[source.to_owned()], copied, &PendingWrite::default()).map(drop),
+        downloaded
+            .add_new_to_database(batch, None, site, |_| before())
+            .map(drop),
+    ])
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_database_is_created_where_hard_links_are_refused() {
+    let directory = Directory::new("no-hard-links").unwrap();
+    let source = directory.0.join("source.zobrist");
+    store(&source, &[small_game(1).unwrap()]).unwrap();
+    let paths = ["written", "copied", "batch"].map(|name| directory.0.join(name));
+
+    let created = refusing(&[NO_HARD_LINKS], || {
+        create_in_every_way(&source, paths.each_ref().map(PathBuf::as_path), || Ok(()))
+    })
+    .unwrap();
+    for (path, created) in paths.iter().zip(created) {
+        created.unwrap();
+        assert_eq!(read(path).unwrap().len(), 1);
+    }
+    assert_eq!(fs::read(&source).unwrap(), fs::read(&paths[1]).unwrap());
+    assert_eq!(directory.0.read_dir().unwrap().count(), 4);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_was_taken_meanwhile_is_kept_where_hard_links_are_refused() {
+    let directory = Directory::new("taken-name").unwrap();
+    let source = directory.0.join("source.zobrist");
+    store(&source, &[]).unwrap();
+    let [written, other, batch, link] =
+        ["written", "other", "batch", "link"].map(|name| directory.0.join(name));
+    // Only the last step notices a link that leads nowhere.
+    std::os::unix::fs::symlink("nowhere", &link).unwrap();
+
+    let refused = refusing(&[NO_HARD_LINKS], || {
+        let mut late = DatabaseWriter::create(&written)?;
+        late.push(&small_game(1).map_err(io::Error::other)?)?;
+        store(&written, &[])?;
+        let [_, copied, downloaded] =
+            create_in_every_way(&source, [&other, &link, &batch], || {
+                fs::write(&batch, "keep")
+            })?;
+        Ok([late.finish(), copied, downloaded])
+    })
+    .unwrap();
+    for refused in refused {
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    }
+    assert_eq!(read(&written).unwrap(), []);
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("nowhere"));
+    assert_eq!(fs::read(&batch).unwrap(), b"keep");
+    assert_eq!(directory.0.read_dir().unwrap().count(), 5);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn one_of_several_writers_creates_a_database_where_hard_links_are_refused() {
+    let directory = Directory::new("writers-at-once").unwrap();
+    for round in 0..20 {
+        let path = directory.0.join(round.to_string());
+        let mut writers = Vec::new();
+        for games in 1..=4 {
+            let mut writer = DatabaseWriter::create(&path).unwrap();
+            for game in 0..games {
+                writer.push(&small_game(game).unwrap()).unwrap();
+            }
+            writers.push((games, writer));
+        }
+        let start = &std::sync::Barrier::new(writers.len());
+        let finished = refusing(&[NO_HARD_LINKS], || {
+            Ok(std::thread::scope(|scope| {
+                let writers: Vec<_> = writers
+                    .into_iter()
+                    .map(|(games, writer)| {
+                        scope.spawn(move || {
+                            start.wait();
+                            (games, writer.finish())
+                        })
+                    })
+                    .collect();
+                let results = writers.into_iter().map(|writer| writer.join().unwrap());
+                results.collect::<Vec<_>>()
+            }))
+        });
+        let mut created = Vec::new();
+        for (games, result) in finished.unwrap() {
+            match result {
+                Ok(()) => created.push(games),
+                Err(error) => assert_eq!(error.kind(), io::ErrorKind::AlreadyExists),
+            }
+        }
+        assert_eq!(created, [read(&path).unwrap().len()]);
+    }
+    assert_eq!(directory.0.read_dir().unwrap().count(), 20);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nothing_is_created_where_an_existing_file_could_be_replaced() {
+    let directory = Directory::new("no-safe-way").unwrap();
+    let path = directory.0.join("games");
+    // Some shared folders know neither hard links nor a rename that keeps an existing file.
+    let calls = [NO_HARD_LINKS, (libc::SYS_renameat2, libc::EINVAL)];
+    let created = refusing(&calls, || store(&path, &[]));
+    assert_eq!(created.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(directory.0.read_dir().unwrap().count(), 0);
 }
 
 #[test]
