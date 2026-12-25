@@ -129,6 +129,7 @@ accounts start:
 | `administrators` in `workos` | List of WorkOS user IDs with the same right | nobody |
 | `signUp` | `approval` lets a new Google or email account wait for an administrator. `open` starts it at once while the server has room | `approval` |
 | `storage` | `totalBytes` for all accounts together and `accountBytes` for a new one | 10 GiB and 1 GiB |
+| `activity` | `true` lets players agree to share [what they use](#what-players-use) | `false` |
 
 Accounts in `users` and administrators start active. Every version of an
 analysis counts towards the limit, in blocks of 4,096 bytes. An account over its
@@ -153,6 +154,34 @@ access is enough. The server keeps both in `preview.json.analyses/email.json` an
 sends from `no-reply@` the domain of the address, at most 50 emails a day. It needs
 outgoing HTTPS to `api.resend.com`, which the unit below does not allow. Treat
 backups of that folder like the key.
+
+## What players use
+
+With `"activity": true` the server takes a log of what a player uses in an app,
+such as the pages they open and the imports that fail. It takes entries only from
+accounts that said yes. Tell players what the log is for before you turn this on.
+Without the setting, the addresses below do not exist.
+
+`GET /api/activity/settings` shows the answer of the account, or `null` while
+there is none. `PUT` changes it:
+
+| Body | Effect |
+| --- | --- |
+| `{"log":"yes","topics":true,"text":1}` | Takes entries. `text` is the version of the question that the player saw |
+| `{"log":"yes","topics":false,"text":1}` | The same without the topics of questions to the Assistant. Topics from before are deleted |
+| `{"log":"no","text":1}` | Takes nothing and deletes all entries of the account |
+
+An app sends entries in batches with `POST /api/activity`. Every name in them
+comes from a list in `crates/server/src/activity.rs`. The server skips an entry
+with another name, says how many it skipped, and never stores a field that it does
+not know. `DELETE /api/activity` deletes the entries of the account and keeps its
+answer.
+
+The entries lie in `preview.json.analyses/activity/`, with a folder for each day
+and in it a file for each account. The server deletes a day after 90 days, but
+your backups keep it as long as you keep them. An account can store 1 MiB a day,
+which does not count towards its storage limit. Before you turn the setting off
+for good, delete the folder, because then nothing deletes old days anymore.
 
 ## Guest layout and startup
 

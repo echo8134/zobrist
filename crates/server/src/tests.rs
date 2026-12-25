@@ -1,3 +1,4 @@
+mod activity;
 mod analyses;
 mod diagnostics;
 mod editor;

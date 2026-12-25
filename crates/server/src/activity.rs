@@ -1,0 +1,550 @@
+//! What players use, only for accounts that agreed to it. Every name in an entry is a variant of an
+//! enum, so no text of a player can reach the disk.
+
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind, Write as _};
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+use tokio::task::spawn_blocking;
+
+use crate::feedback::{App, valid_version};
+use crate::storage::{ACTIVITY, Storage};
+use crate::{ApiError, User};
+
+const DAY: u64 = 24 * 60 * 60;
+/// Today is one of them.
+const KEPT_DAYS: u64 = 90;
+/// How long an app may keep a batch and send it again.
+const RESENT_DAYS: u64 = 7;
+const BATCH_BYTES: usize = 64 * 1024;
+const BATCH_ENTRIES: usize = 500;
+/// Entries do not count towards the storage limit, so their number is limited instead.
+const BYTES_A_DAY: u64 = 1024 * 1024;
+
+const TOO_LARGE: ApiError = ApiError(
+    StatusCode::PAYLOAD_TOO_LARGE,
+    "A batch holds at most 500 entries and 64 KiB.",
+);
+const FAILED: ApiError = ApiError(
+    StatusCode::INTERNAL_SERVER_ERROR,
+    "Cannot access the log of this account.",
+);
+
+/// The answer of a player. Only a yes to the log can also share topics.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(tag = "log", rename_all = "lowercase", deny_unknown_fields)]
+enum Answer {
+    Yes {
+        /// Whether the topics of questions to the Assistant are shared too.
+        topics: bool,
+        /// The version of the question that the player saw.
+        text: u32,
+    },
+    No {
+        text: u32,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+struct Answered {
+    /// Seconds since 1970.
+    time: u64,
+    answer: Answer,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sent {
+    /// Random, so that the server knows a batch that arrives again.
+    batch: String,
+    app: App,
+    version: Option<String>,
+    /// When the app sent the batch, by its own clock.
+    #[serde(rename = "sent")]
+    time: u64,
+    /// Read one by one, because a newer app can know names that this server does not.
+    entries: Vec<Value>,
+}
+
+/// One line of a file.
+#[derive(Deserialize, Serialize)]
+struct Batch {
+    #[serde(rename = "batch")]
+    id: String,
+    app: App,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    entries: Vec<Entry>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Entry {
+    /// Seconds since 1970.
+    time: u64,
+    #[serde(flatten)]
+    event: Event,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Event {
+    Opened {
+        page: Page,
+    },
+    Clicked {
+        button: Button,
+        /// How many times in a row.
+        count: NonZeroU32,
+    },
+    Did {
+        action: Action,
+        #[serde(flatten)]
+        outcome: Outcome,
+    },
+    Searched {
+        place: Place,
+        found: bool,
+    },
+    /// A question to the Assistant.
+    Asked {
+        #[serde(flatten)]
+        topic: Topic,
+    },
+}
+
+/// A page or a tile of an app.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Page {
+    Analyses,
+    Assistant,
+    Collections,
+    Comments,
+    Databases,
+    EndgameTablebase,
+    Engines,
+    EvaluationGraph,
+    Events,
+    Files,
+    KeyboardShortcuts,
+    MyGames,
+    Notation,
+    OpeningRepertoire,
+    Settings,
+    Tactics,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Button {
+    EngineAnalysis,
+    FewerLines,
+    FlipBoard,
+    MoreLines,
+    NewAnalysis,
+    NewBoard,
+    NewGame,
+    Preview,
+    Redo,
+    SaveGame,
+    SplitView,
+    Undo,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Action {
+    AddDatabase,
+    AddEngine,
+    AnalyseGame,
+    ConnectChessCom,
+    ConnectLichess,
+    CreateDatabase,
+    DownloadTablebase,
+    ImportChessBase,
+    ImportChessCom,
+    ImportLichess,
+    ImportPgn,
+    SolvePuzzles,
+    TrainRepertoire,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "result", rename_all = "lowercase")]
+enum Outcome {
+    Started,
+    Finished,
+    Cancelled,
+    Failed { reason: Reason },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Reason {
+    DiskFull,
+    MissingFile,
+    NoConnection,
+    Other,
+    Refused,
+    UnreadableFile,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Place {
+    Analyses,
+    Events,
+    Files,
+    Games,
+    LichessStudies,
+    Position,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "topic", rename_all = "kebab-case")]
+enum Topic {
+    UsingZobrist { feature: Feature },
+    Chess,
+    Other,
+}
+
+/// What a question about the use of Zobrist is about. No name stands in two of these lists.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Feature {
+    Page(Page),
+    Button(Button),
+    Action(Action),
+}
+
+#[derive(Serialize)]
+struct Received {
+    /// Entries with names that this server does not know, that are too old or not shared.
+    skipped: usize,
+}
+
+#[derive(Clone)]
+struct Activity(Arc<Shared>);
+
+struct Shared {
+    storage: Storage,
+    folder: PathBuf,
+    /// Held while files change, so that no entry is stored after a no.
+    writing: Mutex<()>,
+}
+
+pub(super) fn routes(storage: Storage) -> Router {
+    Router::new()
+        .route(
+            "/activity",
+            post(add)
+                .layer(DefaultBodyLimit::max(BATCH_BYTES))
+                .delete(forget),
+        )
+        .route("/activity/settings", get(answered).put(answer))
+        .with_state(Activity::open(storage))
+}
+
+impl Activity {
+    fn open(storage: Storage) -> Self {
+        let activity = Self(Arc::new(Shared {
+            folder: storage.shared_file("activity"),
+            storage,
+            writing: Mutex::default(),
+        }));
+        // An error here must not stop the server. The next hour tries again.
+        activity.remove_old_days().unwrap_or_default();
+        let shared = Arc::downgrade(&activity.0);
+        // Old days have to go on a server that nobody uses too.
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_hours(1));
+                let Some(shared) = shared.upgrade() else {
+                    break;
+                };
+                Self(shared).remove_old_days().unwrap_or_default();
+            }
+        });
+        activity
+    }
+
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.0
+            .writing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn days(&self) -> io::Result<BTreeMap<u64, PathBuf>> {
+        let folders = match fs::read_dir(&self.0.folder) {
+            Ok(folders) => folders,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            Err(error) => return Err(error),
+        };
+        let mut days = BTreeMap::new();
+        for folder in folders {
+            let folder = folder?;
+            if let Some(day) = folder.file_name().to_str().and_then(|day| day.parse().ok()) {
+                days.insert(day, folder.path());
+            }
+        }
+        Ok(days)
+    }
+
+    fn remove_old_days(&self) -> io::Result<()> {
+        let _writing = self.writing();
+        let first = (now()? / DAY).saturating_sub(KEPT_DAYS - 1);
+        for (_, old) in self.days()?.range(..first) {
+            fs::remove_dir_all(old)?;
+        }
+        Ok(())
+    }
+
+    /// The files of one account, with their days.
+    fn files(&self, account: &str) -> io::Result<BTreeMap<u64, PathBuf>> {
+        let name = file_name(account);
+        let mut files = self.days()?;
+        files.retain(|_, day| {
+            day.push(&name);
+            day.exists()
+        });
+        Ok(files)
+    }
+
+    fn answer(&self, account: &str) -> io::Result<Option<Answer>> {
+        match fs::read(self.0.storage.folder(account).join(ACTIVITY)) {
+            Ok(bytes) => {
+                let Answered { answer, .. } = serde_json::from_slice(&bytes)?;
+                Ok(Some(answer))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn set_answer(&self, account: &str, answer: Answer) -> io::Result<()> {
+        let _writing = self.writing();
+        // First the entries, so that a stop in between never leaves them behind a no.
+        match answer {
+            Answer::Yes { topics: true, .. } => (),
+            Answer::Yes { topics: false, .. } => self.forget_topics(account)?,
+            Answer::No { .. } => self.forget(account)?,
+        }
+        let folder = self.0.storage.folder(account);
+        fs::create_dir_all(&folder)?;
+        let answered = Answered {
+            time: now()?,
+            answer,
+        };
+        replace(
+            &folder.join(ACTIVITY),
+            serde_json::to_string(&answered)?.as_bytes(),
+        )
+    }
+
+    /// Call it while `writing` is held.
+    fn forget(&self, account: &str) -> io::Result<()> {
+        for file in self.files(account)?.values() {
+            fs::remove_file(file)?;
+        }
+        Ok(())
+    }
+
+    /// Call it while `writing` is held.
+    fn forget_topics(&self, account: &str) -> io::Result<()> {
+        for file in self.files(account)?.values() {
+            let mut kept = String::new();
+            // A damaged line can hold a topic, so it goes too.
+            for mut batch in batches(file)? {
+                batch
+                    .entries
+                    .retain(|entry| !matches!(entry.event, Event::Asked { .. }));
+                kept.push('\n');
+                kept.push_str(&serde_json::to_string(&batch)?);
+            }
+            replace(file, kept.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn add(&self, account: &str, sent: Sent) -> Result<Received, ApiError> {
+        let _writing = self.writing();
+        let Some(Answer::Yes { topics, .. }) = self.answer(account).map_err(|_| FAILED)? else {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "This account does not share what it uses.",
+            ));
+        };
+        let received = now().map_err(|_| FAILED)?;
+        let all = sent.entries.len();
+        let entries: Vec<Entry> = sent
+            .entries
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .filter(|entry: &Entry| topics || !matches!(entry.event, Event::Asked { .. }))
+            .filter_map(|entry| {
+                // The clock of the app can be wrong, but not how much time passed on it.
+                let age = sent.time.saturating_sub(entry.time);
+                (age <= RESENT_DAYS * DAY).then(|| Entry {
+                    time: received.saturating_sub(age),
+                    ..entry
+                })
+            })
+            .collect();
+        let answer = Received {
+            skipped: all - entries.len(),
+        };
+        if entries.is_empty() {
+            return Ok(answer);
+        }
+        let batch = Batch {
+            id: sent.batch,
+            app: sent.app,
+            version: sent.version,
+            entries,
+        };
+        self.store(account, received / DAY, &batch)
+            .map_err(|_| FAILED)?
+            .then_some(answer)
+            .ok_or(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "This account sent too much today.",
+            ))
+    }
+
+    /// Whether the batch is stored now. It is not when the account has no space left today.
+    fn store(&self, account: &str, today: u64, batch: &Batch) -> io::Result<bool> {
+        for (_, file) in self
+            .files(account)?
+            .range(today.saturating_sub(RESENT_DAYS)..)
+        {
+            if batches(file)?.any(|stored| stored.id == batch.id) {
+                return Ok(true);
+            }
+        }
+        let day = self.0.folder.join(today.to_string());
+        fs::create_dir_all(&day)?;
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(day.join(file_name(account)))?;
+        // The line break comes first, so a batch that was cut off cannot damage the next one.
+        let line = format!("\n{}", serde_json::to_string(batch)?);
+        if file.metadata()?.len() + line.len() as u64 > BYTES_A_DAY {
+            return Ok(false);
+        }
+        file.write_all(line.as_bytes())?;
+        file.sync_data()?;
+        Ok(true)
+    }
+}
+
+fn now() -> io::Result<u64> {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    Ok(time.as_secs())
+}
+
+fn file_name(account: &str) -> String {
+    format!("{}.jsonl", hex::encode(Sha256::digest(account)))
+}
+
+/// Leaves out damaged lines.
+fn batches(file: &Path) -> io::Result<impl Iterator<Item = Batch>> {
+    let lines = fs::read_to_string(file)?;
+    Ok(lines
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect::<Vec<_>>()
+        .into_iter())
+}
+
+fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
+    let folder = file.parent().ok_or(ErrorKind::InvalidInput)?;
+    let mut staged = NamedTempFile::new_in(folder)?;
+    staged.write_all(content)?;
+    staged.as_file().sync_all()?;
+    staged.persist(file)?;
+    Ok(())
+}
+
+fn valid_batch_id(id: &str) -> bool {
+    id.len() == 36
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
+async fn answered(
+    State(activity): State<Activity>,
+    Extension(user): Extension<User>,
+) -> Result<Json<Option<Answer>>, ApiError> {
+    spawn_blocking(move || activity.answer(&user.id))
+        .await
+        .map_err(|_| FAILED)?
+        .map(Json)
+        .map_err(|_| FAILED)
+}
+
+async fn answer(
+    State(activity): State<Activity>,
+    Extension(user): Extension<User>,
+    answer: Result<Json<Answer>, JsonRejection>,
+) -> Result<Json<Answer>, ApiError> {
+    let Json(answer) = answer.map_err(|error| ApiError(error.status(), "Invalid answer."))?;
+    spawn_blocking(move || activity.set_answer(&user.id, answer))
+        .await
+        .map_err(|_| FAILED)?
+        .map_err(|_| FAILED)?;
+    Ok(Json(answer))
+}
+
+async fn add(
+    State(activity): State<Activity>,
+    Extension(user): Extension<User>,
+    sent: Result<Json<Sent>, JsonRejection>,
+) -> Result<Json<Received>, ApiError> {
+    let Json(sent) = sent.map_err(|error| match error.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => TOO_LARGE,
+        status => ApiError(status, "Invalid batch."),
+    })?;
+    if sent.entries.len() > BATCH_ENTRIES {
+        return Err(TOO_LARGE);
+    }
+    if !valid_batch_id(&sent.batch) || !valid_version(sent.version.as_deref()) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid batch."));
+    }
+    spawn_blocking(move || activity.add(&user.id, sent))
+        .await
+        .map_err(|_| FAILED)?
+        .map(Json)
+}
+
+async fn forget(
+    State(activity): State<Activity>,
+    Extension(user): Extension<User>,
+) -> Result<Json<()>, ApiError> {
+    spawn_blocking(move || {
+        let _writing = activity.writing();
+        activity.forget(&user.id)
+    })
+    .await
+    .map_err(|_| FAILED)?
+    .map_err(|_| FAILED)?;
+    Ok(Json(()))
+}
