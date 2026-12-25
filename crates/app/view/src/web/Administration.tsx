@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { searchText } from "../controls/searchText";
 import { Accounts } from "./Accounts";
 import { type Client, type Destination, type Feedback, message } from "./api";
+import { Log } from "./Log";
 
-const parts = ["Accounts", "Feedback", "Email"] as const;
+const parts = ["Accounts", "Feedback", "Log", "Email"] as const;
 
 /** Everything that only administrators see. The server refuses these requests to anyone else. */
 export function Administration({ api }: { api: Client }) {
@@ -25,6 +26,7 @@ export function Administration({ api }: { api: Client }) {
       </nav>
       {part === "Accounts" && <Accounts api={api} />}
       {part === "Feedback" && <Inbox api={api} />}
+      {part === "Log" && <Log api={api} />}
       {part === "Email" && <Emails api={api} />}
     </>
   );

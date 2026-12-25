@@ -805,6 +805,10 @@ pre {
   color: var(--muted);
   font-size: var(--analysis-subtitle-size);
 }
+.inbox .sender > .deed {
+  color: inherit;
+  font-size: inherit;
+}
 .inbox .sender > .missing {
   color: var(--refusal-color);
 }

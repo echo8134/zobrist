@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
+use crate::log::{Event, Log};
+
 const RECORD: &str = "account.json";
 const MAX_WAITING: usize = 100;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
@@ -143,6 +145,7 @@ struct Shared {
     limits: Limits,
     sign_up: SignUp,
     administrators: HashSet<String>,
+    log: Log,
     accounts: Mutex<BTreeMap<String, Account>>,
 }
 
@@ -157,6 +160,7 @@ impl Storage {
             return Err("One account cannot store more than all accounts together.".into());
         }
         let storage = Self(Arc::new(Shared {
+            log: Log::open(root.join("log")),
             root,
             limits,
             sign_up,
@@ -208,6 +212,10 @@ impl Storage {
     /// A file for the whole server, which is backed up together with the accounts.
     pub(super) fn shared_file(&self, name: &str) -> PathBuf {
         self.0.root.join(name)
+    }
+
+    pub(super) fn log(&self) -> &Log {
+        &self.0.log
     }
 
     pub(super) fn is_administrator(&self, id: &str) -> bool {
@@ -266,6 +274,12 @@ impl Storage {
             email: Some(email.to_owned()),
             standing,
         };
+        let event = if accounts.contains_key(id) {
+            Event::SignedIn
+        } else {
+            Event::SignedUp
+        };
+        self.log().add(id, event)?;
         self.write(&record)?;
         // Another session of a known account can save meanwhile, so its own count stays.
         let used_bytes = accounts
@@ -341,7 +355,7 @@ impl Storage {
         }
     }
 
-    pub(super) fn decide(&self, id: &str, standing: Standing) -> Result<(), Refusal> {
+    pub(super) fn decide(&self, by: &str, id: &str, standing: Standing) -> Result<(), Refusal> {
         let mut accounts = self.accounts();
         let free = self.free(&accounts);
         let account = accounts.get_mut(id).ok_or(Refusal::Unknown)?;
@@ -363,6 +377,9 @@ impl Storage {
             standing,
             ..account.record.clone()
         };
+        if let Some(event) = decision(&account.record, standing) {
+            self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        }
         self.write(&record).map_err(|_| Refusal::Failed)?;
         account.record = record;
         Ok(())
@@ -404,6 +421,26 @@ impl Drop for Reservation {
         if let Some(account) = self.storage.accounts().get_mut(&self.id) {
             account.used_bytes = account.used_bytes.saturating_sub(self.bytes);
         }
+    }
+}
+
+/// What the log says about this decision, or nothing when it changes nothing.
+fn decision(Record { id, standing, .. }: &Record, decided: Standing) -> Option<Event> {
+    let account = id.clone();
+    let same_limit = standing.storage_bytes() == decided.storage_bytes();
+    match (standing, decided) {
+        (Standing::Active { .. }, Standing::Active { storage_bytes })
+        | (Standing::Blocked { .. }, Standing::Blocked { storage_bytes }) => (!same_limit)
+            .then_some(Event::StorageChanged {
+                account,
+                storage_bytes,
+            }),
+        (_, Standing::Active { storage_bytes }) => Some(Event::Activated {
+            account,
+            storage_bytes,
+        }),
+        (_, Standing::Blocked { .. }) => Some(Event::Blocked { account }),
+        (_, Standing::Waiting) => None,
     }
 }
 
