@@ -20,7 +20,7 @@ pub use exercises::{
 };
 pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
-pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
+pub use library::{CitedGame, CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion};
 pub use selection::SelectionAction;
 pub(super) use selection::chosen;
@@ -83,6 +83,8 @@ pub struct DatabaseMember {
 pub enum DatabaseRequest {
     /// Personal labels and saved filters for collections.
     LibraryCards,
+    /// How comments name the games in Reference Games.
+    ListCitations,
     /// Save a collection title, role and named views in this profile.
     SaveCollectionCard {
         /// A registered source.
@@ -268,6 +270,7 @@ impl DatabaseRequest {
         let catalog = directory.join("databases.json");
         match self {
             Self::LibraryCards => library::list(directory),
+            Self::ListCitations => library::citations(directory),
             Self::SaveCollectionCard { path, card } => library::save(directory, path, card),
             Self::EditCollectionTags { edit } => library::edit_tags(directory, edit),
             Self::PreviewDatabaseGame { path, number } => library::preview(&path, number),
