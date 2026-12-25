@@ -18,7 +18,13 @@ import {
   type TabKey,
   tabName,
 } from "../board/tabs";
-import type { Component, ImportChoice, PageApp } from "../component";
+import {
+  Answered,
+  type Component,
+  type ImportChoice,
+  type PageApp,
+  Site,
+} from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
 import { StartGame, Today } from "../controls/FilesStart";
@@ -68,15 +74,21 @@ function Settings({
   onAccountChange: () => void;
   onTablebaseFilesChange: () => void;
 }) {
+  const answered = use(Answered);
   const controls = {
     "Board appearance": <BoardSettingsForm />,
     Theme: <ThemeSettings />,
     Sidebar: <SidebarSettings />,
     "Keyboard shortcuts": <KeyboardShortcuts />,
-    "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
-    "Endgame tablebases": (
-      <TablebaseSettings onChange={onTablebaseFilesChange} />
-    ),
+    ...(answered("LocalLibrary") && {
+      "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
+    }),
+    ...(answered("TablebaseFiles") && {
+      "Endgame tablebases": (
+        <TablebaseSettings onChange={onTablebaseFilesChange} />
+      ),
+    }),
+    ...use(Site)?.settings,
     About: (
       <section className={about} aria-label="About">
         <h2>About</h2>
@@ -533,6 +545,7 @@ export function PageArea({
   onActivate,
   documentPath,
 }: Props) {
+  const site = use(Site);
   const side =
     column &&
     (stacked
@@ -634,7 +647,7 @@ export function PageArea({
           onTablebaseFilesChange={() => onTablebaseFilesChange?.()}
         />
       ) : page === "Feedback" ? (
-        <Feedback version={version} />
+        (site?.pages.Feedback ?? <Feedback version={version} />)
       ) : repertoire && shown ? (
         <shown.component.page.view
           app={{
