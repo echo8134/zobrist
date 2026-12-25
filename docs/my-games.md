@@ -44,7 +44,7 @@ The board shows a position from one of your games, and beside it is the move tha
 
 **Show solution** tells you the move. **Open game** opens the whole game at this position.
 
-You find the same exercises on the page **Tactics**, behind the puzzle piece on the left. There you can choose another database. Zobrist takes the player with the most games for you. If that is wrong, choose the name under **Mistakes by**, or choose **Both sides** to use the mistakes of your opponents too.
+You find the same exercises on the page **Tactics**, behind the puzzle piece on the left. There you can choose another database under **Open**. Zobrist takes the player with the most games for you. If that is wrong, click the name in the bar at the top and choose yours, or **Both sides** to use the mistakes of your opponents too.
 
 Zobrist does not remember which mistakes you have solved.
 
@@ -53,9 +53,9 @@ Zobrist does not remember which mistakes you have solved.
 **Tactics** also takes puzzles that you have as a PGN file. To try it, use <a href="/famous-puzzles.pgn" download>famous-puzzles.pgn</a>. It holds five finishes from famous games.
 
 1. [Create a database](databases.md#_1-create-a-database) from the PGN file.
-2. Open **Tactics** and choose it under **Database**.
+2. On the page **Tactics**, click **Open** and choose it.
 3. Play the solution on the board. Zobrist plays the moves of the other side.
 
-A puzzle that you solve at the first try comes back after 1 day, and later after 3, 7, 14, 30 and 90 days. One that you miss stays in the list. To see the others as well, choose **All puzzles** under **Show**.
+A puzzle that you solve at the first try comes back after 1 day, and later after 3, 7, 14, 30 and 90 days. One that you miss stays in the list. To see the others as well, click **Left to solve** in the bar at the top and choose **All puzzles**.
 
 In such a file, each puzzle is a game that starts from a set position and has the solution as its moves. Zobrist shows a comment before the first move as the task.
