@@ -136,6 +136,10 @@
   --board-drawing-blue: #1a469c;
   --board-drawing-yellow: #dd8a00;
   --board-drawing-edge: #ffffffb3;
+  --board-selection: #3f9f8a99;
+  --board-target: #20352c8c;
+  --board-check: #e03c31;
+  --piece-glide-time: 200ms;
   --board-azure-light: #fbfcff;
   --board-azure-dark: #4678b9;
   --board-azure-last: #ffda70bf;

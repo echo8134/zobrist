@@ -1,7 +1,8 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { GamePicture } from "../generated/GamePicture";
-import { Board } from "./Board";
+import { GroundBoard } from "./Board";
+import { OwnBoard } from "./OwnBoard";
 import { PromotionChooser } from "./PromotionChooser";
 import type { Move } from "./tabs";
 
@@ -19,14 +20,16 @@ vi.mock("react", async (original) => {
     hooks.cells[index] = kept;
     return kept;
   }
-  function useEffect(run: () => unknown, dependencies: readonly unknown[]) {
+  function useEffect(run: () => unknown, dependencies?: readonly unknown[]) {
     const kept = cell(() => undefined);
     const last = kept.value as
-      | { dependencies: readonly unknown[]; stop: unknown }
+      | { dependencies: readonly unknown[] | undefined; stop: unknown }
       | undefined;
     if (
       last &&
-      dependencies.every((value, at) => Object.is(value, last.dependencies[at]))
+      dependencies?.every((value, at) =>
+        Object.is(value, last.dependencies?.[at]),
+      )
     )
       return;
     hooks.due.push(() => {
@@ -34,23 +37,31 @@ vi.mock("react", async (original) => {
       kept.value = { dependencies, stop: run() };
     });
   }
+  function useMemo(work: () => unknown, dependencies: readonly unknown[]) {
+    const kept = cell(() => undefined);
+    const last = kept.value as
+      | { dependencies: readonly unknown[]; result: unknown }
+      | undefined;
+    if (
+      last &&
+      dependencies.every((value, at) => Object.is(value, last.dependencies[at]))
+    )
+      return last.result;
+    const result = work();
+    kept.value = { dependencies, result };
+    return result;
+  }
   return {
     ...(await original<typeof import("react")>()),
-    useCallback: (run: unknown, dependencies: readonly unknown[]) => {
-      const kept = cell(() => ({ dependencies, run }));
-      const last = kept.value as { dependencies: unknown[]; run: unknown };
-      if (
-        !dependencies.every((value, at) =>
-          Object.is(value, last.dependencies[at]),
-        )
-      )
-        kept.value = { dependencies, run };
-      return (kept.value as { run: unknown }).run;
-    },
+    useMemo,
+    useCallback: (run: unknown, dependencies: readonly unknown[]) =>
+      useMemo(() => run, dependencies),
     use: () => undefined,
     useRef: (current: unknown) => cell(() => ({ current })).value,
     useState(initial: unknown) {
-      const kept = cell(() => initial);
+      const kept = cell(() =>
+        typeof initial === "function" ? initial() : initial,
+      );
       const set = (next: unknown) => {
         const value = typeof next === "function" ? next(kept.value) : next;
         if (Object.is(value, kept.value)) return;
@@ -67,6 +78,10 @@ vi.mock("react", async (original) => {
 type Part = ReactElement<{
   children?: ReactNode;
   ref?: { current: unknown };
+  onPointerDown?: (event: object) => void;
+  "data-square"?: string;
+  "data-piece"?: string;
+  "data-leaving"?: boolean;
 }>;
 
 const start = {
@@ -143,6 +158,9 @@ class PageElement {
     );
   }
   removeEventListener() {}
+  querySelector() {
+    return null;
+  }
   hear(type: string, event: object) {
     for (const listener of this.listeners.get(type) ?? []) listener(event);
   }
@@ -155,6 +173,9 @@ class PageElement {
 }
 let page: PageElement;
 let ground: PageElement;
+let own: boolean;
+let shown: Part[];
+let redraw: () => Part[];
 
 function parts(node: ReactNode): Part[] {
   if (Array.isArray(node)) return node.flatMap(parts);
@@ -165,11 +186,12 @@ function parts(node: ReactNode): Part[] {
 /** Draws the board with the moves that wait for an answer, and returns what it shows. */
 function show(picture: GamePicture, moves: Move[] = []) {
   const ahead = { moves, drop };
+  redraw = () => show(picture, moves);
   for (let drawings = 0; drawings < 10; drawings++) {
     hooks.changed = false;
     hooks.next = 0;
     const drawn = parts(
-      Board({
+      (own ? OwnBoard : GroundBoard)({
         picture,
         bottomSide: "white",
         focused: true,
@@ -183,6 +205,7 @@ function show(picture: GamePicture, moves: Move[] = []) {
     for (const { props } of drawn) if (props.ref) props.ref.current = ground;
     for (const run of hooks.due.splice(0)) run();
     vi.advanceTimersByTime(500);
+    shown = drawn;
     if (!hooks.changed) return drawn;
   }
   throw new Error("The board never comes to rest.");
@@ -196,6 +219,14 @@ function click(square: string) {
     clientY: (8.5 - Number(square.charAt(1))) * 100,
     preventDefault: nothing,
   };
+  if (own) {
+    const pointer = { ...event, isPrimary: true, pointerId: 1 };
+    for (const { props } of shown) props.onPointerDown?.(pointer);
+    redraw();
+    page.hear("pointerup", { ...pointer, buttons: 0 });
+    redraw();
+    return;
+  }
   ground.all("CG-BOARD")[0]?.hear("mousedown", event);
   page.hear("mousedown", event);
   page.hear("mouseup", { ...event, buttons: 0 });
@@ -207,7 +238,14 @@ function play(from: string, to: string) {
 }
 
 const pieceOn = (square: string) =>
-  ground.all("PIECE").find(({ cgKey }) => cgKey === square)?.className;
+  own
+    ? shown.find(
+        ({ props }) =>
+          props["data-square"] === square &&
+          props["data-piece"] &&
+          !props["data-leaving"],
+      )?.props["data-piece"]
+    : ground.all("PIECE").find(({ cgKey }) => cgKey === square)?.className;
 
 beforeEach(() => {
   hooks.cells.length = 0;
@@ -250,96 +288,107 @@ const move = (
 const e4 = move("e2", "e4");
 const e5 = move("e7", "e5");
 
-test("the board shows the moves without an answer and takes the next one", () => {
-  show(start);
-  play("e2", "e4");
-  show(start, [e4]);
-  play("e7", "e5");
-  show(start, [e4, e5]);
-  play("g1", "f3");
-  expect(onMove.mock.calls).toEqual([[e4], [e5], [move("g1", "f3")]]);
-  expect(pieceOn("e4")).toBe("white pawn");
-  expect(pieceOn("e5")).toBe("black pawn");
-  play("d7", "d5");
-  expect(onMove).toHaveBeenCalledTimes(3);
+describe.each([
+  ["the board from before", false],
+  ["the board that Zobrist draws itself", true],
+])("%s", (_, isOwn) => {
+  beforeEach(() => {
+    own = isOwn;
+  });
 
-  show(afterE4, [e5]);
-  expect(pieceOn("e4")).toBe("white pawn");
-  expect(pieceOn("e5")).toBe("black pawn");
-  play("b1", "c3");
-  expect(onMove).toHaveBeenLastCalledWith(move("b1", "c3"));
-});
+  test("the board shows the moves without an answer and takes the next one", () => {
+    show(start);
+    play("e2", "e4");
+    show(start, [e4]);
+    play("e7", "e5");
+    show(start, [e4, e5]);
+    play("g1", "f3");
+    expect(onMove.mock.calls).toEqual([[e4], [e5], [move("g1", "f3")]]);
+    expect(pieceOn("e4")).toBe("white pawn");
+    expect(pieceOn("e5")).toBe("black pawn");
+    play("d7", "d5");
+    expect(onMove).toHaveBeenCalledTimes(3);
 
-test("moves that are dropped go back on the board", () => {
-  show(start);
-  play("e2", "e4");
-  show(start, [e4, e5]);
-  show(afterE4);
-  expect(pieceOn("e4")).toBe("white pawn");
-  expect(pieceOn("e5")).toBeUndefined();
-  expect(pieceOn("e7")).toBe("black pawn");
-  play("e7", "e6");
-  expect(onMove).toHaveBeenLastCalledWith(move("e7", "e6"));
-});
+    show(afterE4, [e5]);
+    expect(pieceOn("e4")).toBe("white pawn");
+    expect(pieceOn("e5")).toBe("black pawn");
+    play("b1", "c3");
+    expect(onMove).toHaveBeenLastCalledWith(move("b1", "c3"));
+  });
 
-test("a refused move goes back on the board with the moves after it", () => {
-  show(start);
-  play("e2", "e4");
-  show(start, [e4, e5]);
-  show({ ...start });
-  expect(pieceOn("e2")).toBe("white pawn");
-  expect(pieceOn("e4")).toBeUndefined();
-  expect(pieceOn("e7")).toBe("black pawn");
-  play("e2", "e4");
-  expect(onMove.mock.calls).toEqual([[e4], [e4]]);
-});
+  test("moves that are dropped go back on the board", () => {
+    show(start);
+    play("e2", "e4");
+    show(start, [e4, e5]);
+    show(afterE4);
+    expect(pieceOn("e4")).toBe("white pawn");
+    expect(pieceOn("e5")).toBeUndefined();
+    expect(pieceOn("e7")).toBe("black pawn");
+    play("e7", "e6");
+    expect(onMove).toHaveBeenLastCalledWith(move("e7", "e6"));
+  });
 
-test("a piece that a waiting move brought to its square stays chosen when an answer arrives", () => {
-  const knight = move("g1", "f3");
-  show(start, [e4, e5, knight, move("b8", "c6")]);
-  click("f3");
-  show(afterE4, [e5, knight, move("b8", "c6")]);
-  click("g5");
-  expect(onMove.mock.calls).toEqual([[move("f3", "g5")]]);
-});
+  test("a refused move goes back on the board with the moves after it", () => {
+    show(start);
+    play("e2", "e4");
+    show(start, [e4, e5]);
+    show({ ...start });
+    expect(pieceOn("e2")).toBe("white pawn");
+    expect(pieceOn("e4")).toBeUndefined();
+    expect(pieceOn("e7")).toBe("black pawn");
+    play("e2", "e4");
+    expect(onMove.mock.calls).toEqual([[e4], [e4]]);
+  });
 
-test("before the answer a click on another piece of the same side chooses that piece", () => {
-  show(start, [e4]);
-  click("f8");
-  click("e7");
-  click("e5");
-  expect(onMove.mock.calls).toEqual([[e5]]);
-});
+  test("a piece that a waiting move brought to its square stays chosen when an answer arrives", () => {
+    const knight = move("g1", "f3");
+    show(start, [e4, e5, knight, move("b8", "c6")]);
+    click("f3");
+    show(afterE4, [e5, knight, move("b8", "c6")]);
+    click("g5");
+    expect(onMove.mock.calls).toEqual([[move("f3", "g5")]]);
+  });
 
-test("castling before the answer moves the rook too", () => {
-  show(
-    { ...start, turn: "black", fen: "4k3/8/8/8/8/8/8/4K2R" } as GamePicture,
-    [move("e8", "e7"), move("e1", "g1")],
-  );
-  expect(pieceOn("g1")).toBe("white king");
-  expect(pieceOn("f1")).toBe("white rook");
-  expect(pieceOn("h1")).toBeUndefined();
-});
+  test("before the answer a click on another piece of the same side chooses that piece", () => {
+    show(start, [e4]);
+    click("f8");
+    click("e7");
+    click("e5");
+    expect(onMove.mock.calls).toEqual([[e5]]);
+  });
 
-test("a promotion ahead asks for its piece after the answer and then shows it", () => {
-  const promoting = {
-    ...start,
-    fen: "8/P3k3/8/8/8/8/8/4K3",
-    legalMoves: [{ from: "a7", to: "a8", promotion: true }],
-  } as GamePicture;
-  const chooser = (drawn: Part[]) =>
-    drawn.find(({ type }) => type === PromotionChooser)?.props as
-      | Parameters<typeof PromotionChooser>[0]
-      | undefined;
-  const asked = chooser(show(promoting, [move("a7", "a8"), move("e7", "e6")]));
-  expect(asked?.targetSquare).toBe("a8");
-  asked?.onCancel();
-  expect(drop).toHaveBeenCalledOnce();
-  expect(onMove).not.toHaveBeenCalled();
-  asked?.onChoose("queen");
-  expect(onMove.mock.calls).toEqual([[move("a7", "a8", "queen")]]);
-  const chosen = [move("a7", "a8", "queen"), move("e7", "e6")];
-  expect(chooser(show(promoting, chosen))).toBeUndefined();
-  expect(pieceOn("a8")).toBe("white queen");
-  expect(pieceOn("e6")).toBe("black king");
+  test("castling before the answer moves the rook too", () => {
+    show(
+      { ...start, turn: "black", fen: "4k3/8/8/8/8/8/8/4K2R" } as GamePicture,
+      [move("e8", "e7"), move("e1", "g1")],
+    );
+    expect(pieceOn("g1")).toBe("white king");
+    expect(pieceOn("f1")).toBe("white rook");
+    expect(pieceOn("h1")).toBeUndefined();
+  });
+
+  test("a promotion ahead asks for its piece after the answer and then shows it", () => {
+    const promoting = {
+      ...start,
+      fen: "8/P3k3/8/8/8/8/8/4K3",
+      legalMoves: [{ from: "a7", to: "a8", promotion: true }],
+    } as GamePicture;
+    const chooser = (drawn: Part[]) =>
+      drawn.find(({ type }) => type === PromotionChooser)?.props as
+        | Parameters<typeof PromotionChooser>[0]
+        | undefined;
+    const asked = chooser(
+      show(promoting, [move("a7", "a8"), move("e7", "e6")]),
+    );
+    expect(asked?.targetSquare).toBe("a8");
+    asked?.onCancel();
+    expect(drop).toHaveBeenCalledOnce();
+    expect(onMove).not.toHaveBeenCalled();
+    asked?.onChoose("queen");
+    expect(onMove.mock.calls).toEqual([[move("a7", "a8", "queen")]]);
+    const chosen = [move("a7", "a8", "queen"), move("e7", "e6")];
+    expect(chooser(show(promoting, chosen))).toBeUndefined();
+    expect(pieceOn("a8")).toBe("white queen");
+    expect(pieceOn("e6")).toBe("black king");
+  });
 });

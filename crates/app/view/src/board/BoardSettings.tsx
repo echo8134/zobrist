@@ -426,8 +426,9 @@ export function BoardSettingsForm({
                 Try the new board
               </label>
               <p className={note}>
-                So far it draws the previews of games and lines. The board you
-                play on follows. You can switch back at any time.
+                It is not finished: setting up a position still uses the board
+                from before, and drawing with the mouse and coloured hints for
+                moves are missing. You can switch back at any time.
               </p>
             </fieldset>
             <details className={drawingGuide}>

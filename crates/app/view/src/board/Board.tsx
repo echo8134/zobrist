@@ -30,8 +30,8 @@ import type { PositionFields } from "../generated/PositionFields";
 import type { ShapeColor } from "../generated/ShapeColor";
 import type { Side } from "../generated/Side";
 import styles from "./Board.module.css";
+import { OwnBoard, OwnReadOnlyBoard } from "./OwnBoard";
 import { useOwnBoard } from "./ownBoard";
-import { Position } from "./Position";
 import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
 import { SquareMarks } from "./SquareMarks";
@@ -89,7 +89,7 @@ function drawShapes({ squares, arrows }: Shapes): DrawShape[] {
   ];
 }
 
-type ReadOnlyPosition = {
+export type ReadOnlyPosition = {
   fen: string;
   bottomSide: Side;
   lastMove?: MoveSquares | null;
@@ -134,22 +134,10 @@ function ReadOnlyGround({
 }
 
 export function ReadOnlyBoard(position: ReadOnlyPosition) {
-  const { fen, bottomSide, lastMove, framed } = position;
+  if (useOwnBoard()) return <OwnReadOnlyBoard {...position} />;
   return (
-    <div className={framed ? framedBoard : board}>
-      {useOwnBoard() ? (
-        <section className={ground} aria-label="Preview board">
-          <Position
-            fen={fen}
-            bottomSide={bottomSide}
-            lastMove={lastMove ?? null}
-            drawn={framed}
-            framed={framed !== undefined}
-          />
-        </section>
-      ) : (
-        <ReadOnlyGround {...position} />
-      )}
+    <div className={position.framed ? framedBoard : board}>
+      <ReadOnlyGround {...position} />
     </div>
   );
 }
@@ -168,13 +156,13 @@ export function presetFields(preset: "start" | "empty"): PositionFields {
 }
 
 /** The part of a game that the board draws. */
-type BoardPicture = Shapes &
+export type BoardPicture = Shapes &
   Pick<
     GamePicture,
     "revision" | "fen" | "turn" | "inCheck" | "legalMoves" | "lastMove"
   >;
 
-type Props = {
+export type BoardProps = {
   picture: BoardPicture;
   /** Covers the board with another position while the player looks at it. */
   preview?: LineStep | undefined;
@@ -254,7 +242,17 @@ function showAhead(api: Api, moves: readonly Move[], turn: Side) {
   });
 }
 
-export function Board({
+export function Board(props: BoardProps) {
+  const own = useOwnBoard();
+  // Position setup still runs on the board from before.
+  return own && !props.setup ? (
+    <OwnBoard {...props} />
+  ) : (
+    <GroundBoard {...props} />
+  );
+}
+
+export function GroundBoard({
   picture,
   preview,
   marks,
@@ -269,7 +267,7 @@ export function Board({
   onMove,
   onShapes,
   setup,
-}: Props) {
+}: BoardProps) {
   const [menu, setMenu] = useState<{
     point: MenuPoint;
     picture: BoardPicture;
