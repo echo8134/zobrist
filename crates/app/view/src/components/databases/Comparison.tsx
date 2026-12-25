@@ -19,6 +19,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type App, FaceIdentity, type Game } from "../../component";
+import { useBoardEntries } from "../../controls/GameActions";
 import { GamePreview } from "../../controls/GamePreview";
 import { GameLine } from "../../controls/GameRows";
 import { firstPage } from "../../controls/gameQuery";
@@ -875,6 +876,22 @@ export function MatchingGames({
     reveal: boolean;
   }>();
   const [hidden, hide] = useState(true);
+  const [outcome, setOutcome] = useState<{ done?: string; failure?: string }>(
+    {},
+  );
+  const boardEntries = useBoardEntries(async (work) => {
+    setOutcome({});
+    try {
+      setOutcome({ done: await work() });
+    } catch (error) {
+      setOutcome({ failure: errorText(error) });
+    }
+  });
+  useEffect(() => {
+    if (!outcome.done) return;
+    const timer = window.setTimeout(() => setOutcome({}), 1800);
+    return () => window.clearTimeout(timer);
+  }, [outcome]);
   const selected =
     rows.find(
       ({ origins }) =>
@@ -909,6 +926,16 @@ export function MatchingGames({
           : undefined
       }
     >
+      {outcome.done && (
+        <p className={message} role="status">
+          {outcome.done}
+        </p>
+      )}
+      {outcome.failure && (
+        <p className={alert} role="alert">
+          {outcome.failure}
+        </p>
+      )}
       <div className={scroll}>
         <table className={games} aria-label="Matching games">
           <thead>
@@ -976,6 +1003,10 @@ export function MatchingGames({
                     selected: entry === selected,
                     select: () => setPicked({ ...primary, reveal: false }),
                     preview,
+                    boards: boardEntries({
+                      path: primary.path,
+                      number: primary.number,
+                    }),
                   }}
                   open={(background) => openMatch(match, background)}
                 >
