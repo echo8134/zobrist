@@ -74,7 +74,12 @@ test("the app for phones keeps all of its controls and gets none of the web app"
 });
 
 test("a browser shows what the web app can answer for the account", () => {
-  const web = ["SaveGameAs", "SearchCloudPosition", "RestorePgnState"];
+  const web = [
+    "SaveGameAs",
+    "GetFileCollection",
+    "SearchCloudPosition",
+    "RestorePgnState",
+  ];
   const { markup, bar, below } = drawn(
     <Answered value={(type) => web.includes(type)}>
       <Phone inBrowser />
@@ -83,6 +88,15 @@ test("a browser shows what the web app can answer for the account", () => {
   expect(bar).toEqual(["Files", "Save", "Undo", "Redo", "More"]);
   expect(below).toEqual(["Notation", "Cloud"]);
   expect(markup).toContain("sideways");
+});
+
+test("a browser that can save but not list the saved games has no page for them", () => {
+  const { bar } = drawn(
+    <Answered value={(type) => type === "SaveGameAs"}>
+      <Phone inBrowser />
+    </Answered>,
+  );
+  expect(bar).toEqual(["Save", "Undo", "Redo", "More"]);
 });
 
 test("a browser without an account has no way to files or the Cloud", () => {

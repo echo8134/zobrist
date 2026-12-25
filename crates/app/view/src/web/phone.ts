@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 /**
  * A narrow window, or a phone held sideways, which is wide but too low for tiles. So turning a
@@ -7,22 +7,32 @@ import { useSyncExternalStore } from "react";
 export const phoneQuery =
   "(max-width: 760px), (max-height: 500px) and (pointer: coarse)";
 
-function watch(changed: () => void) {
-  const window = matchMedia(phoneQuery);
-  const change = () => {
-    // The other view knows only the games, so a comment that is still a draft goes into its game.
-    document
-      .querySelector<HTMLElement>("[data-comment-tools] button:last-child")
-      ?.click();
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement) focused.blur();
-    changed();
-  };
-  window.addEventListener("change", change);
-  return () => window.removeEventListener("change", change);
-}
+/** The frame tells which game it shows 400 milliseconds after the last change. */
+const settled = 500;
 
-/** Whether the window has room only for the phone view of the app. */
-export function usePhoneView() {
-  return useSyncExternalStore(watch, () => matchMedia(phoneQuery).matches);
+/**
+ * Whether the window has room only for the phone view of the app. The views change once the
+ * window has settled, right after `leave`.
+ */
+export function usePhoneView(leave: () => void) {
+  const [phone, setPhone] = useState(() => matchMedia(phoneQuery).matches);
+  const show = useEffectEvent((next: boolean) => {
+    if (next === phone) return;
+    leave();
+    setPhone(next);
+  });
+  useEffect(() => {
+    const window = matchMedia(phoneQuery);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const change = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => show(window.matches), settled);
+    };
+    window.addEventListener("change", change);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("change", change);
+    };
+  }, []);
+  return phone;
 }

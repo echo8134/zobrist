@@ -9,7 +9,7 @@ import styles from "./AppFrame.module.css";
 import "./phone.css";
 import { answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
-import { hearRefusals, openBoards } from "./boards";
+import { hearRefusals, keeperOfBoards, openBoards } from "./boards";
 import { cloudAccountChanged } from "./cloudAccount";
 import { cloudAnswers } from "./cloudAnswers";
 import { engineAnswers } from "./engineAnswers";
@@ -50,7 +50,7 @@ export default function AppFrame({
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
-  const phone = usePhoneView();
+  const phone = usePhoneView(() => void keeperOfBoards()?.changeView());
   const record = use(RecordActivity);
   useEffect(() => {
     let left = false;
