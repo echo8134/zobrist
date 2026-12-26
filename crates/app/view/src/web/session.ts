@@ -326,7 +326,7 @@ export function boardKeeper(games: Games, shelf: Shelf) {
           if (account === current) {
             // The player went on, so the field still has the text or it was given up.
             current.comments = [];
-            current.order = boards;
+            current.order = boards.map(({ game }) => game);
             current.selected = selected;
             await write();
           }

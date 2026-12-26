@@ -5,6 +5,7 @@ import type { Change, Shown } from "./tabs";
 export function boardSession(
   shown: () => Shown,
   report: (problem: string | undefined) => void,
+  tilesOf: (game: number) => string | undefined = () => undefined,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancel = () => {
@@ -16,9 +17,32 @@ export function boardSession(
     const boards = tabs.flatMap(({ game, sample }) => (sample ? [] : [game]));
     return ask({
       type,
-      boards,
+      boards: boards.map((game) => {
+        const tiles = tilesOf(game);
+        return tiles === undefined ? { game } : { game, tiles };
+      }),
       selected: boards.find((game) => game === shownTab) ?? null,
     });
+  };
+  const checkpointSoon = () => {
+    cancel();
+    const turn = setTimeout(async () => {
+      await finishRequests();
+      if (timer !== turn) return;
+      // Rust saves every open game or none. The end of the tour asks for the next checkpoint.
+      if (shown().tabs.some(({ sample }) => sample)) return;
+      let problem: string | undefined;
+      try {
+        await write("CheckpointBoards");
+      } catch (error) {
+        problem = `Could not save your latest board changes for restart. ${String(error)}`;
+      }
+      if (timer === turn) {
+        timer = undefined;
+        report(problem);
+      }
+    }, 400);
+    timer = turn;
   };
   return {
     changed(before: Shown, change: Change) {
@@ -39,25 +63,9 @@ export function boardSession(
           return;
         }
       }
-      cancel();
-      const turn = setTimeout(async () => {
-        await finishRequests();
-        if (timer !== turn) return;
-        // Rust saves every open game or none. The end of the tour asks for the next checkpoint.
-        if (shown().tabs.some(({ sample }) => sample)) return;
-        let problem: string | undefined;
-        try {
-          await write("CheckpointBoards");
-        } catch (error) {
-          problem = `Could not save your latest board changes for restart. ${String(error)}`;
-        }
-        if (timer === turn) {
-          timer = undefined;
-          report(problem);
-        }
-      }, 400);
-      timer = turn;
+      checkpointSoon();
     },
+    tilesChanged: checkpointSoon,
     async quit(
       secondClose: AbortSignal,
       showWaiting: (message: string | null) => void,

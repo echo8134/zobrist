@@ -189,6 +189,13 @@ type Beside = {
   hasDraft?: (board: object, changedOnly: boolean) => boolean;
   /** Seed a newly opened analysis tile from this visible pane. Other tiles stay independent. */
   copySelection?: (source: object, target: object) => void;
+  /**
+   * What the player chose in this face, as JSON for the next start of the app. It leaves out
+   * what would send a position to a website.
+   */
+  saveSelection?: (face: object) => unknown;
+  /** Takes what `saveSelection` returned before the restart. It starts no task. */
+  restoreSelection?: (face: object, saved: unknown) => void;
   /** Open the multi-collection view for this face, keeping its chosen sources. */
   startComparison?: (target: object) => void;
   /** In a mode, the board page removes the faces. A face that says this is only hidden, so its running task goes on. */

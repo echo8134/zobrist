@@ -4,6 +4,7 @@ use std::{env, fs, io, process};
 use serde_json::{Value, json};
 use tauri::async_runtime::block_on;
 
+use super::BoardTab;
 use crate::ipc::{DesktopRequest, SharedGames};
 
 fn directory(test: &str) -> io::Result<PathBuf> {
@@ -49,11 +50,54 @@ fn quit(
     boards: &[usize],
     selected: Option<usize>,
 ) -> io::Result<Value> {
+    let boards = boards
+        .iter()
+        .map(|game| json!({"game":game}))
+        .collect::<Vec<_>>();
     ask(
         games,
         directory,
         json!({"type":"QuitWithBoards", "boards":boards, "selected":selected}),
     )
+}
+
+#[test]
+fn each_board_comes_back_with_its_own_tiles_after_a_restart() -> io::Result<()> {
+    let directory = directory("tiles")?;
+    let games = SharedGames::default();
+    restore(&games, &directory)?;
+    for _ in 0..3 {
+        ask(&games, &directory, json!({"type":"NewGame"}))?;
+    }
+    let write = |request: &str, first: &str| {
+        ask(
+            &games,
+            &directory,
+            json!({"type":request,"boards":[
+                {"game":2,"tiles":first}, {"game":1}, {"game":3,"tiles":"not a layout"},
+            ],"selected":2}),
+        )
+    };
+    let tiles = |answer: &Value| {
+        let boards = answer["boards"].as_array().unwrap();
+        boards
+            .iter()
+            .map(|board| board.get("tiles").cloned())
+            .collect::<Vec<_>>()
+    };
+
+    for (request, first) in [
+        ("CheckpointBoards", "Board | Engine"),
+        ("CheckpointBoards", "Board | Database"),
+        ("QuitWithBoards", "Board | Notation"),
+    ] {
+        write(request, first)?;
+        assert_eq!(
+            tiles(&restore(&SharedGames::default(), &directory)?),
+            [Some(json!(first)), None, Some(json!("not a layout"))]
+        );
+    }
+    fs::remove_dir_all(directory)
 }
 
 #[test]
@@ -385,7 +429,7 @@ fn checkpoints_publish_only_changed_sessions_and_retry_a_failed_write() -> io::R
     assert_eq!(fs::read(&record)?, original);
 
     let send = |request| ask(&games, &directory, request);
-    let checkpoint = json!({"type":"CheckpointBoards","boards":[1],"selected":1});
+    let checkpoint = json!({"type":"CheckpointBoards","boards":[{"game":1}],"selected":1});
     send(json!({"type":"NewGame"}))?;
     send(json!({"type":"PlayMove","game":1,"from":"e2","to":"e4","promotion":null}))?;
     assert!(ask(&games, &record, checkpoint.clone()).is_err());
@@ -426,11 +470,17 @@ fn an_incomplete_write_keeps_the_previous_session_and_later_changes_win() -> io:
         };
         send(json!({"type":"NewGame"}))?;
         play("e2", "e4")?;
-        send(json!({"type":"CheckpointBoards","boards":[1],"selected":1}))?;
+        send(json!({"type":"CheckpointBoards","boards":[{"game":1}],"selected":1}))?;
         play("e7", "e5")?;
 
         let mut writer = block_on(games.one_save.lock());
-        let older = block_on(games.games.lock()).snapshot(&[1], Some(1))?;
+        let older = block_on(games.games.lock()).snapshot(
+            vec![BoardTab {
+                game: 1,
+                tiles: None,
+            }],
+            Some(1),
+        )?;
         let staged = older.stage(&directory)?;
         // Both close requests can answer before the staged session is published.
         for abandon in [false, true] {
@@ -455,8 +505,9 @@ fn an_incomplete_write_keeps_the_previous_session_and_later_changes_win() -> io:
         assert_eq!(picture["place"], json!([0]));
 
         play("g1", "f3")?;
-        let request =
-            serde_json::from_value(json!({"type":last_request,"boards":[1],"selected":1}))?;
+        let request = serde_json::from_value(
+            json!({"type":last_request,"boards":[{"game":1}],"selected":1}),
+        )?;
         let mut newer_write = pin!(games.answer_session(request, directory.clone()));
         assert!(
             newer_write
@@ -616,7 +667,7 @@ fn a_failed_backup_names_the_original_and_quit_retries_before_replacing_it() -> 
         ask(
             &games,
             &directory,
-            json!({"type":"CheckpointBoards","boards":[1],"selected":1})
+            json!({"type":"CheckpointBoards","boards":[{"game":1}],"selected":1})
         )
         .is_err()
     );

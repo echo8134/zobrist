@@ -48,7 +48,7 @@ vi.mock("../components/list", () => ({
 }));
 vi.mock("../board/BoardPage", () => ({}));
 vi.mock("./PageArea", () => ({ PageArea: () => null }));
-vi.mock("./TileLayer", () => ({ copyTiles: vi.fn() }));
+vi.mock("./TileLayer", () => ({ copyTiles: vi.fn(), saveTiles: vi.fn() }));
 vi.mock("./tiles", () => ({ faces: [] }));
 vi.mock("../ipc", () => ({
   ask: ask.mockResolvedValue({
@@ -369,7 +369,7 @@ test.each([true, false])(
       }
       expect(ask).toHaveBeenLastCalledWith({
         type: "QuitWithBoards",
-        boards: [4, 7],
+        boards: [{ game: 4 }, { game: 7 }],
         selected: 4,
       });
       for (const dispose of cleanup) dispose?.();

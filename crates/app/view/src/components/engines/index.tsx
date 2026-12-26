@@ -1,7 +1,7 @@
 import { Cpu } from "lucide-react";
 import type { Component } from "../../component";
 import { EngineAnalysis } from "./EngineAnalysis";
-import { EnginesPage, EngineTools } from "./EnginesPage";
+import { chosenEngines, EnginesPage, EngineTools } from "./EnginesPage";
 import { LiveAnalysis } from "./LiveAnalysis";
 
 export const engines = {
@@ -19,6 +19,10 @@ export const engines = {
         focused={focused}
       />
     ),
+    saveSelection: (face) => chosenEngines.get(face),
+    restoreSelection: (face, saved) => {
+      if (typeof saved === "string") chosenEngines.set(face, saved);
+    },
     tile: {
       name: "Engine",
       limit: Number.POSITIVE_INFINITY,

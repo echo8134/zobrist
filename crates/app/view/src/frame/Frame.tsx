@@ -65,7 +65,7 @@ import { usePaneChanges } from "./PaneChanges";
 import { placeOf, QuickFeedback } from "./QuickFeedback";
 import { sidebarOpensAtStart } from "./SidebarSettings";
 import { SplitPicker } from "./SplitPicker";
-import { copyTiles, useTiles } from "./TileLayer";
+import { copyTiles, restoreTiles, saveTiles, useTiles } from "./TileLayer";
 import { type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
 import { samplePgn, steps, welcome } from "./tourSteps";
@@ -110,6 +110,16 @@ function newWorkspace(compare: boolean, previous?: Workspace): Workspace {
   return workspace;
 }
 
+function restoredWorkspace(tiles: string | undefined): Workspace {
+  const workspace = { compare: false };
+  const restored =
+    tiles !== undefined &&
+    restoreTiles(workspace, tiles, (tile, selection) =>
+      faceOf(tile)?.restoreSelection?.(tile, selection),
+    );
+  return restored ? workspace : newWorkspace(false);
+}
+
 function BoardWorkspace({
   tab,
   boards,
@@ -120,6 +130,7 @@ function BoardWorkspace({
   onBack,
   afterSave,
   onCompare,
+  onTilesChange,
 }: {
   tab: Tab;
   boards: Boards;
@@ -130,6 +141,7 @@ function BoardWorkspace({
   focused: boolean;
   splitAction: MenuAction;
   onCompare: () => void;
+  onTilesChange: () => void;
 }) {
   const compare = workspace.compare;
   const app = useMemo<App>(
@@ -148,6 +160,7 @@ function BoardWorkspace({
       if (!side) onCompare();
       faceOf(tile)?.startComparison?.(tile);
     },
+    onTilesChange,
   );
   return (
     <BoardIdentity value={workspace}>
@@ -271,8 +284,19 @@ export function Frame() {
   // A save or a close reads changes that React may not have drawn yet.
   const newest = useRef<Shown>({ tabs: [], page: "Home", shownTab: undefined });
   const session = useMemo(
-    () => boardSession(() => newest.current, setCheckpointProblem),
-    [],
+    () =>
+      boardSession(
+        () => newest.current,
+        setCheckpointProblem,
+        (game) => {
+          const board = workspaces.get(game);
+          return (
+            board &&
+            saveTiles(board, (tile) => faceOf(tile)?.saveSelection?.(tile))
+          );
+        },
+      ),
+    [workspaces],
   );
   const change = useCallback(
     (next: Change) => {
@@ -286,8 +310,8 @@ export function Frame() {
       }
       newest.current = apply(before, next);
       if (next.type === "RestoreBoards") {
-        for (const { game } of next.boards)
-          workspaces.set(game, newWorkspace(false));
+        for (const { game, tiles } of next.boards)
+          workspaces.set(game, restoredWorkspace(tiles));
       } else if (next.type === "closeTab") {
         workspaces.delete(next.game);
       } else if (
@@ -1050,6 +1074,7 @@ export function Frame() {
                         boards={boards}
                         splitAction={splitAction}
                         onCompare={() => setIconBarOpen(false)}
+                        onTilesChange={session.tilesChanged}
                       />
                     )
                   );
