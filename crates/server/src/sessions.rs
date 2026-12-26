@@ -41,6 +41,9 @@ struct Session {
 pub(super) struct Sessions {
     client_id: String,
     storage: Storage,
+    /// Held through every change, so that `open` is free while the disk works and every other
+    /// request goes on.
+    writing: Mutex<()>,
     open: Mutex<HashMap<String, Open>>,
 }
 
@@ -62,6 +65,7 @@ impl Sessions {
         let sessions = Self {
             client_id,
             storage,
+            writing: Mutex::default(),
             open: Mutex::default(),
         };
         let mut open = sessions.lock();
@@ -87,6 +91,10 @@ impl Sessions {
         }
         drop(open);
         Ok(sessions)
+    }
+
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Open>> {
@@ -121,9 +129,12 @@ impl Sessions {
         getrandom::fill(&mut bytes).map_err(io::Error::other)?;
         let token = URL_SAFE_NO_PAD.encode(bytes);
         let now = now();
-        let mut sessions = self.lock();
-        sessions.retain(|_, open| self.expires(open) > now.as_secs());
-        let mut own = own(&sessions, account);
+        let _writing = self.writing();
+        let mut own = {
+            let mut sessions = self.lock();
+            sessions.retain(|_, open| self.expires(open) > now.as_secs());
+            own(&sessions, account)
+        };
         let newest = own.last().map_or(0, |session| session.started + 1);
         own.push(Session {
             token_sha256: hash(&token),
@@ -132,6 +143,7 @@ impl Sessions {
         });
         let kept = own.split_off(own.len().saturating_sub(ACCOUNT_LIMIT));
         self.store(account, kept.clone())?;
+        let mut sessions = self.lock();
         for session in own {
             sessions.remove(&session.token_sha256);
         }
@@ -146,14 +158,17 @@ impl Sessions {
     /// back after its owner believed that it had ended.
     pub(super) fn end(&self, token: &str) -> io::Result<()> {
         let token_sha256 = hash(token);
-        let mut sessions = self.lock();
-        let Some(open) = sessions.get(&token_sha256) else {
-            return Ok(());
+        let _writing = self.writing();
+        let (account, mut kept) = {
+            let sessions = self.lock();
+            let Some(open) = sessions.get(&token_sha256) else {
+                return Ok(());
+            };
+            (open.account.clone(), own(&sessions, &open.account))
         };
-        let mut kept = own(&sessions, &open.account);
         kept.retain(|session| session.token_sha256 != token_sha256);
-        self.store(&open.account, kept)?;
-        sessions.remove(&token_sha256);
+        self.store(&account, kept)?;
+        self.lock().remove(&token_sha256);
         Ok(())
     }
 
