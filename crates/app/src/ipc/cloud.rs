@@ -217,6 +217,7 @@ impl CloudAccess {
             .header("Authorization", format!("Bearer {}", self.code))
             .config()
             // A slow line may take long, but it must not fall silent.
+            .timeout_global(None)
             .timeout_connect(Some(REPLY_WAIT))
             .timeout_recv_response(Some(REPLY_WAIT))
             .timeout_per_read(Some(REPLY_WAIT))

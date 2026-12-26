@@ -804,6 +804,38 @@ fn an_unreachable_origin_is_offline() {
 }
 
 #[test]
+fn a_download_goes_on_after_the_time_that_an_answer_may_take() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = BufReader::new(stream.try_clone().unwrap()).lines();
+        while request.next().is_some_and(|line| !line.unwrap().is_empty()) {}
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n")
+            .unwrap();
+        for part in b"slow" {
+            thread::sleep(Duration::from_millis(150));
+            // A client that gave up has closed the connection.
+            if stream.write_all(&[*part]).is_err() {
+                break;
+            }
+        }
+    });
+    let mut access = CloudAccess::preview(&origin, CODE.as_bytes()).unwrap();
+    access.agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_millis(300)))
+        .build()
+        .new_agent();
+    let (status, mut body) = access.download(&["api", "package"]).unwrap();
+    let mut received = String::new();
+    body.read_to_string(&mut received).unwrap();
+    assert_eq!((status, received.as_str()), (200, "slow"));
+    server.join().unwrap();
+}
+
+#[test]
 fn a_search_sends_the_canonical_position_and_lists_moves_and_games() {
     let moves = json!([
         {"san": "e4", "fen": "ignored", "games": 2, "white": 1, "draws": 1, "black": 0},
