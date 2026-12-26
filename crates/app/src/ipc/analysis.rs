@@ -205,6 +205,11 @@ impl BoardAnalysis {
         )
     }
 
+    /// Whether the player plays against an engine here, also after the last move of that game.
+    pub(super) fn has_opponent(&self) -> bool {
+        self.opponent.lock().is_some()
+    }
+
     /// What the engines beside the board have found for this position, for the Assistant.
     pub(super) fn running_lines(
         &self,

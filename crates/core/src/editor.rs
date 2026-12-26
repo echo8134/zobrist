@@ -104,6 +104,17 @@ pub enum PlayError {
     TooDeep,
 }
 
+/// Why [`GameEditor::add_notes`] refused the notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddNotesError {
+    /// They begin at another position than the game.
+    AnotherStart,
+    /// They pass a turn.
+    NullMove,
+    /// They would nest variations too deeply.
+    TooDeep,
+}
+
 /// Why [`GameEditor::insert_game`] refused a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertGameError {
@@ -573,6 +584,29 @@ impl GameEditor {
         next.position.clone_from(&self.current.position);
         self.replace_state(next);
         Ok(origin)
+    }
+
+    /// Adds the moves, variations, comments and symbols of another game as one undoable edit,
+    /// keeping the board at its place. Whatever the game has stays: a comment goes behind the ones
+    /// that are there, and a symbol only to a move or position without one. Returns whether
+    /// anything was new. A refusal leaves the game and history intact.
+    pub fn add_notes(&mut self, notes: &Game) -> Result<bool, AddNotesError> {
+        if notes.start_position() != self.game().start_position() {
+            return Err(AddNotesError::AnotherStart);
+        }
+        let mut next = self.current.clone();
+        next.place = Place::default();
+        next.position = notes.start_position().clone();
+        next.add_line(notes.steps())?;
+        // Without a move there is no node that holds the comments at the start.
+        if let MainLine::Empty { comments } = notes.main_line()
+            && let Ok(at_start) = next.comments_here()
+        {
+            add_comments(at_start, comments);
+        }
+        next.place.clone_from(&self.current.place);
+        next.position.clone_from(&self.current.position);
+        Ok(self.replace_state(next))
     }
 
     /// Names another game in a comment of its own at the current place. Returns whether that is
@@ -1098,6 +1132,28 @@ impl EditorState {
         Ok(())
     }
 
+    /// Adds a line with its variations from the current place on.
+    fn add_line(&mut self, steps: Steps<'_>) -> Result<(), AddNotesError> {
+        for step in steps {
+            let node = step.node();
+            let Move::Legal(chess_move) = node.played() else {
+                return Err(AddNotesError::NullMove);
+            };
+            let before = (self.place.clone(), self.position.clone());
+            self.play(chess_move).map_err(|_| AddNotesError::TooDeep)?;
+            if let Ok(existing) = Self::node_at(&mut self.game, &self.place) {
+                existing.add_notes_of(node);
+            }
+            let after = (self.place.clone(), self.position.clone());
+            for variation in step.variations() {
+                (self.place, self.position) = before.clone();
+                self.add_line(variation)?;
+            }
+            (self.place, self.position) = after;
+        }
+        Ok(())
+    }
+
     /// The comments at the current place.
     fn comments_here(&mut self) -> Result<&mut Vec<String>, AnnotationError> {
         if !self.place.0.is_empty() {
@@ -1248,6 +1304,49 @@ impl EditorState {
             self.position = position;
         }
         Ok(())
+    }
+}
+
+impl Node {
+    /// Adds what an equal move in another game has and this one lacks.
+    fn add_notes_of(&mut self, other: &Self) {
+        for (comments, others) in [
+            (&mut self.comments_before, &other.comments_before),
+            (&mut self.comments_after, &other.comments_after),
+        ] {
+            add_comments(comments, others);
+        }
+        let glyphs = &mut self.annotation_symbols;
+        let judged = glyphs
+            .iter()
+            .any(|&glyph| MoveSymbol::from_glyph(glyph).is_some());
+        let assessed = glyphs
+            .iter()
+            .any(|&glyph| PositionSymbol::from_glyph(glyph).is_some());
+        for &glyph in &other.annotation_symbols {
+            let settled = judged && MoveSymbol::from_glyph(glyph).is_some()
+                || assessed && PositionSymbol::from_glyph(glyph).is_some()
+                || glyphs.contains(&glyph);
+            if settled {
+                continue;
+            }
+            // The judgement of the move comes before all others.
+            let place = if MoveSymbol::from_glyph(glyph).is_some() {
+                0
+            } else {
+                glyphs.len()
+            };
+            glyphs.insert(place, glyph);
+        }
+    }
+}
+
+/// Puts the comments that are new behind the ones that are there.
+fn add_comments(comments: &mut Vec<String>, others: &[String]) {
+    for comment in others {
+        if !comments.contains(comment) {
+            comments.push(comment.clone());
+        }
     }
 }
 
