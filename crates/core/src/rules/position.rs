@@ -138,6 +138,16 @@ impl ChessPosition {
         written.to_string()
     }
 
+    /// The FEN without the two counters.
+    #[must_use]
+    pub fn epd(&self) -> String {
+        let mut fen = self.fen();
+        for _ in 0..2 {
+            fen.truncate(fen.rfind(' ').unwrap_or(fen.len()));
+        }
+        fen
+    }
+
     /// The fields of the FEN for this position. The en passant square stands there after each
     /// double step of a pawn, even if nothing can capture that pawn.
     #[must_use]

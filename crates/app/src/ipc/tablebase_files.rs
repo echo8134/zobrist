@@ -6,11 +6,12 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Position};
+use shakmaty::{CastlingMode, Chess, PositionError, fen::Fen};
 use shakmaty_syzygy::{AmbiguousWdl, Dtz, MaybeRounded, SyzygyError, Tablebase};
 use tauri::Window;
 use ts_rs::TS;
 use zobrist_core::game::Move;
+use zobrist_core::rules::{ChessPosition, Piece};
 use zobrist_online::{TablebaseDistance, TablebaseOutcome};
 
 use super::Response;
@@ -250,7 +251,7 @@ impl Tables {
         })
     }
 
-    fn evaluate(&self, position: &Chess) -> Result<TablebaseAnswer, SyzygyError> {
+    fn evaluate(&self, position: &ChessPosition) -> Result<TablebaseAnswer, SyzygyError> {
         let (outcome, distance) = if position.is_checkmate() {
             (TablebaseOutcome::Loss, None)
         } else if position.is_stalemate() {
@@ -265,7 +266,7 @@ impl Tables {
         let mut moves = Vec::new();
         for legal in position.legal_moves() {
             let mut after = position.clone();
-            after.play_unchecked(legal);
+            after.play(legal);
             let (outcome, distance) = if after.is_checkmate() {
                 (TablebaseOutcome::Win, Some(TablebaseDistance::Mate(1)))
             } else if after.is_stalemate() {
@@ -273,17 +274,17 @@ impl Tables {
             } else {
                 let (reply, dtz) = self.probe(&after)?;
                 let outcome = reply.opposite();
-                let plies = if legal.is_zeroing() {
+                let plies = if legal.piece() == Piece::Pawn || legal.captured().is_some() {
                     1
                 } else {
                     u64::from(dtz.0.unsigned_abs()) + 1
                 };
                 (outcome, zeroing_distance(outcome, plies))
             };
-            let Some(play) = Continuation::from_move(Move::Legal(legal), position.turn()) else {
+            let Some(play) = Continuation::from_move(Move::Legal(legal)) else {
                 continue;
             };
-            let san = shakmaty::san::SanPlus::from_move(position.clone(), legal).to_string();
+            let san = position.notation(legal);
             moves.push((
                 rank(outcome, distance),
                 TablebaseMove::new(san, play, outcome, distance),
@@ -298,8 +299,8 @@ impl Tables {
         })
     }
 
-    fn probe(&self, position: &Chess) -> Result<(TablebaseOutcome, Dtz), SyzygyError> {
-        let dtz: MaybeRounded<Dtz> = self.tablebase.probe_dtz(position)?;
+    fn probe(&self, position: &ChessPosition) -> Result<(TablebaseOutcome, Dtz), SyzygyError> {
+        let dtz: MaybeRounded<Dtz> = self.tablebase.probe_dtz(&for_tables(position)?)?;
         let outcome = match AmbiguousWdl::from_dtz_and_halfmoves(dtz, position.halfmoves()) {
             AmbiguousWdl::Win => TablebaseOutcome::Win,
             AmbiguousWdl::MaybeWin => TablebaseOutcome::WinOrDraw,
@@ -311,6 +312,20 @@ impl Tables {
         };
         Ok((outcome, dtz.ignore_rounding()))
     }
+}
+
+/// The position as the reader of the tables wants it. It only reads positions that can be played.
+fn for_tables(position: &ChessPosition) -> Result<Chess, SyzygyError> {
+    position
+        .fen()
+        .parse::<Fen>()
+        .ok()
+        .and_then(|fen| {
+            fen.into_position(CastlingMode::Chess960)
+                .or_else(PositionError::ignore_impossible_check)
+                .ok()
+        })
+        .ok_or(SyzygyError::TooManyPieces)
 }
 
 fn zeroing_distance(outcome: TablebaseOutcome, plies: u64) -> Option<TablebaseDistance> {
@@ -339,7 +354,7 @@ fn rank(outcome: TablebaseOutcome, distance: Option<TablebaseDistance>) -> (u8, 
 }
 
 /// Answers from the player's files, or `Missing` where they do not cover the position.
-pub(super) fn look_up(directory: &Path, position: &Chess) -> TablebaseAnswer {
+pub(super) fn look_up(directory: &Path, position: &ChessPosition) -> TablebaseAnswer {
     let Ok(Some(folder)) = chosen(directory) else {
         return TablebaseAnswer::Missing;
     };
@@ -362,7 +377,7 @@ mod tests {
     use std::{env, process};
 
     use serde_json::{Value, json};
-    use shakmaty::{CastlingMode, fen::Fen};
+    use zobrist_core::rules::{CastlingRules, WrittenPosition};
 
     use super::*;
 
@@ -379,9 +394,9 @@ mod tests {
 
     fn ask(directory: &Path, fen: &str) -> Value {
         let position = fen
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         serde_json::to_value(look_up(directory, &position)).unwrap()
     }

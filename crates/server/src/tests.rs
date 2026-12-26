@@ -31,10 +31,10 @@ use axum::http::{Request, StatusCode, header};
 use clap::Parser;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use shakmaty::{Chess, Outcome};
 use tempfile::TempDir;
 use tower::ServiceExt;
-use zobrist_core::game::{GameBuilder, Tag};
+use zobrist_core::game::{GameBuilder, Outcome, Tag};
+use zobrist_core::rules::ChessPosition;
 use zobrist_store::DatabaseWriter;
 
 use crate::reports::Reports;
@@ -67,7 +67,7 @@ fn access_code() -> String {
 
 fn library(directory: &Path) -> (String, String) {
     let mut club = DatabaseWriter::create(&directory.join("club.zobrist")).unwrap();
-    let mut other = GameBuilder::new(Vec::new(), Chess::default());
+    let mut other = GameBuilder::new(Vec::new(), ChessPosition::default());
     other.play("d4".parse().unwrap()).unwrap();
     let game = other.finish(Outcome::Unknown);
     club.push(&game).unwrap();
@@ -81,7 +81,7 @@ fn library(directory: &Path) -> (String, String) {
         name: name.into(),
         value: value.into(),
     });
-    let mut line = GameBuilder::new(tags.to_vec(), Chess::default());
+    let mut line = GameBuilder::new(tags.to_vec(), ChessPosition::default());
     for san in ["e4", "e5", "Nf3"] {
         line.play(san.parse().unwrap()).unwrap();
     }
@@ -639,4 +639,103 @@ async fn the_public_origin_protects_the_web_client_and_bearer_api_without_workos
         .body(data())
         .unwrap();
     assert_eq!(preview.api(valid, StatusCode::OK).await["version"], 1);
+}
+
+async fn protections(app: &Router, request: Request<Body>, status: StatusCode, forms: &str) {
+    let google_page = forms == "'self' https:"
+        && matches!(request.uri().path(), "/" | "/index.html")
+        && status == StatusCode::OK;
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), status);
+    let headers = response.headers();
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        format!(
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+             style-src 'self' 'unsafe-inline'; object-src 'none'; \
+             base-uri 'none'; frame-ancestors 'none'; form-action {forms}"
+        )
+    );
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    if google_page {
+        assert_eq!(headers[header::REFERRER_POLICY], "same-origin");
+    } else {
+        assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+    }
+    assert_eq!(headers.get_all(header::REFERRER_POLICY).iter().count(), 1);
+    assert!(!headers.contains_key(header::STRICT_TRANSPORT_SECURITY));
+}
+
+#[tokio::test]
+async fn every_response_restricts_what_the_browser_may_load_and_reveal() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (alice, _) = library(root);
+    let config = root.join("config.json");
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("assets/main-123.js"), "script").unwrap();
+    fs::write(root.join("web.html"), "Zobrist Web").unwrap();
+    let authorized = |request: axum::http::request::Builder| {
+        request
+            .header(header::AUTHORIZATION, format!("Bearer {alice}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let local = router(&config, Some(root)).unwrap();
+    for (uri, status) in [
+        ("/", StatusCode::OK),
+        ("/assets/main-123.js", StatusCode::OK),
+        ("/config.json", StatusCode::NOT_FOUND),
+        ("/auth/session", StatusCode::OK),
+        ("/auth/google", StatusCode::NOT_FOUND),
+        ("/api/me", StatusCode::OK),
+        ("/api/unknown", StatusCode::NOT_FOUND),
+        ("/api/collections/club/games/0", StatusCode::BAD_REQUEST),
+    ] {
+        protections(&local, authorized(Request::get(uri)), status, "'self'").await;
+    }
+    let anonymous = Request::get("/api/me").body(Body::empty()).unwrap();
+    protections(&local, anonymous, StatusCode::UNAUTHORIZED, "'self'").await;
+    for uri in ["/", "/api/me"] {
+        let post = authorized(Request::post(uri));
+        protections(&local, post, StatusCode::METHOD_NOT_ALLOWED, "'self'").await;
+    }
+
+    let options = arguments(
+        &config,
+        &[
+            "--port",
+            "8135",
+            "--public-origin",
+            "https://chess.example",
+            "--web",
+            root.to_str().unwrap(),
+        ],
+    );
+    let public = crate::router(&options, Reports::default(), workos::exchange).unwrap();
+    for (host, status) in [
+        ("chess.example", StatusCode::OK),
+        ("other.example", StatusCode::FORBIDDEN),
+    ] {
+        for uri in ["/", "/api/me"] {
+            let request = authorized(Request::get(uri).header(header::HOST, host));
+            protections(&public, request, status, "'self'").await;
+        }
+    }
+
+    let mut google: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    google["workos"] = json!({"clientId":"client_preview"});
+    fs::write(&config, google.to_string()).unwrap();
+    let google = router(&config, Some(root)).unwrap();
+    for (uri, host, status) in [
+        ("/", "127.0.0.1:8134", StatusCode::OK),
+        ("/index.html", "127.0.0.1:8134", StatusCode::OK),
+        ("/assets/main-123.js", "127.0.0.1:8134", StatusCode::OK),
+        ("/auth/session", "127.0.0.1:8134", StatusCode::OK),
+        ("/auth/session", "other.example", StatusCode::FORBIDDEN),
+    ] {
+        let request = authorized(Request::get(uri).header(header::HOST, host));
+        protections(&google, request, status, "'self' https:").await;
+    }
 }

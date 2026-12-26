@@ -9,6 +9,10 @@ import {
 import { ExerciseBoard, type PageApp } from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
 import { KnownForNow } from "../../controls/KnownForNow";
+import {
+  syncTrainingSoon,
+  useTrainingResults,
+} from "../../controls/trainingResults";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
 import type { PackagePuzzle } from "../../generated/PackagePuzzle";
 import type { Puzzle } from "../../generated/Puzzle";
@@ -66,13 +70,7 @@ export function databasePuzzles(path: string): PuzzleSource {
   };
 }
 
-export function Puzzles({
-  source,
-  start,
-  all,
-  app,
-  active,
-}: {
+type List = {
   source: PuzzleSource;
   /** The number of the first puzzle to look at. */
   start?: number;
@@ -80,7 +78,21 @@ export function Puzzles({
   all: boolean;
   app: PageApp;
   active: boolean;
-}) {
+};
+
+export function Puzzles(list: List) {
+  const { results, hold } = useTrainingResults(list.active);
+  return <PuzzleList key={results} {...list} onAnswer={hold} />;
+}
+
+function PuzzleList({
+  source,
+  start,
+  all,
+  app,
+  active,
+  onAnswer,
+}: List & { onAnswer: () => void }) {
   // The list keeps the results from before this visit.
   const [results, setResults] = useState<ReadonlyMap<number, PuzzleResult>>(
     new Map(),
@@ -118,9 +130,11 @@ export function Puzzles({
           app={app}
           next={next}
           again={again}
-          onResult={(result) =>
-            setResults((earlier) => new Map(earlier).set(shown.number, result))
-          }
+          onAnswer={onAnswer}
+          onResult={(result) => {
+            setResults((earlier) => new Map(earlier).set(shown.number, result));
+            syncTrainingSoon();
+          }}
         >
           {pager}
           <LeftOut games={leftOut} />
@@ -149,6 +163,7 @@ function OnePuzzle({
   app,
   next,
   again,
+  onAnswer,
   onResult,
   children,
 }: {
@@ -160,6 +175,8 @@ function OnePuzzle({
   next: (() => void) | undefined;
   /** Looks for the puzzles that are left, after the last one. */
   again: (() => void) | undefined;
+  /** Hears of every move, also of one that does not decide the puzzle yet. */
+  onAnswer: () => void;
   onResult: (result: PuzzleResult) => void;
   children: React.ReactNode;
 }) {
@@ -181,6 +198,7 @@ function OnePuzzle({
     async (played: ExerciseMove | null) => {
       if (judging.current) return;
       judging.current = true;
+      onAnswer();
       setBusy(true);
       report(undefined);
       try {
@@ -210,7 +228,7 @@ function OnePuzzle({
         setBusy(false);
       }
     },
-    [source, number, found, question, missed, onResult],
+    [source, number, found, question, missed, onAnswer, onResult],
   );
   const onMove = useCallback(
     (move: ExerciseMove) => void answer(move),

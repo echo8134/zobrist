@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::fs;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -20,7 +22,7 @@ async fn web_error_route_preserves_json_method_errors() {
         ),
         Reports {
             web: Some(Arc::new(Sink::default())),
-            server: None,
+            ..Reports::default()
         },
         super::workos::exchange,
     )
@@ -70,6 +72,7 @@ async fn error_reports_contain_only_the_fixed_event_fields() {
     let reports = Reports {
         web: Some(web.clone()),
         server: Some(server.clone()),
+        ..Reports::default()
     };
     preview.app = crate::router(
         &arguments(&path, &["--port", "8134"]),
@@ -143,6 +146,124 @@ async fn error_reports_contain_only_the_fixed_event_fields() {
     check_event(&server[1], "native", "Analysis read failed");
 }
 
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+thread_local! {
+    static ELAPSED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+fn clock() -> Instant {
+    *START + ELAPSED.get()
+}
+
+#[tokio::test]
+async fn each_kind_of_web_report_leaves_once_an_hour_for_all_accounts_together() {
+    let mut preview = Preview::new();
+    let web = Arc::new(Sink::default());
+    preview.app = crate::router(
+        &arguments(
+            &preview.directory.path().join("config.json"),
+            &["--port", "8134"],
+        ),
+        Reports {
+            web: Some(web.clone()),
+            clock,
+            ..Reports::default()
+        },
+        super::workos::exchange,
+    )
+    .unwrap();
+    let report = |code: &str, body: &'static str| {
+        Request::post("/api/errors")
+            .header(header::AUTHORIZATION, format!("Bearer {code}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let accept = async |code: &str, body: &'static str, reports: usize| {
+        preview.api(report(code, body), StatusCode::OK).await;
+        assert_eq!(web.0.lock().unwrap().len(), reports);
+    };
+    for _ in 0..20 {
+        preview
+            .api(report("invalid", r#""script""#), StatusCode::UNAUTHORIZED)
+            .await;
+        preview
+            .api(
+                report(&preview.alice, r#""private""#),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+    }
+    accept(&preview.alice, r#""script""#, 1).await;
+    accept(&preview.bob, r#""script""#, 1).await;
+    accept(&preview.bob, r#""promise""#, 2).await;
+    accept(&preview.alice, r#""promise""#, 2).await;
+    ELAPSED.set(Duration::from_secs(3599));
+    accept(&preview.bob, r#""script""#, 2).await;
+    ELAPSED.set(Duration::from_hours(1));
+    accept(&preview.bob, r#""script""#, 3).await;
+    ELAPSED.set(Duration::from_mins(90));
+    accept(&preview.alice, r#""script""#, 3).await;
+}
+
+#[tokio::test]
+async fn a_repeating_server_error_reports_once_an_hour_and_hides_no_other_kind() {
+    let mut preview = Preview::new();
+    let path = preview.directory.path().join("config.json");
+    let server = Arc::new(Sink::default());
+    let web = Arc::new(Sink::default());
+    preview.app = crate::router(
+        &arguments(&path, &["--port", "8134"]),
+        Reports {
+            server: Some(server.clone()),
+            web: Some(web.clone()),
+            clock,
+        },
+        super::workos::exchange,
+    )
+    .unwrap();
+    let id = preview.create_analysis().await;
+    let version = path
+        .with_added_extension("analyses")
+        .join(hex::encode(Sha256::digest("alice")))
+        .join(id.as_str())
+        .join("1.json");
+    fs::write(version, b"broken test version").unwrap();
+    let uri = format!("/api/analyses/{id}");
+    for _ in 0..3 {
+        preview
+            .get(&uri, &preview.alice, StatusCode::INTERNAL_SERVER_ERROR)
+            .await;
+    }
+    let save = Request::put(&uri)
+        .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            r#"{"title":"Private","pgn":"1. e4 *","version":1}"#,
+        ))
+        .unwrap();
+    preview.api(save, StatusCode::INTERNAL_SERVER_ERROR).await;
+    {
+        let server = server.0.lock().unwrap();
+        assert_eq!(server.len(), 2);
+        check_event(&server[0], "native", "Analysis read failed");
+        check_event(&server[1], "native", "Analysis save failed");
+    }
+    let report = Request::post("/api/errors")
+        .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#""script""#))
+        .unwrap();
+    preview.api(report, StatusCode::OK).await;
+    assert_eq!(web.0.lock().unwrap().len(), 1);
+    ELAPSED.set(Duration::from_hours(1));
+    preview
+        .get(&uri, &preview.alice, StatusCode::INTERNAL_SERVER_ERROR)
+        .await;
+    assert_eq!(server.0.lock().unwrap().len(), 3);
+}
+
 pub(super) fn check_event(body: &str, platform: &str, message: &str) {
     let lines: Vec<Value> = body
         .lines()
@@ -168,7 +289,7 @@ pub(super) fn check_event(body: &str, platform: &str, message: &str) {
         *event,
         json!({
             "event_id":event["event_id"], "timestamp":event["timestamp"],
-            "environment":"local", "platform":platform, "message":message
+            "environment":"live", "platform":platform, "message":message
         })
     );
 }

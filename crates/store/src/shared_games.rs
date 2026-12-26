@@ -9,7 +9,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::{Range, RangeInclusive};
 use std::sync::{Arc, PoisonError, Weak};
 
-use shakmaty::{Chess, EnPassantMode, Position};
+use zobrist_core::rules::ChessPosition;
 
 use crate::codec::{self, Dictionary, PositionRecord};
 use crate::index_file::{Games, IndexPiece};
@@ -89,7 +89,7 @@ impl SharedGames {
     pub(super) fn with_position(
         &self,
         sources: &[Database],
-        target: &Chess,
+        target: &ChessPosition,
         san: Option<&str>,
     ) -> Result<Vec<&[SharedGame]>, OpenError> {
         let mut found = Vec::new();
@@ -195,7 +195,7 @@ impl Database {
     fn games_with_position(
         &self,
         numbers: &[u64],
-        target: &Chess,
+        target: &ChessPosition,
         san: Option<&str>,
     ) -> Result<Vec<u64>, OpenError> {
         let listed = self.index.as_ref().and_then(|index| {
@@ -219,7 +219,7 @@ impl Database {
         &self,
         index: &IndexPiece,
         numbers: &[u64],
-        target: &Chess,
+        target: &ChessPosition,
         san: Option<&str>,
     ) -> Result<Vec<u64>, OpenError> {
         if numbers.is_empty() {
@@ -252,7 +252,7 @@ impl Database {
     fn replay_for_position(
         &self,
         numbers: &[u64],
-        target: &Chess,
+        target: &ChessPosition,
         san: Option<&str>,
     ) -> Result<Vec<u64>, OpenError> {
         self.read_shares(numbers, |games, number| {
@@ -278,8 +278,8 @@ impl PositionRecord {
                 .map(|tag| tag.value.as_str())
         });
         // Independent hashes for each table keep the full games out of memory.
-        let setup = self.start.to_setup(EnPassantMode::Always);
-        let identity = (tags, self.result, self.start.castles().mode(), setup, line);
+        let setup = self.start.written();
+        let identity = (tags, self.result, self.start.castling_rules(), setup, line);
         keys.each_ref().map(|key| key.hash_one(&identity))
     }
 }

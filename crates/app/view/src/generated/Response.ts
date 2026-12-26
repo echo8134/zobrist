@@ -68,7 +68,9 @@ import type { SaveGameAnswer } from "./SaveGameAnswer";
 import type { TablebaseAnswer } from "./TablebaseAnswer";
 import type { TablebaseFiles } from "./TablebaseFiles";
 import type { Training } from "./Training";
+import type { TrainingAccount } from "./TrainingAccount";
 import type { TrainingAnswer } from "./TrainingAnswer";
+import type { TrainingDelay } from "./TrainingDelay";
 import type { VariationAnswer } from "./VariationAnswer";
 import type { ZobristRow } from "./ZobristRow";
 
@@ -323,7 +325,19 @@ snapshot: AnalysisSnapshot, } | { "type": "ZobristAccount",
 /**
  * The row shown on User.
  */
-row: ZobristRow, } | { "type": "LichessAccount", 
+row: ZobristRow, } | { "type": "SyncTraining", 
+/**
+ * Whether this computer got or lost results.
+ */
+changed: boolean, 
+/**
+ * Why the rest has to wait, if it can work later.
+ */
+delay: TrainingDelay | null, } | { "type": "TrainingAccount", 
+/**
+ * Nothing without a sign-in or with a server that keeps no results.
+ */
+training: TrainingAccount | null, } | { "type": "LichessAccount", 
 /**
  * The row shown on User.
  */
@@ -479,11 +493,11 @@ further: number, } | { "type": "OpenGameLink",
 /**
  * The outcome of the fetch.
  */
-answer: OpenGameLinkAnswer, } | { "type": "TakeGameLink", 
+answer: OpenGameLinkAnswer, } | { "type": "OpenSentGame", 
 /**
- * Absent when no link is left.
+ * Absent when no game is left.
  */
-link: string | null, } | { "type": "OpenDatabaseGame", 
+answer: OpenGameLinkAnswer | null, } | { "type": "OpenDatabaseGame", 
 /**
  * Opening a native game never attaches a PGN save target.
  */

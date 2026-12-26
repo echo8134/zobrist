@@ -30,6 +30,7 @@ import { type AnalysisTarget, Answered } from "../../component";
 import collection from "../../controls/CollectionPage.module.css";
 import { DownloadProgress } from "../../controls/DownloadProgress";
 import { Menu, type MenuEntries, type MenuPoint } from "../../controls/Menu";
+import switchStyles from "../../controls/Switch.module.css";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
@@ -91,8 +92,8 @@ const {
   defaultEngine,
   gear,
   confirmRemove,
-  cloudSwitch,
 } = styles;
+const { toggle } = switchStyles;
 
 type Action = Extract<DesktopRequest, { type: "EngineInventory" }>["action"];
 type Entries = Extract<Response, { type: "EngineInventory" }>["entries"];
@@ -1145,7 +1146,7 @@ function CloudEngineRow({
       <input
         type="checkbox"
         role="switch"
-        className={cloudSwitch}
+        className={toggle}
         aria-label={`Use ${name}`}
         title={on ? "Turn off" : "Turn on"}
         checked={on}

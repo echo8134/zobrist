@@ -6,8 +6,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use shakmaty::san::San;
-use shakmaty::{Chess, Position};
+use crate::rules::{ChessPosition, WrittenMove};
 
 /// An opening from the bundled list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,27 +17,27 @@ pub struct Opening {
     pub name: &'static str,
 }
 
-static OPENINGS: LazyLock<HashMap<Chess, Opening>> =
+static OPENINGS: LazyLock<HashMap<ChessPosition, Opening>> =
     LazyLock::new(|| rows().filter_map(read_row).collect());
 
 fn rows() -> impl Iterator<Item = &'static str> {
     include_str!("openings.tsv").lines().skip(1)
 }
 
-fn read_row(row: &'static str) -> Option<(Chess, Opening)> {
+fn read_row(row: &'static str) -> Option<(ChessPosition, Opening)> {
     let (code, row) = row.split_once('\t')?;
     let (name, moves) = row.split_once('\t')?;
-    let mut position = Chess::default();
+    let mut position = ChessPosition::default();
     for word in moves.split(' ').filter(|word| !word.ends_with('.')) {
-        let san: San = word.trim_end_matches(['+', '#']).parse().ok()?;
-        position.play_unchecked(san.to_move(&position).ok()?);
+        let san: WrittenMove = word.trim_end_matches(['+', '#']).parse().ok()?;
+        position.play(san.to_move(&position).ok()?);
     }
     Some((position, Opening { code, name }))
 }
 
 /// The opening that this exact position is known for, whatever moves led to it.
 #[must_use]
-pub fn opening_at(position: &Chess) -> Option<Opening> {
+pub fn opening_at(position: &ChessPosition) -> Option<Opening> {
     OPENINGS.get(position).copied()
 }
 

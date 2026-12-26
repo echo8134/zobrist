@@ -15,7 +15,7 @@ import type { PieceSet } from "../generated/PieceSet";
 import { ask } from "../ipc";
 import board from "./Board.module.css";
 import styles from "./BoardSettings.module.css";
-import { chooseOwnBoard, useOwnBoard } from "./ownBoard";
+import { chooseOwnBoard, useOwnBoard } from "./boardChoice";
 
 const { squares } = board;
 const {
@@ -23,8 +23,10 @@ const {
   settings: panel,
   heading,
   body,
+  stage,
   preview,
   choices,
+  look,
   palettes: paletteRow,
   choice,
   sample,
@@ -210,6 +212,7 @@ export function BoardSettingsForm({
   const repertoireLegend = useId();
   const liveLegend = useId();
   const ownLegend = useId();
+  const guideHeading = useId();
   const own = useOwnBoard();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
@@ -232,89 +235,41 @@ export function BoardSettingsForm({
       </div>
       {appearance && (
         <div className={body} data-board-palette={appearance.boardPalette}>
-          <div
-            className={`${preview} ${squares}`}
-            role="img"
-            aria-label="Board preview"
-          >
-            {diagram.flatMap((row, index) =>
-              row.map((piece, column) => {
-                const file = "abcdefgh"[column];
-                const rank = 8 - index;
-                return (
-                  <span
-                    key={`${file}${rank}`}
-                    data-rank={
-                      appearance.showCoordinates && column === 7
-                        ? rank
-                        : undefined
-                    }
-                    data-file={
-                      appearance.showCoordinates && rank === 1
-                        ? file
-                        : undefined
-                    }
-                  >
-                    {piece && (
-                      <img
-                        alt=""
-                        src={`/pieces/${appearance.pieceSet}/${piece}.svg`}
-                      />
-                    )}
-                  </span>
-                );
-              }),
-            )}
-          </div>
-          <div className={choices}>
-            <fieldset aria-labelledby={coloursLegend}>
-              <legend id={coloursLegend}>Board colours</legend>
-              <div className={paletteRow}>
-                {palettes.map(([boardPalette, name]) => (
-                  <label key={boardPalette} className={choice}>
-                    <input
-                      type="radio"
-                      name={colours}
-                      value={boardPalette}
-                      checked={appearance.boardPalette === boardPalette}
-                      onChange={() => save({ ...appearance, boardPalette })}
-                    />
+          <div className={stage}>
+            <div
+              className={`${preview} ${squares}`}
+              role="img"
+              aria-label="Board preview"
+            >
+              {diagram.flatMap((row, index) =>
+                row.map((piece, column) => {
+                  const file = "abcdefgh"[column];
+                  const rank = 8 - index;
+                  return (
                     <span
-                      className={`${sample} ${squares}`}
-                      data-board-palette={boardPalette}
-                    />
-                    {name}
-                    <Check aria-hidden="true" />
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <fieldset aria-labelledby={piecesLegend}>
-              <legend id={piecesLegend}>Piece set</legend>
-              <div className={pieceRow}>
-                {pieceSets.map(([pieceSet, name]) => (
-                  <label
-                    key={pieceSet}
-                    className={choice}
-                    title={pieceSet === "cburnett" ? "Lichess default" : name}
-                  >
-                    <input
-                      type="radio"
-                      name={pieces}
-                      value={pieceSet}
-                      checked={appearance.pieceSet === pieceSet}
-                      onChange={() => save({ ...appearance, pieceSet })}
-                    />
-                    <span className={pair}>
-                      <img alt="" src={`/pieces/${pieceSet}/wN.svg`} />
-                      <img alt="" src={`/pieces/${pieceSet}/bQ.svg`} />
+                      key={`${file}${rank}`}
+                      data-rank={
+                        appearance.showCoordinates && column === 7
+                          ? rank
+                          : undefined
+                      }
+                      data-file={
+                        appearance.showCoordinates && rank === 1
+                          ? file
+                          : undefined
+                      }
+                    >
+                      {piece && (
+                        <img
+                          alt=""
+                          src={`/pieces/${appearance.pieceSet}/${piece}.svg`}
+                        />
+                      )}
                     </span>
-                    {name}
-                    <Check aria-hidden="true" />
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+                  );
+                }),
+              )}
+            </div>
             <fieldset aria-labelledby={displayLegend}>
               <legend id={displayLegend}>Size and coordinates</legend>
               <div className={sizeRow}>
@@ -358,6 +313,81 @@ export function BoardSettingsForm({
                 />
                 Show coordinates
               </label>
+            </fieldset>
+            <section className={drawingGuide} aria-labelledby={guideHeading}>
+              <h3 id={guideHeading}>Arrows and circles</h3>
+              <p>
+                Drag with the right mouse button to draw an arrow. Hold a key to
+                change its colour.
+              </p>
+              <ul>
+                <li>
+                  <span>Green</span> No key
+                </li>
+                <li>
+                  <span>Red</span> Shift
+                </li>
+                <li>
+                  <span>Blue</span> Alt
+                </li>
+                <li>
+                  <span>Yellow</span> Shift + Alt
+                </li>
+              </ul>
+              <p>
+                Shift + left-click draws a green circle. For other colours, use
+                the keys above and right-click. Repeat to remove a drawing.
+              </p>
+            </section>
+          </div>
+          <div className={choices}>
+            <fieldset className={look} aria-labelledby={coloursLegend}>
+              <legend id={coloursLegend}>Board colours</legend>
+              <div className={paletteRow}>
+                {palettes.map(([boardPalette, name]) => (
+                  <label key={boardPalette} className={choice}>
+                    <input
+                      type="radio"
+                      name={colours}
+                      value={boardPalette}
+                      checked={appearance.boardPalette === boardPalette}
+                      onChange={() => save({ ...appearance, boardPalette })}
+                    />
+                    <span
+                      className={`${sample} ${squares}`}
+                      data-board-palette={boardPalette}
+                    />
+                    {name}
+                    <Check aria-hidden="true" />
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset className={look} aria-labelledby={piecesLegend}>
+              <legend id={piecesLegend}>Piece set</legend>
+              <div className={pieceRow}>
+                {pieceSets.map(([pieceSet, name]) => (
+                  <label
+                    key={pieceSet}
+                    className={choice}
+                    title={pieceSet === "cburnett" ? "Lichess default" : name}
+                  >
+                    <input
+                      type="radio"
+                      name={pieces}
+                      value={pieceSet}
+                      checked={appearance.pieceSet === pieceSet}
+                      onChange={() => save({ ...appearance, pieceSet })}
+                    />
+                    <span className={pair}>
+                      <img alt="" src={`/pieces/${pieceSet}/wN.svg`} />
+                      <img alt="" src={`/pieces/${pieceSet}/bQ.svg`} />
+                    </span>
+                    {name}
+                    <Check aria-hidden="true" />
+                  </label>
+                ))}
+              </div>
             </fieldset>
             {moveHints && answered("RepertoireMoves") && (
               <fieldset aria-labelledby={repertoireLegend}>
@@ -428,35 +458,11 @@ export function BoardSettingsForm({
                 Try the new board
               </label>
               <p className={note}>
-                So far it draws the previews of games and lines. The board you
-                play on follows. You can switch back at any time.
+                It is not finished: setting up a position still uses the board
+                from before, and drawing with the mouse is missing. You can
+                switch back at any time.
               </p>
             </fieldset>
-            <details className={drawingGuide}>
-              <summary>Arrows and circles</summary>
-              <p>
-                Drag with the right mouse button to draw an arrow. Hold a key to
-                change its colour.
-              </p>
-              <ul>
-                <li>
-                  <span>Green</span> No key
-                </li>
-                <li>
-                  <span>Red</span> Shift
-                </li>
-                <li>
-                  <span>Blue</span> Alt
-                </li>
-                <li>
-                  <span>Yellow</span> Shift + Alt
-                </li>
-              </ul>
-              <p>
-                Shift + left-click draws a green circle. For other colours, use
-                the keys above and right-click. Repeat to remove a drawing.
-              </p>
-            </details>
           </div>
         </div>
       )}

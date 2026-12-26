@@ -1,17 +1,155 @@
+.page {
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--user-section-gap);
+  max-width: calc(2 * var(--user-content-width) + 60px);
+  padding: var(--page-content-gap) var(--page-content-inset);
+}
+
+.profile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  padding: 24px;
+}
+
+.portrait {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-color) 7%, transparent);
+  color: var(--version-line-color);
+  font-size: 30px;
+  font-weight: var(--top-bar-name-weight);
+}
+.portrait[data-signed-in="true"] {
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+.portrait svg {
+  width: 50%;
+  height: 50%;
+  stroke-width: var(--entry-icon-stroke);
+}
+
+.profile > .about {
+  align-self: center;
+}
+.about h2 {
+  margin: 0;
+  color: var(--version-line-color);
+  font-size: inherit;
+  font-weight: inherit;
+}
+.about .state {
+  font-size: 21px;
+  font-weight: var(--top-bar-name-weight);
+  line-height: 1.3;
+}
+
+/* A second row of the card, under a line from edge to edge. */
+.profile > .training {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  grid-template-columns: subgrid;
+  align-items: center;
+  row-gap: var(--files-toolbar-gap);
+  margin: 0 -24px -24px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--list-line-color);
+}
+.training > input {
+  justify-self: center;
+}
+.training > .results {
+  grid-column: 2;
+}
+.answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--files-toolbar-gap);
+}
+
+/* Two accounts and this device share one row, so all three cards have the same width. */
+.accounts {
+  --card-gap: 16px;
+  display: grid;
+  grid-template-columns: calc((200% - var(--card-gap)) / 3) minmax(0, 1fr);
+  gap: var(--card-gap);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+}
+.group > div {
+  flex: 1 0 auto;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--card-gap);
+}
+
+.account {
+  display: flex;
+  flex-direction: column;
+}
+.account > * {
+  padding: 0 var(--card-gap);
+}
+.account p {
+  margin: 0;
+}
+.account [role="alert"] {
+  color: var(--refusal-color);
+}
+.account > p {
+  display: flex;
+  align-items: center;
+  gap: var(--user-row-gap);
+  padding-block: var(--card-gap) var(--user-row-gap);
+}
+.account > div {
+  flex: 1 0 auto;
+  padding-bottom: var(--card-gap);
+  overflow-wrap: anywhere;
+}
+
+.account > .foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--files-toolbar-gap);
+  min-height: 52px;
+  box-sizing: border-box;
+  padding-block: var(--files-toolbar-gap);
+  border-top: 1px solid var(--list-line-color);
+  color: var(--version-line-color);
+}
+.foot small {
+  font-size: inherit;
+}
+.foot .connected {
+  color: var(--analysis-accent);
+}
+.connected svg {
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+
 .methods svg {
   flex: none;
   width: var(--user-glyph-size);
   height: var(--user-glyph-size);
   stroke-width: var(--entry-icon-stroke);
-}
-
-.badge {
-  margin-left: var(--user-caption-gap);
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text-color) 8%, transparent);
-  color: var(--version-line-color);
-  font-size: 11px;
 }
 
 .step {
@@ -82,4 +220,52 @@
 }
 .methods .google:disabled {
   opacity: 0.55;
+}
+
+/* Three cards no longer fit beside each other. */
+@container page (width < 860px) {
+  .accounts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--user-section-gap);
+  }
+}
+/* What the player can do moves below the words, as in every row of a card. */
+@container page (width < 520px) {
+  .group > div {
+    grid-auto-flow: row;
+  }
+  .profile {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--user-row-gap);
+    padding: var(--user-detail-gap);
+  }
+  .profile > .training {
+    margin: 0 calc(-1 * var(--user-detail-gap))
+      calc(-1 * var(--user-detail-gap));
+    padding: var(--user-detail-gap);
+  }
+  .portrait {
+    align-self: start;
+    width: 44px;
+    height: 44px;
+    font-size: 20px;
+  }
+}
+/* Below the width of a sign-in button and its insets, the picture gives up its column. */
+@container page (width < 300px) {
+  .profile {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--files-toolbar-gap);
+  }
+  .profile > .training {
+    margin: 0 calc(-1 * var(--files-toolbar-gap))
+      calc(-1 * var(--files-toolbar-gap));
+    padding: var(--files-toolbar-gap);
+  }
+  .training > input {
+    justify-self: start;
+  }
+  .training > .results {
+    grid-column: 1;
+  }
 }

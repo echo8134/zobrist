@@ -3,10 +3,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Position as _};
 use zobrist_core::editor::GameEditor;
 use zobrist_core::game::{Game, Move};
+use zobrist_core::rules::{ChessPosition, Coordinates};
 
 use super::game_analysis::{Verdict, after_first_move, judged, judgement, known};
 use super::{AnalysedGame, Conversation, LineCount, Mistake, Position};
@@ -16,9 +15,9 @@ pub(super) struct GameWalk {
     game: Game,
     moves: Vec<Move>,
     /// The position before each move and the one after the last. A game without moves has none.
-    positions: Vec<Chess>,
+    positions: Vec<ChessPosition>,
     /// A verdict and the engine's line for each position up to now.
-    seen: Vec<(Verdict, Vec<UciMove>)>,
+    seen: Vec<(Verdict, Vec<Coordinates>)>,
 }
 
 impl GameWalk {
@@ -40,17 +39,17 @@ impl GameWalk {
         }
     }
 
-    pub(super) fn start(&self) -> &Chess {
+    pub(super) fn start(&self) -> &ChessPosition {
         self.game.start_position()
     }
 
     /// The next position without a verdict and the moves up to it.
-    pub(super) fn next(&self) -> Option<(&[Move], &Chess)> {
+    pub(super) fn next(&self) -> Option<(&[Move], &ChessPosition)> {
         let ply = self.seen.len();
         Some((self.moves.get(..ply)?, self.positions.get(ply)?))
     }
 
-    pub(super) fn record(&mut self, verdict: Verdict, better: Vec<UciMove>) {
+    pub(super) fn record(&mut self, verdict: Verdict, better: Vec<Coordinates>) {
         self.seen.push((verdict, better));
     }
 
@@ -65,11 +64,11 @@ impl GameWalk {
             };
             let side = position.turn();
             let change = earlier.worth() - later.worth();
-            let loss = side.fold_wb(change, -change).max(0).unsigned_abs();
-            losses[side.fold_wb(0, 1)].push(loss);
+            let loss = side.choose(change, -change).max(0).unsigned_abs();
+            losses[side.choose(0, 1)].push(loss);
             let choice = better
                 .first()
-                .and_then(|coordinates| coordinates.to_move(position).ok());
+                .and_then(|coordinates| coordinates.to_move(position));
             if let Some(choice) = choice
                 && *played != Move::Legal(choice)
                 && let Some(evaluation) = earlier.recorded()

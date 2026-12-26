@@ -107,6 +107,25 @@ describe("optional Zobrist account", () => {
               expect(second).toBeGreaterThanOrEqual((first ?? 0) + 44);
               expect(third).toBeGreaterThanOrEqual((second ?? 0) + 44);
               const page = app.$('main[data-section="User"]:not([hidden])');
+              // Lichess, Chess.com and this device, whose cards lie below the profile.
+              const cards = await page
+                .$$("section > div > div")
+                .map(async (card) => ({
+                  left: await card.getLocation("x"),
+                  top: await card.getLocation("y"),
+                  width: await card.getSize("width"),
+                }));
+              expect(cards).toHaveLength(3);
+              expect(new Set(cards.map(({ top }) => top)).size).toBe(
+                width === 1280 ? 1 : 3,
+              );
+              expect(new Set(cards.map(({ left }) => left)).size).toBe(
+                width === 1280 ? 3 : 1,
+              );
+              const widths = cards.map(({ width }) => width);
+              expect(
+                Math.max(...widths) - Math.min(...widths),
+              ).toBeLessThanOrEqual(1);
               const pageLeft = await page.getLocation("x");
               // Unlike the outer width, this leaves out a scrollbar.
               const room = Number(

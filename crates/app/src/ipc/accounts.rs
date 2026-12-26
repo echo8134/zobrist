@@ -18,6 +18,7 @@ use zobrist_online::{
 };
 use zobrist_store::PendingWrite;
 
+use super::database_collection::training_account::{self, TrainingAccountAction};
 use super::database_collection::{ImportSource, import_database};
 use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
@@ -74,6 +75,14 @@ pub enum AccountRequest {
     ZobristAccount {
         /// The player's action.
         action: ZobristAction,
+    },
+    /// Bring the training results of this computer and of the Zobrist account together. Without a
+    /// sign-in or an answer of the server nothing happens.
+    SyncTraining,
+    /// Inspect or change what the Zobrist account keeps of the training.
+    TrainingAccount {
+        /// The player's action.
+        action: TrainingAccountAction,
     },
     /// Inspect or change the connection.
     LichessAccount {
@@ -295,6 +304,12 @@ impl AccountRequest {
                     drop(window.set_focus());
                 });
                 Ok(Response::ZobristAccount { row })
+            }
+            Self::SyncTraining => {
+                training_account::synchronize(&directory, &window.state::<ZobristAccount>())
+            }
+            Self::TrainingAccount { action } => {
+                training_account::apply(&directory, &window.state::<ZobristAccount>(), action)
             }
             Self::LichessAccount { action } => {
                 let connection = window.state::<AccountConnection>();

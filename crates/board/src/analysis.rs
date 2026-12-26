@@ -1,8 +1,8 @@
 //! What an engine found, as the tile of the engine draws it.
 
 use serde::Serialize;
-use shakmaty::{Chess, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
+use zobrist_core::rules::ChessPosition;
 use zobrist_engine::{Line, Snapshot, Step, ending, play_line};
 
 use crate::MoveSquares;
@@ -48,7 +48,7 @@ pub enum AnalysisState {
 impl AnalysisState {
     /// The lines of an engine that searches this position.
     #[must_use]
-    pub fn searching(snapshot: Snapshot, position: &Chess) -> Self {
+    pub fn searching(snapshot: Snapshot, position: &ChessPosition) -> Self {
         Self::Searching {
             name: snapshot.name,
             depth: snapshot.depth,
@@ -99,14 +99,14 @@ impl LineStep {
     fn new(step: Step) -> Self {
         Self {
             text: step.text,
-            fen: Fen::from_position(&step.position, EnPassantMode::Legal).to_string(),
-            last_move: MoveSquares::from_move(step.chess_move, !step.position.turn()),
+            fen: step.position.fen(),
+            last_move: Some(MoveSquares::from_move(step.chess_move)),
         }
     }
 }
 
 impl AnalysisLine {
-    fn at(line: Line, root: &Chess) -> Option<Self> {
+    fn at(line: Line, root: &ChessPosition) -> Option<Self> {
         let chances = line.chances.map(|chances| chances.for_white(root.turn()));
         Some(Self {
             chances,
@@ -116,7 +116,7 @@ impl AnalysisLine {
 
     /// Plays these UCI moves from `root`. Nothing if one of them is illegal.
     #[must_use]
-    pub fn replay(moves: Vec<String>, evaluation: String, root: &Chess) -> Option<Self> {
+    pub fn replay(moves: Vec<String>, evaluation: String, root: &ChessPosition) -> Option<Self> {
         let steps: Vec<_> = play_line(&moves, root)?
             .into_iter()
             .map(LineStep::new)

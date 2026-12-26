@@ -1,3 +1,4 @@
+import type { ReactNode, Ref } from "react";
 import type { MoveSquares } from "../generated/MoveSquares";
 import type { Side } from "../generated/Side";
 import { Drawings } from "./Drawings";
@@ -5,9 +6,30 @@ import styles from "./Position.module.css";
 import { placeOf, readPlacement } from "./placement";
 import type { Shapes } from "./tabs";
 
-const { field, onSquare, lastMoveMark, ranks, files, outside } = styles;
+const {
+  field,
+  onSquare,
+  lastMoveMark,
+  heldMark,
+  targetMark,
+  captureMark,
+  overMark,
+  checkMark,
+  ranks,
+  files,
+  outside,
+} = styles;
+const markStyles = {
+  last: lastMoveMark,
+  held: heldMark,
+  target: targetMark,
+  capture: captureMark,
+  over: overMark,
+  check: checkMark,
+};
+export type Mark = keyof typeof markStyles;
 
-function at(square: string, bottomSide: Side) {
+export function at(square: string, bottomSide: Side) {
   const { column, row } = placeOf(square, bottomSide);
   return { translate: `${column * 100}% ${row * 100}%` };
 }
@@ -42,6 +64,46 @@ function Coordinates({
   );
 }
 
+/** The empty board with its coordinates. Everything on it is a child. */
+export function Field({
+  bottomSide,
+  framed = false,
+  children,
+  ref,
+}: {
+  bottomSide: Side;
+  /** Puts the coordinates beside the squares, where a frame has room for them. */
+  framed?: boolean;
+  children: ReactNode;
+  ref?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <div className={field} data-chessboard={bottomSide} ref={ref}>
+      {children}
+      <Coordinates bottomSide={bottomSide} onFrame={framed} />
+    </div>
+  );
+}
+
+export function MarkedSquare({
+  mark,
+  square,
+  bottomSide,
+}: {
+  mark: Mark;
+  square: string;
+  bottomSide: Side;
+}) {
+  return (
+    <span
+      className={`${onSquare} ${markStyles[mark]}`}
+      style={at(square, bottomSide)}
+      data-square={square}
+      data-mark={mark}
+    />
+  );
+}
+
 /** Draws a position without taking any input. */
 export function Position({
   fen,
@@ -54,19 +116,17 @@ export function Position({
   bottomSide: Side;
   lastMove: MoveSquares | null;
   drawn?: Shapes | undefined;
-  /** Puts the coordinates beside the squares, where a frame has room for them. */
   framed?: boolean;
 }) {
   return (
-    <div className={field} data-chessboard={bottomSide}>
+    <Field bottomSide={bottomSide} framed={framed}>
       {lastMove &&
         [lastMove.from, lastMove.to].map((square) => (
-          <span
+          <MarkedSquare
             key={square}
-            className={`${onSquare} ${lastMoveMark}`}
-            style={at(square, bottomSide)}
-            data-square={square}
-            data-mark="last"
+            mark="last"
+            square={square}
+            bottomSide={bottomSide}
           />
         ))}
       {[...readPlacement(fen)].map(([square, { color, role }]) => (
@@ -79,7 +139,6 @@ export function Position({
         />
       ))}
       {drawn && <Drawings shapes={drawn} bottomSide={bottomSide} />}
-      <Coordinates bottomSide={bottomSide} onFrame={framed} />
-    </div>
+    </Field>
   );
 }

@@ -4,6 +4,7 @@ use std::{env, fs, io, process};
 use serde_json::{Value, json};
 use tauri::async_runtime::block_on;
 
+use super::BoardTab;
 use crate::ipc::{DesktopRequest, SharedGames};
 
 fn directory(test: &str) -> io::Result<PathBuf> {
@@ -49,11 +50,54 @@ fn quit(
     boards: &[usize],
     selected: Option<usize>,
 ) -> io::Result<Value> {
+    let boards = boards
+        .iter()
+        .map(|game| json!({"game":game}))
+        .collect::<Vec<_>>();
     ask(
         games,
         directory,
         json!({"type":"QuitWithBoards", "boards":boards, "selected":selected}),
     )
+}
+
+#[test]
+fn each_board_comes_back_with_its_own_tiles_after_a_restart() -> io::Result<()> {
+    let directory = directory("tiles")?;
+    let games = SharedGames::default();
+    restore(&games, &directory)?;
+    for _ in 0..3 {
+        ask(&games, &directory, json!({"type":"NewGame"}))?;
+    }
+    let write = |request: &str, first: &str| {
+        ask(
+            &games,
+            &directory,
+            json!({"type":request,"boards":[
+                {"game":2,"tiles":first}, {"game":1}, {"game":3,"tiles":"not a layout"},
+            ],"selected":2}),
+        )
+    };
+    let tiles = |answer: &Value| {
+        let boards = answer["boards"].as_array().unwrap();
+        boards
+            .iter()
+            .map(|board| board.get("tiles").cloned())
+            .collect::<Vec<_>>()
+    };
+
+    for (request, first) in [
+        ("CheckpointBoards", "Board | Engine"),
+        ("CheckpointBoards", "Board | Database"),
+        ("QuitWithBoards", "Board | Notation"),
+    ] {
+        write(request, first)?;
+        assert_eq!(
+            tiles(&restore(&SharedGames::default(), &directory)?),
+            [Some(json!(first)), None, Some(json!("not a layout"))]
+        );
+    }
+    fs::remove_dir_all(directory)
 }
 
 #[test]
@@ -385,7 +429,7 @@ fn checkpoints_publish_only_changed_sessions_and_retry_a_failed_write() -> io::R
     assert_eq!(fs::read(&record)?, original);
 
     let send = |request| ask(&games, &directory, request);
-    let checkpoint = json!({"type":"CheckpointBoards","boards":[1],"selected":1});
+    let checkpoint = json!({"type":"CheckpointBoards","boards":[{"game":1}],"selected":1});
     send(json!({"type":"NewGame"}))?;
     send(json!({"type":"PlayMove","game":1,"from":"e2","to":"e4","promotion":null}))?;
     assert!(ask(&games, &record, checkpoint.clone()).is_err());
@@ -426,11 +470,17 @@ fn an_incomplete_write_keeps_the_previous_session_and_later_changes_win() -> io:
         };
         send(json!({"type":"NewGame"}))?;
         play("e2", "e4")?;
-        send(json!({"type":"CheckpointBoards","boards":[1],"selected":1}))?;
+        send(json!({"type":"CheckpointBoards","boards":[{"game":1}],"selected":1}))?;
         play("e7", "e5")?;
 
         let mut writer = block_on(games.one_save.lock());
-        let older = block_on(games.games.lock()).snapshot(&[1], Some(1))?;
+        let older = block_on(games.games.lock()).snapshot(
+            vec![BoardTab {
+                game: 1,
+                tiles: None,
+            }],
+            Some(1),
+        )?;
         let staged = older.stage(&directory)?;
         // Both close requests can answer before the staged session is published.
         for abandon in [false, true] {
@@ -455,8 +505,9 @@ fn an_incomplete_write_keeps_the_previous_session_and_later_changes_win() -> io:
         assert_eq!(picture["place"], json!([0]));
 
         play("g1", "f3")?;
-        let request =
-            serde_json::from_value(json!({"type":last_request,"boards":[1],"selected":1}))?;
+        let request = serde_json::from_value(
+            json!({"type":last_request,"boards":[{"game":1}],"selected":1}),
+        )?;
         let mut newer_write = pin!(games.answer_session(request, directory.clone()));
         assert!(
             newer_write
@@ -616,7 +667,7 @@ fn a_failed_backup_names_the_original_and_quit_retries_before_replacing_it() -> 
         ask(
             &games,
             &directory,
-            json!({"type":"CheckpointBoards","boards":[1],"selected":1})
+            json!({"type":"CheckpointBoards","boards":[{"game":1}],"selected":1})
         )
         .is_err()
     );
@@ -829,48 +880,75 @@ fn closing_again_abandons_both_the_download_and_the_import() -> io::Result<()> {
 }
 
 #[test]
-fn ten_game_links_wait_at_most() -> io::Result<()> {
-    let directory = directory("many-game-links")?;
+fn ten_sent_games_wait_at_most() -> io::Result<()> {
+    let directory = directory("many-sent-games")?;
     let games = SharedGames::default();
-    for number in 1..=12 {
-        games.receive_link(&format!("zobrist://game?link=game-{number}"));
+    // Each kind is refused with its own reason before anything is requested.
+    let first = "zobrist://game";
+    let later = "zobrist://game?player=no&month=2026-02";
+    for _ in 1..=10 {
+        games.receive_link(first);
     }
-    let take = || ask(&games, &directory, json!({"type":"TakeGameLink"}));
-    for number in 1..=10 {
-        let link = format!("game-{number}");
-        assert_eq!(take()?, json!({"type":"TakeGameLink","link":link}));
+    for _ in 11..=12 {
+        games.receive_link(later);
     }
-    assert_eq!(take()?, json!({"type":"TakeGameLink","link":null}));
-    games.receive_link("zobrist://game?link=later");
-    assert_eq!(take()?, json!({"type":"TakeGameLink","link":"later"}));
+    let refused =
+        |reason: &str| json!({"type":"OpenSentGame","answer":{"type":"Refused","reason":reason}});
+    let open = || ask(&games, &directory, json!({"type":"OpenSentGame"}));
+    for _ in 1..=10 {
+        assert_eq!(open()?, refused("Enter a public Lichess game link."));
+    }
+    assert_eq!(open()?, json!({"type":"OpenSentGame","answer":null}));
+    games.receive_link(later);
+    assert_eq!(open()?, refused("Enter a public Chess.com username."));
     fs::remove_dir_all(directory)
 }
 
 #[test]
-fn hands_out_each_received_game_link_once_and_empties_foreign_addresses() -> io::Result<()> {
-    let directory = directory("game-links")?;
+fn opens_each_sent_game_once_and_says_why_an_address_holds_none() -> io::Result<()> {
+    let directory = directory("sent-games")?;
     let games = SharedGames::default();
-    for address in [
-        "zobrist://game?link=https%3A%2F%2Flichess.org%2FabCD1234",
-        "zobrist://game/?from=extension&link=https://lichess.org/abCD1234/black",
-        "zobrist://game",
-        "zobrist://open?link=https%3A%2F%2Flichess.org%2FabCD1234",
-        "https://game?link=https%3A%2F%2Flichess.org%2FabCD1234",
-        "--profile-id",
-    ] {
+    let lichess = "Enter a public Lichess game link.";
+    // All of these are refused before anything is requested.
+    let refused = [
+        ("zobrist://game", lichess),
+        (
+            "zobrist://game?link=https%3A%2F%2Fexample.invalid%2FabCD1234",
+            lichess,
+        ),
+        (
+            "zobrist://open?link=https%3A%2F%2Flichess.org%2FabCD1234",
+            lichess,
+        ),
+        (
+            "https://game?link=https%3A%2F%2Flichess.org%2FabCD1234",
+            lichess,
+        ),
+        ("--profile-id", lichess),
+        (
+            "zobrist://game?link=https%3A%2F%2Fwww.chess.com%2Fgame%2Flive%2F42&player=no&month=2026-02",
+            "Enter a public Chess.com username.",
+        ),
+        (
+            "zobrist://game?link=https%3A%2F%2Fwww.chess.com%2Fgame%2Flive%2F42&player=RookExample&month=2026-13",
+            "Enter a valid month in YYYY-MM format.",
+        ),
+        (
+            "zobrist://game/?month=2026-02&player=RookExample&link=https://lichess.org/abCD1234",
+            "Enter a public Chess.com game link.",
+        ),
+    ];
+    for (address, _) in refused {
         games.receive_link(address);
     }
-    let take = || ask(&games, &directory, json!({"type":"TakeGameLink"}));
-    for link in [
-        "https://lichess.org/abCD1234",
-        "https://lichess.org/abCD1234/black",
-        "",
-        "",
-        "",
-        "",
-    ] {
-        assert_eq!(take()?, json!({"type":"TakeGameLink","link":link}));
+    let open = || ask(&games, &directory, json!({"type":"OpenSentGame"}));
+    for (address, reason) in refused {
+        assert_eq!(
+            open()?,
+            json!({"type":"OpenSentGame","answer":{"type":"Refused","reason":reason}}),
+            "{address}"
+        );
     }
-    assert_eq!(take()?, json!({"type":"TakeGameLink","link":null}));
+    assert_eq!(open()?, json!({"type":"OpenSentGame","answer":null}));
     fs::remove_dir_all(directory)
 }

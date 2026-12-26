@@ -23,29 +23,20 @@ import {
 import { Menu, type MenuPoint } from "../controls/Menu";
 import type { ExercisePosition } from "../generated/ExercisePosition";
 import type { GamePicture } from "../generated/GamePicture";
-import type { GradedMove } from "../generated/GradedMove";
 import type { LineStep } from "../generated/LineStep";
 import type { MoveSquares } from "../generated/MoveSquares";
 import type { PositionFields } from "../generated/PositionFields";
 import type { ShapeColor } from "../generated/ShapeColor";
 import type { Side } from "../generated/Side";
 import styles from "./Board.module.css";
-import { useOwnBoard } from "./ownBoard";
-import { Position } from "./Position";
+import { useOwnBoard } from "./boardChoice";
+import { OwnBoard, OwnReadOnlyBoard } from "./OwnBoard";
 import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
-import { SquareMarks } from "./SquareMarks";
+import { type MoveMarks, marksOf, SquareMarks } from "./SquareMarks";
 import type { Move, Shapes } from "./tabs";
 
 const { board, framedBoard, ground, linePreview, rated } = styles;
-
-/** What the board knows about the moves of its pieces. */
-export type MoveMarks = {
-  repertoire: MoveSquares[];
-  graded: GradedMove[];
-  /** Shows the grade of a repertoire move too. The player chose that move already. */
-  rateRepertoire: boolean;
-};
 
 function useChessground() {
   const api = useRef<Api>(null);
@@ -89,7 +80,7 @@ function drawShapes({ squares, arrows }: Shapes): DrawShape[] {
   ];
 }
 
-type ReadOnlyPosition = {
+export type ReadOnlyPosition = {
   fen: string;
   bottomSide: Side;
   lastMove?: MoveSquares | null;
@@ -134,22 +125,10 @@ function ReadOnlyGround({
 }
 
 export function ReadOnlyBoard(position: ReadOnlyPosition) {
-  const { fen, bottomSide, lastMove, framed } = position;
+  if (useOwnBoard()) return <OwnReadOnlyBoard {...position} />;
   return (
-    <div className={framed ? framedBoard : board}>
-      {useOwnBoard() ? (
-        <section className={ground} aria-label="Preview board">
-          <Position
-            fen={fen}
-            bottomSide={bottomSide}
-            lastMove={lastMove ?? null}
-            drawn={framed}
-            framed={framed !== undefined}
-          />
-        </section>
-      ) : (
-        <ReadOnlyGround {...position} />
-      )}
+    <div className={position.framed ? framedBoard : board}>
+      <ReadOnlyGround {...position} />
     </div>
   );
 }
@@ -168,13 +147,13 @@ export function presetFields(preset: "start" | "empty"): PositionFields {
 }
 
 /** The part of a game that the board draws. */
-type BoardPicture = Shapes &
+export type BoardPicture = Shapes &
   Pick<
     GamePicture,
     "revision" | "fen" | "turn" | "inCheck" | "legalMoves" | "lastMove"
   >;
 
-type Props = {
+export type BoardProps = {
   picture: BoardPicture;
   /** Covers the board with another position while the player looks at it. */
   preview?: LineStep | undefined;
@@ -254,7 +233,17 @@ function showAhead(api: Api, moves: readonly Move[], turn: Side) {
   });
 }
 
-export function Board({
+export function Board(props: BoardProps) {
+  const own = useOwnBoard();
+  // Position setup still runs on the board from before.
+  return own && !props.setup ? (
+    <OwnBoard {...props} />
+  ) : (
+    <GroundBoard {...props} />
+  );
+}
+
+export function GroundBoard({
   picture,
   preview,
   marks,
@@ -269,7 +258,7 @@ export function Board({
   onMove,
   onShapes,
   setup,
-}: Props) {
+}: BoardProps) {
   const [menu, setMenu] = useState<{
     point: MenuPoint;
     picture: BoardPicture;
@@ -540,25 +529,11 @@ export function Board({
     return () => events.abort();
   }, [ahead, playLegal, onMove, groundApi]);
 
-  const marked = [];
-  const origin = watching ? (held ?? pointed) : undefined;
-  const targets = new Set(
-    picture.legalMoves
-      .filter(({ from }) => from === origin)
-      .map(({ to }) => to),
+  const { marked, everyMoveRated } = marksOf(
+    watching ? { held, pointed } : {},
+    picture.legalMoves,
+    marks,
   );
-  for (const square of targets) {
-    const same = ({ from, to }: MoveSquares) =>
-      from === origin && to === square;
-    const repertoire = !!marks?.repertoire.some(same);
-    const grade =
-      !held || (repertoire && !marks?.rateRepertoire)
-        ? undefined
-        : marks?.graded.find(same)?.grade;
-    if (grade || repertoire) marked.push({ square, grade, repertoire });
-  }
-  const everyMoveRated =
-    marked.some(({ grade }) => grade) && marked.length === targets.size;
 
   return (
     <div className={everyMoveRated ? `${board} ${rated}` : board} inert={inert}>

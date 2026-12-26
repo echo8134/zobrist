@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Color, KnownOutcome, Outcome, Position as _};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{EditableTag, GameEditor, Place};
 use zobrist_core::ending::Ending;
-use zobrist_core::game::{Game, Tag};
+use zobrist_core::game::{Game, Outcome, Tag};
+use zobrist_core::rules::{ChessMove, Color};
 use zobrist_engine::{Candidate, GameAnalyser, set_rating};
 
 use super::BoardAnalysis;
@@ -199,7 +199,7 @@ impl NewEngineGame {
 pub(super) struct OpponentSlot(Mutex<Option<Arc<Opponent>>>);
 
 impl OpponentSlot {
-    fn lock(&self) -> MutexGuard<'_, Option<Arc<Opponent>>> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, Option<Arc<Opponent>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -224,7 +224,7 @@ impl Opponent {
     }
 
     /// Answers nothing if the game ended in the meantime.
-    fn choose_move(&self, editor: &GameEditor) -> io::Result<Option<shakmaty::Move>> {
+    fn choose_move(&self, editor: &GameEditor) -> io::Result<Option<ChessMove>> {
         let mut slot = self.analyser();
         if self.released.load(Ordering::Acquire) {
             return Ok(None);
@@ -270,10 +270,10 @@ impl EngineGameAction {
             Self::TakeBack => return Ok(EngineGameAnswer::take_back(open, &opponent)),
             Self::Resign => {
                 opponent.released.store(true, Ordering::Release);
-                let winner = !opponent.player;
+                let winner = opponent.player.other();
                 let answer = EngineGameAnswer::over(
                     open,
-                    KnownOutcome::Decisive { winner },
+                    winner.choose(Outcome::WhiteWin, Outcome::BlackWin),
                     format!("You resigned. {}", wins(winner)),
                 );
                 drop(open_games);
@@ -318,7 +318,7 @@ impl EngineGameAction {
         if open.position.revision != revision || opponent.released.load(Ordering::Acquire) {
             return Ok(EngineGameAnswer::Unchanged);
         }
-        let from = chosen.from().unwrap_or_else(|| chosen.to());
+        let from = chosen.from();
         open.edit(|editor| editor.play(from, chosen.to(), chosen.promotion()))
             .map_err(|error| io::Error::other(format!("The move does not fit. {error:?}")))?;
         let Some(ending) = open.editor.ending() else {
@@ -338,10 +338,10 @@ impl EngineGameAnswer {
         }
     }
 
-    fn over(open: &mut OpenGame, outcome: KnownOutcome, reason: String) -> Self {
+    fn over(open: &mut OpenGame, outcome: Outcome, reason: String) -> Self {
         // The result belongs to the main line.
         if !open.editor.in_variation() {
-            open.edit(|editor| editor.set_result(Outcome::Known(outcome)));
+            open.edit(|editor| editor.set_result(outcome));
         }
         Self::Over {
             picture: Box::new(open.picture()),
@@ -378,7 +378,7 @@ impl EngineGameAnswer {
 }
 
 fn wins(winner: Color) -> &'static str {
-    winner.fold_wb("White wins.", "Black wins.")
+    winner.choose("White wins.", "Black wins.")
 }
 
 fn told(ending: Ending) -> String {
@@ -405,6 +405,7 @@ mod tests {
 
     use super::super::AnalysisRequest;
     use super::*;
+    use crate::ipc::assistant::write_notes;
     use crate::ipc::{EngineAction, Request, engines::ENGINE_START};
 
     /// Plays the move from the file `move` as soon as there is one, and keeps the commands.
@@ -639,6 +640,29 @@ done
         assert!(!board.engine_runs()?);
         assert_eq!(board.act(&json!({"type":"TakeBack"}))?["type"], "Playing");
         assert!(board.pgn()?.ends_with("\n1. f3 e5 *\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_assistant_writes_into_the_game_only_once_it_is_over() -> io::Result<()> {
+        let board = Board::against_engine("white")?;
+        let write = |notes| write_notes(&board.games, board.game, notes);
+        let refused = "Nothing changed. The player is playing this game against an engine. Notes \
+                       can go into it once it is over.";
+        board.play("f2", "f3")?;
+        board.reply("e7e5")?;
+        for notes in ["1. f3 e5 2. Nh3 *", "1. f3 {Weak} *"] {
+            assert_eq!(write(notes).unwrap_err(), refused);
+        }
+        assert!(board.pgn()?.ends_with("\n1. f3 e5 *\n"));
+        board.play("g2", "g4")?;
+        assert_eq!(board.reply("d8h4")?["type"], "Over");
+        write("1. f3 {Weak} *").unwrap();
+        assert!(
+            board
+                .pgn()?
+                .ends_with("\n1. f3 {Weak} 1... e5 2. g4 Qh4# 0-1\n")
+        );
         Ok(())
     }
 

@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::io;
 
-use shakmaty::{Chess, Color, Position};
 use zobrist_core::game::Move;
 use zobrist_core::openings::opening_at;
+use zobrist_core::rules::{ChessPosition, Color};
 
 use crate::codec::{advance, legal_move};
 use crate::novelty::days;
@@ -120,7 +120,7 @@ fn split_name(name: &'static str) -> OpeningName {
 }
 
 fn record<'a>(games: impl IntoIterator<Item = &'a PlayedGame>, side: Color) -> PlayerRecord {
-    let [win, loss] = side.fold_wb(["1-0", "0-1"], ["0-1", "1-0"]);
+    let [win, loss] = side.choose(["1-0", "0-1"], ["0-1", "1-0"]);
     let mut record = PlayerRecord::default();
     for PlayedGame { row, .. } in games {
         record.games += 1;
@@ -183,11 +183,11 @@ fn most_played(games: &[&PlayedGame], start: &[u16]) -> Vec<u16> {
 }
 
 fn describe(moves: &[u16]) -> io::Result<OpeningLine> {
-    let mut position = Chess::default();
+    let mut position = ChessPosition::default();
     let mut words = Vec::new();
     for played in moves {
         let legal = legal_move(*played, &position)?;
-        if position.turn().is_white() {
+        if position.turn() == Color::White {
             words.push(format!("{}.", position.fullmoves()));
         }
         words.push(notation(legal.map_or(Move::Null, Move::Legal), &position));
@@ -239,7 +239,7 @@ fn prepared_opening(
 fn prepared_side(games: &[PlayedGame], player: &str, side: Color) -> io::Result<PreparedSide> {
     let games = games
         .iter()
-        .filter(|game| side.fold_wb(&game.row.white, &game.row.black) == player);
+        .filter(|game| side.choose(&game.row.white, &game.row.black) == player);
     let games: Vec<_> = games.collect();
     let openings = groups(&games, |game| game.opening().0).into_iter();
     Ok(PreparedSide {

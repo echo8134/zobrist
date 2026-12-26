@@ -15,6 +15,7 @@ import type { AssistantConnection } from "../generated/AssistantConnection";
 import type { AssistantExchange } from "../generated/AssistantExchange";
 import type { AssistantProvider } from "../generated/AssistantProvider";
 import type { AssistantSnapshot } from "../generated/AssistantSnapshot";
+import type { WrittenBoard } from "../generated/WrittenBoard";
 import { ask, errorText } from "../ipc";
 import styles from "./Assistant.module.css";
 
@@ -55,7 +56,7 @@ function nameOf(provider: AssistantProvider) {
 }
 
 function Exchange({ exchange }: { exchange: AssistantExchange }) {
-  const { question, model, lookups, answer, state } = exchange;
+  const { question, model, lookups, wrote, answer, state } = exchange;
   return (
     <li className={exchangeRow}>
       <p className={questionText}>{question}</p>
@@ -66,6 +67,11 @@ function Exchange({ exchange }: { exchange: AssistantExchange }) {
       )}
       {lookups.length > 0 && (
         <p className={note}>Looked up: {lookups.join(", ")}.</p>
+      )}
+      {wrote && (
+        <p className={note}>
+          Wrote into the game on your board. Undo takes it back.
+        </p>
       )}
       {state.type === "Stopped" && <p className={note}>Stopped.</p>}
       {state.type === "Failed" && (
@@ -159,11 +165,14 @@ const arrows: Record<string, [number, number]> = {
 export function Assistant({
   open,
   board,
+  onWritten,
   onClose,
 }: {
   open: boolean;
   /** The game on the board that the player sees. */
   board: { game: number; name: string } | undefined;
+  /** Draws a board that the Assistant has written into. */
+  onWritten: (written: WrittenBoard) => void;
   onClose: () => void;
 }) {
   const [assistant, setAssistant] = useState<AssistantSnapshot>();
@@ -182,19 +191,23 @@ export function Assistant({
   const grip = useRef({ x: 0, y: 0 });
   const id = useId();
 
-  const update = useCallback(async (action: AssistantAction) => {
-    const request = ++latest.current;
-    const answer = await ask({ type: "Assistant", action });
-    // An older answer must not undo what a newer one shows.
-    if (request === latest.current) setAssistant(answer.assistant);
-  }, []);
+  const update = useCallback(
+    async (action: AssistantAction) => {
+      const request = ++latest.current;
+      const { assistant } = await ask({ type: "Assistant", action });
+      // Only one answer brings the written board, whichever that is.
+      if (assistant.written) onWritten(assistant.written);
+      // An older answer must not undo what a newer one shows.
+      if (request === latest.current) setAssistant(assistant);
+    },
+    [onWritten],
+  );
 
   useEffect(() => {
     if (!open) return;
     // The list of models can take long, so what is known shows first.
     void update({ type: "State" })
-      .then(() => ask({ type: "Assistant", action: { type: "LoadModels" } }))
-      .then(() => update({ type: "State" }))
+      .then(() => update({ type: "LoadModels" }))
       .catch((reason: unknown) => setProblem(errorText(reason)));
   }, [open, update]);
 
@@ -441,7 +454,9 @@ export function Assistant({
                   Assistant knows this version of Zobrist and can look up your
                   setup, the games in your databases and files, and the game on
                   your board, unless you leave it out. What it looks up goes to{" "}
-                  {nameOf(chosen.provider)} too. It cannot change anything.
+                  {nameOf(chosen.provider)} too. When you ask for it, it adds
+                  moves and comments to the game on your board. It cannot change
+                  anything else.
                 </p>
               )
             )}

@@ -6,15 +6,17 @@ use std::io;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use zobrist_board::{LichessPuzzle, PuzzleTry, TrainingEntry};
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::game::Game;
 use zobrist_core::puzzle::{FirstMove, Puzzle as PuzzleLine};
 use zobrist_core::recall::{self, Standing};
 
 use super::exercises::{EXERCISES, GAMES};
+use super::training::random_id;
+use super::training_account::{Entry, Results, Saved};
 use super::{database_error, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{
@@ -68,17 +70,20 @@ pub struct Puzzle {
 /// The first try of one visit to a puzzle. It is never changed, so the tries of several devices can
 /// be put together.
 #[derive(Debug, Deserialize, Serialize)]
-struct Try {
+pub(super) struct Try {
     /// Chosen at random.
     id: String,
     /// In seconds since 1970.
     at: u64,
     solved: bool,
+    /// Absent for a puzzle of the player's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lichess: Option<LichessPuzzle>,
 }
 
 /// The tries in their order by puzzle. A puzzle is its position, because it is the same one in every
 /// collection.
-type Results = BTreeMap<String, Vec<Try>>;
+pub(super) type PuzzleResults = BTreeMap<String, Vec<Try>>;
 
 fn name(game: &Game) -> Option<String> {
     let known = |name| {
@@ -92,7 +97,7 @@ fn name(game: &Game) -> Option<String> {
     }
 }
 
-fn read_results(directory: &Path) -> io::Result<Results> {
+fn read_results(directory: &Path) -> io::Result<PuzzleResults> {
     read_list(
         &directory.join(RESULTS),
         "your puzzle results",
@@ -101,17 +106,99 @@ fn read_results(directory: &Path) -> io::Result<Results> {
     )
 }
 
-fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<()> {
-    let mut id = [0; 12];
-    getrandom::fill(&mut id).map_err(io::Error::other)?;
-    let _lock = lock_collection(directory, "puzzle-training.lock")?;
+/// Saves the first try of one visit.
+fn record(directory: &Path, first_try: PuzzleTry) -> io::Result<()> {
+    let id = random_id()?;
+    let _lock = lock_collection(directory, PuzzleResults::LOCK)?;
     let mut results = read_results(directory)?;
-    results.entry(key).or_default().push(Try {
-        id: URL_SAFE_NO_PAD.encode(id),
-        at: now,
-        solved,
-    });
+    let (key, mut one) = Try::of(id, first_try);
+    let tries = results.entry(key).or_default();
+    // Tries are ordered by their seconds, so two quick ones must not share one.
+    while tries.iter().any(|earlier| earlier.at == one.at) {
+        one.at += 1;
+    }
+    tries.push(one);
+    order(tries);
     publish_collection(&directory.join(RESULTS), &results)
+}
+
+/// The same order on each device, also when their clocks differ.
+fn order(tries: &mut [Try]) {
+    tries.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+}
+
+impl Try {
+    fn of(id: String, first_try: PuzzleTry) -> (String, Self) {
+        let PuzzleTry {
+            position,
+            at,
+            solved,
+            lichess,
+            ..
+        } = first_try;
+        let one = Self {
+            id,
+            at,
+            solved,
+            lichess,
+        };
+        (position, one)
+    }
+
+    fn saved(&self, position: &str) -> PuzzleTry {
+        PuzzleTry::new(
+            position.to_owned(),
+            self.at,
+            self.solved,
+            self.lichess.clone(),
+        )
+    }
+}
+
+/// What these tries came to, which can be of several devices.
+fn standing<'a>(tries: impl IntoIterator<Item = &'a Try>) -> Option<Standing> {
+    Standing::after(tries.into_iter().map(|one| recall::Try {
+        id: &one.id,
+        at: one.at,
+        solved: one.solved,
+    }))
+}
+
+impl Results for PuzzleResults {
+    const FILE: &str = RESULTS;
+    const LOCK: &str = "puzzle-training.lock";
+
+    fn read(directory: &Path) -> io::Result<Self> {
+        read_results(directory)
+    }
+
+    fn name(&mut self, _now: u64) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn list(&self) -> Vec<Entry> {
+        self.iter()
+            .flat_map(|(position, tries)| {
+                tries
+                    .iter()
+                    .map(|one| Entry::new(&one.id, one.saved(position)))
+            })
+            .collect()
+    }
+
+    fn take(&mut self, id: &str, saved: &Saved, _now: u64) -> io::Result<bool> {
+        let Saved::Shared(TrainingEntry::Puzzle(first_try)) = saved else {
+            return Ok(false);
+        };
+        let (key, one) = Try::of(id.to_owned(), first_try.clone());
+        let tries = self.entry(key).or_default();
+        if tries.iter().any(|earlier| earlier.id == id) {
+            return Ok(false);
+        }
+        tries.push(one);
+        order(tries);
+        Ok(true)
+    }
 }
 
 impl PuzzleQuery {
@@ -126,12 +213,7 @@ impl PuzzleQuery {
         for game in database.games_starting_at(from).map_err(database_error)? {
             let game = game.map_err(database_error)?;
             if let Some(puzzle) = PuzzleLine::of(&game, FirstMove::Player) {
-                let tries = results.get(&puzzle.key()).into_iter().flatten();
-                let standing = Standing::after(tries.map(|Try { id, at, solved }| recall::Try {
-                    id,
-                    at: *at,
-                    solved: *solved,
-                }));
+                let standing = standing(results.get(&puzzle.key()).into_iter().flatten());
                 let back = standing
                     .and_then(|standing| standing.known_until)
                     .filter(|back| !all && *back > now);
@@ -187,7 +269,7 @@ impl PuzzleQuestion {
         if let Some(solved) = answer.result(played.is_none())
             && !missed
         {
-            record(directory, puzzle.key(), solved, now)?;
+            record(directory, PuzzleTry::new(puzzle.key(), now, solved, None))?;
         }
         Ok(Response::AnswerPuzzle { answer })
     }
@@ -491,10 +573,10 @@ mod tests {
         assert_eq!(club.left(false, NOON + 2)?, missed);
         // So does a look at the solution.
         club.mate("a1", "a8", false, NOON + 3)?;
-        let gives_up: PuzzleQuestion = serde_json::from_value(json!({
+        let solution: PuzzleQuestion = serde_json::from_value(json!({
             "path":club.path(),"number":3,"found":[],"played":null,"missed":false
         }))?;
-        gives_up.answer(club.0.path(), NOON + 4)?;
+        solution.answer(club.0.path(), NOON + 4)?;
         assert_eq!(club.left(false, NOON + 4)?, missed);
         Ok(())
     }
@@ -520,6 +602,32 @@ mod tests {
         fs::copy(club.path(), &copy)?;
         let list = club.ask(json!({"type":"ListPuzzles","path":copy,"from":1,"all":true}))?;
         assert_eq!(list["puzzles"][1]["last"], "Solved");
+        Ok(())
+    }
+
+    #[test]
+    fn a_try_goes_before_a_later_one_of_a_computer_with_a_fast_clock() -> io::Result<()> {
+        let club = Club::new(PAIR)?;
+        club.mate("a1", "a8", false, NOON + 60)?;
+        club.mate("g1", "f1", false, NOON)?;
+        let saved: Value = serde_json::from_slice(&fs::read(club.0.path().join(RESULTS))?)?;
+        let tries = &saved["6k1/5ppp/8/8/8/8/5PPP/RR4K1 w - -"];
+        assert_eq!(
+            json!([tries[0]["at"], tries[1]["at"]]),
+            json!([NOON, NOON + 60])
+        );
+        assert_eq!(club.left(true, NOON + 61)?[0][1], json!([3, "Solved"]));
+        Ok(())
+    }
+
+    #[test]
+    fn two_tries_in_one_second_keep_their_order() -> io::Result<()> {
+        for _ in 0..8 {
+            let club = Club::new(PAIR)?;
+            club.mate("g1", "f1", false, NOON)?;
+            club.mate("a1", "a8", false, NOON)?;
+            assert_eq!(club.left(true, NOON)?[0][1], json!([3, "Solved"]));
+        }
         Ok(())
     }
 

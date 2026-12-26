@@ -39,7 +39,7 @@ impl Preview {
         let config = self.directory.path().join("config.json");
         let reports = Reports {
             web: Some(Arc::new(Sink::default())),
-            server: None,
+            ..Reports::default()
         };
         self.app = crate::router(
             &arguments(&config, &["--port", "8134"]),

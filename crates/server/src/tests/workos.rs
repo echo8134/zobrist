@@ -57,6 +57,7 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
             response["authentication_method"] = json!("MagicAuth");
             response["user"]["first_name"] = json!(null);
         }
+        "Long" => response["user"]["first_name"] = json!("é".repeat(100_000)),
         "Unverified" => {
             response["authentication_method"] = json!("Password");
             response["user"]["email_verified"] = json!(false);
@@ -109,6 +110,12 @@ fn cookie(response: &Response, secure: bool) -> String {
     assert!(value.contains("Path=/"));
     assert!(!value.contains("Domain="));
     assert_eq!(value.split("; ").any(|part| part == "Secure"), secure);
+    let name = if secure {
+        "__Host-zobrist_session"
+    } else {
+        "zobrist_session"
+    };
+    assert_eq!(value.split_once('=').unwrap().0, name);
     value.split_once(';').unwrap().0.to_owned()
 }
 
@@ -674,7 +681,7 @@ async fn https_sign_in_and_sign_out_use_the_configured_origin_only() {
         response.headers()[header::LOCATION],
         "https://api.workos.com/user_management/sessions/logout?session_id=session_Example&return_to=https%3A%2F%2Fchess.example%3A8443%2F"
     );
-    assert_eq!(cookie(&response, true), "zobrist_session=");
+    assert_eq!(cookie(&response, true), "__Host-zobrist_session=");
     assert!(
         response.headers()[header::SET_COOKIE]
             .to_str()
@@ -682,6 +689,117 @@ async fn https_sign_in_and_sign_out_use_the_configured_origin_only() {
             .contains("Max-Age=0")
     );
     preview.api(profile(), StatusCode::UNAUTHORIZED).await;
+}
+
+#[tokio::test]
+async fn session_cookies_are_named_for_their_origin() {
+    let mut preview = Preview::google(json!({"clientId":"client_preview"}));
+    let local = preview.login("One").await;
+    let prefixed = Browser {
+        cookie: format!("__Host-{}", local.cookie),
+        nonce: local.nonce.clone(),
+    };
+    preview
+        .api(prefixed.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    preview.api(local.get("/api/me"), StatusCode::OK).await;
+
+    let options = arguments(
+        &preview.directory.path().join("config.json"),
+        &[
+            "--bind",
+            "0.0.0.0",
+            "--port",
+            "8135",
+            "--public-origin",
+            "https://chess.example:8443/",
+        ],
+    );
+    preview.app = crate::router(&options, Reports::default(), exchange).unwrap();
+    let response = preview
+        .auth(
+            proxied(form("/auth/google", "", PUBLIC_ORIGIN, String::new())),
+            StatusCode::SEE_OTHER,
+        )
+        .await;
+    let attributes = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(attributes.starts_with("__Host-zobrist_session="));
+    assert!(attributes.ends_with("; Path=/; HttpOnly; SameSite=Lax; Max-Age=600; Secure"));
+    let attempt = Attempt::from_redirect(
+        &response,
+        "GoogleOAuth",
+        "https://chess.example:8443/auth/callback",
+        true,
+    );
+    let mut unprefixed = attempt.callback("One");
+    unprefixed.headers_mut().insert(
+        header::COOKIE,
+        attempt.cookie.replacen("__Host-", "", 1).parse().unwrap(),
+    );
+    preview.reject(proxied(unprefixed), "/?login=failed").await;
+    let response = preview
+        .auth(proxied(attempt.callback("One")), StatusCode::SEE_OTHER)
+        .await;
+    assert_eq!(response.headers()[header::LOCATION], "/");
+    let session = cookie(&response, true);
+    let metadata = |cookie: String| {
+        let preview = &preview;
+        async move {
+            let response = preview
+                .auth(proxied(get("/auth/session", &cookie)), StatusCode::OK)
+                .await;
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            serde_json::from_slice::<Value>(&body).unwrap()
+        }
+    };
+    let nonce = metadata(session.clone()).await["nonce"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let unprefixed = Browser {
+        cookie: session.replacen("__Host-", "", 1),
+        nonce: nonce.clone(),
+    };
+    assert_eq!(
+        metadata(unprefixed.cookie.clone()).await,
+        json!({"google":true,"nonce":null,"expiresAt":null})
+    );
+    preview
+        .api(proxied(unprefixed.get("/api/me")), StatusCode::UNAUTHORIZED)
+        .await;
+    let browser = Browser {
+        cookie: session,
+        nonce,
+    };
+    preview
+        .api(proxied(browser.get("/api/me")), StatusCode::OK)
+        .await;
+}
+
+#[tokio::test]
+async fn two_sign_ins_of_one_account_stay_independent() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let desk = preview.login("One").await;
+    let phone = preview.login("One").await;
+    assert_ne!(desk.cookie, phone.cookie);
+    assert_ne!(desk.nonce, phone.nonce);
+    let saved = preview.api(desk.save("English"), StatusCode::OK).await;
+    let path = format!("/api/analyses/{}/versions/1", saved["id"].as_str().unwrap());
+    assert_eq!(preview.api(phone.get(&path), StatusCode::OK).await, saved);
+    let crossed = Browser {
+        cookie: desk.cookie.clone(),
+        nonce: phone.nonce.clone(),
+    };
+    preview
+        .api(crossed.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    preview.reject(crossed.logout(), "/?login=failed").await;
+    preview.auth(desk.logout(), StatusCode::SEE_OTHER).await;
+    preview
+        .api(desk.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    assert_eq!(preview.metadata(&phone.cookie).await["nonce"], phone.nonce);
+    assert_eq!(preview.api(phone.get(&path), StatusCode::OK).await, saved);
 }
 
 #[tokio::test]
@@ -706,6 +824,36 @@ async fn a_fifth_sign_in_replaces_only_the_oldest_session_of_the_same_account() 
     for browser in browsers[1..].iter().chain([&fifth, &other]) {
         preview.api(browser.get("/api/me"), StatusCode::OK).await;
     }
+}
+
+#[tokio::test]
+async fn any_number_of_approved_accounts_leaves_room_for_the_next_one() {
+    let mut preview = Preview::google(json!({"clientId":"client_preview"}));
+    let path = preview.directory.path().join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["signUp"] = json!("open");
+    config["storage"] = json!({"totalBytes":0,"accountBytes":0});
+    fs::write(&path, config.to_string()).unwrap();
+    preview.app = router(&path, None).unwrap();
+    let mut browsers = Vec::new();
+    for member in 0..33 {
+        for _ in 0..4 {
+            browsers.push(preview.login(&format!("Member{member}")).await);
+        }
+    }
+    browsers.push(preview.login("One").await);
+    for browser in &browsers {
+        let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+        assert_eq!(profile["state"], "active");
+    }
+}
+
+#[tokio::test]
+async fn a_long_name_is_cut_to_200_characters() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let browser = preview.login("Long").await;
+    let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(profile["name"], "é".repeat(200));
 }
 
 #[tokio::test]

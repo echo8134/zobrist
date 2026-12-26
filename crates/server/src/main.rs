@@ -111,6 +111,7 @@ fn router(
     let origin = arguments.public_origin.clone().unwrap_or(Origin::Local);
     let accounts = Arc::new(Accounts::load(&arguments.config, origin)?);
     let storage = accounts.storage.clone();
+    let google = accounts.workos.is_some();
     let auth = workos::routes(accounts.workos.clone(), arguments.port, exchange)?;
     let mail = Mail::open(
         storage.shared_file("email.json"),
@@ -189,7 +190,48 @@ fn router(
     if let Some(origin) = &arguments.public_origin {
         app = origin.protect(app);
     }
-    Ok(app)
+    Ok(with_headers(app, google))
+}
+
+/// The headers of every answer.
+fn with_headers(app: Router, google: bool) -> Router {
+    // The board positions its pieces and arrows with inline styles, and the engine is WebAssembly.
+    // Sign-in and sign-out forms redirect through WorkOS and Google, and some browsers apply
+    // form-action to every redirect of a submitted form.
+    let policy = HeaderValue::from_static(if google {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; object-src 'none'; \
+         base-uri 'none'; frame-ancestors 'none'; form-action 'self' https:"
+    } else {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; object-src 'none'; \
+         base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    });
+    // The outermost layer, so rejections and unknown paths carry the headers too. The server
+    // speaks plain HTTP, so Strict-Transport-Security belongs to the TLS proxy.
+    app.layer(middleware::map_response(move |mut response: Response| {
+        let policy = policy.clone();
+        async move {
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            // A no-referrer document sends Origin: null on the Google and sign-out form posts.
+            let policy = if google
+                && headers
+                    .get(header::CONTENT_TYPE)
+                    .is_some_and(|value| value.as_bytes().starts_with(b"text/html"))
+            {
+                "same-origin"
+            } else {
+                "no-referrer"
+            };
+            headers.insert(header::REFERRER_POLICY, HeaderValue::from_static(policy));
+            response
+        }
+    }))
 }
 
 /// The answer of `/me`.

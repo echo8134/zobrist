@@ -10,8 +10,8 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use shakmaty::{Chess, Position, san::San};
 use zobrist_core::game::Game;
+use zobrist_core::rules::{ChessPosition, WrittenMove};
 use zobrist_store::{
     Database, GameColumn, GameList, GameQuery, OpenError, PgnGameRow, PositionMatches,
 };
@@ -129,13 +129,13 @@ impl Measurements {
     }
 
     fn positions(&mut self, database: &Database) -> Result<()> {
-        let mut early = Chess::new();
-        early.play_unchecked("e4".parse::<San>()?.to_move(&early)?);
-        let mut rare = Chess::new();
+        let mut early = ChessPosition::default();
+        early.play("e4".parse::<WrittenMove>()?.to_move(&early)?);
+        let mut rare = ChessPosition::default();
         for move_text in ["a3", "h6", "a4", "h5", "a5", "h4", "a6", "h3"] {
-            rare.play_unchecked(move_text.parse::<San>()?.to_move(&rare)?);
+            rare.play(move_text.parse::<WrittenMove>()?.to_move(&rare)?);
         }
-        let start = Chess::new();
+        let start = ChessPosition::default();
         let mut previous = None;
         for (operation, target) in [
             ("position_start_cold", &start),

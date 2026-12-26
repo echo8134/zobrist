@@ -321,12 +321,12 @@ export function boardKeeper(games: Games, shelf: Shelf) {
           };
         },
         // Links to games open the desktop app. A game sent to the website is in its address.
-        TakeGameLink: ({ type }) => ({ type, link: null }),
+        OpenSentGame: ({ type }) => ({ type, answer: null }),
         CheckpointBoards: async ({ type, boards, selected }) => {
           if (account === current) {
             // The player went on, so the field still has the text or it was given up.
             current.comments = [];
-            current.order = boards;
+            current.order = boards.map(({ game }) => game);
             current.selected = selected;
             await write();
           }

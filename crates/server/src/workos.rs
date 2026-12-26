@@ -24,14 +24,17 @@ use crate::https_agent;
 use crate::origin::{Origin, single};
 use crate::storage::{SignUpMethod, SignedUp, Storage};
 
-const COOKIE: &str = "zobrist_session";
+const LOCAL_COOKIE: &str = "zobrist_session";
+// Browsers accept this prefix only on a Secure cookie for Path=/ without a Domain.
+const HOST_COOKIE: &str = "__Host-zobrist_session";
 pub(super) const NONCE: &str = "x-zobrist-session";
 
 const ATTEMPT_SECONDS: u64 = 600;
 const RECENT_SECONDS: u64 = 600;
 const USED_ATTEMPT_LIMIT: usize = 1024;
-const ACTIVE_SESSION_LIMIT: usize = 128;
 const ACCOUNT_SESSION_LIMIT: usize = 4;
+// Every account keeps its name in memory, and WorkOS states no limit.
+const NAME_CHARS: usize = 200;
 
 pub(super) struct WorkOs {
     client_id: String,
@@ -71,27 +74,6 @@ impl Method {
                 Self::Google => method == "GoogleOAuth",
                 Self::Email => matches!(method, "Password" | "MagicAuth" | "GoogleOAuth"),
             }
-    }
-}
-
-impl Browsers {
-    fn count(&self, matches: impl Fn(&Session) -> bool) -> usize {
-        self.sessions
-            .values()
-            .filter(|session| matches(session))
-            .count()
-    }
-
-    fn end_oldest(&mut self, matches: impl Fn(&Session) -> bool) {
-        let oldest = self
-            .sessions
-            .iter()
-            .filter(|(_, session)| matches(session))
-            .min_by_key(|(_, session)| session.opened)
-            .map(|(id, _)| id.clone());
-        if let Some(oldest) = oldest {
-            self.sessions.remove(&oldest);
-        }
     }
 }
 
@@ -150,7 +132,7 @@ impl WorkOs {
         if !self.origin.matches_host(headers) {
             return None;
         }
-        let session = browsers.sessions.get(cookie(headers)?)?;
+        let session = browsers.sessions.get(self.cookie(headers)?)?;
         (single(headers, NONCE)? == session.nonce).then_some(session)
     }
 
@@ -173,6 +155,26 @@ impl WorkOs {
                 .append_pair("return_to", origin.as_str());
         }
         Some(url.into())
+    }
+
+    fn cookie_name(&self) -> &'static str {
+        match self.origin {
+            Origin::Local => LOCAL_COOKIE,
+            Origin::Https(_) => HOST_COOKIE,
+        }
+    }
+
+    fn cookie<'headers>(&self, headers: &'headers HeaderMap) -> Option<&'headers str> {
+        let expected = self.cookie_name();
+        let mut cookies = headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|line| line.split(';'))
+            .filter_map(|pair| pair.trim().split_once('='))
+            .filter_map(|(name, value)| (name == expected).then_some(value));
+        let value = cookies.next()?;
+        cookies.next().is_none().then_some(value)
     }
 
     /// The browser alone carries a sign-in under way, as a random number, the time it ends
@@ -221,18 +223,6 @@ pub(super) fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-fn cookie(headers: &HeaderMap) -> Option<&str> {
-    let mut cookies = headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|line| line.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .filter_map(|(name, value)| (name == COOKIE).then_some(value));
-    let value = cookies.next()?;
-    cookies.next().is_none().then_some(value)
 }
 
 fn random() -> Result<String, Failure> {
@@ -306,7 +296,9 @@ async fn session(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Failure> {
     let browsers = workos.browsers()?;
-    let active = cookie(&headers).and_then(|id| browsers.sessions.get(id));
+    let active = workos
+        .cookie(&headers)
+        .and_then(|id| browsers.sessions.get(id));
     Ok(Json(json!({
         "google": true,
         "nonce": active.map(|session| &session.nonce),
@@ -316,8 +308,10 @@ async fn session(
 
 impl WorkOs {
     fn redirect(&self, url: &str, id: &str, lifetime: u64) -> Response {
-        let mut cookie =
-            format!("{COOKIE}={id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={lifetime}");
+        let mut cookie = format!(
+            "{}={id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={lifetime}",
+            self.cookie_name()
+        );
         if matches!(self.origin, Origin::Https(_)) {
             cookie.push_str("; Secure");
         }
@@ -330,7 +324,7 @@ async fn start(
     Extension(method): Extension<Method>,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    if let Some(previous) = cookie(&headers)
+    if let Some(previous) = workos.cookie(&headers)
         && workos.browsers()?.sessions.contains_key(previous)
     {
         return Err(Failure::Failed);
@@ -374,7 +368,7 @@ async fn callback(
     headers: HeaderMap,
     query: Result<Query<Callback>, QueryRejection>,
 ) -> Result<Response, Failure> {
-    let attempt = cookie(&headers).ok_or(Failure::Failed)?;
+    let attempt = workos.cookie(&headers).ok_or(Failure::Failed)?;
     let (method, state) = workos.use_attempt(attempt, now())?;
     let Query(query) = query.map_err(|_| Failure::Failed)?;
     if !constant_time_eq(query.state.as_bytes(), state.as_bytes()) {
@@ -403,14 +397,18 @@ async fn callback(
     if lifetime == 0 {
         return Err(Failure::Failed);
     }
-    let own = |open: &Session| open.user.id == session.user.id;
-    if browsers.count(own) >= ACCOUNT_SESSION_LIMIT {
-        browsers.end_oldest(own);
-    }
-    let active = |open: &Session| workos.storage.is_active(&open.user.id);
-    // The number of accounts that may wait limits the sessions of waiting accounts.
-    if active(&session) && browsers.count(active) >= ACTIVE_SESSION_LIMIT {
-        return Err(Failure::Failed);
+    // The number of accounts limits the sessions of all of them together.
+    let own = browsers
+        .sessions
+        .iter()
+        .filter(|(_, open)| open.user.id == session.user.id);
+    if own.clone().count() >= ACCOUNT_SESSION_LIMIT {
+        let oldest = own
+            .min_by_key(|(_, open)| open.opened)
+            .map(|(id, _)| id.clone());
+        if let Some(oldest) = oldest {
+            browsers.sessions.remove(&oldest);
+        }
     }
     browsers.sessions.insert(id.clone(), session);
     Ok(workos.redirect("/", &id, lifetime))
@@ -513,7 +511,9 @@ impl WorkOs {
             } else {
                 name
             }
-            .to_owned(),
+            .chars()
+            .take(NAME_CHARS)
+            .collect(),
             collections: self.collections.clone(),
         };
         let account = self
@@ -555,7 +555,7 @@ async fn logout(
     form: Result<Form<Logout>, FormRejection>,
 ) -> Result<Response, Failure> {
     let Form(form) = form.map_err(|_| Failure::Failed)?;
-    let id = cookie(&headers).ok_or(Failure::Failed)?;
+    let id = workos.cookie(&headers).ok_or(Failure::Failed)?;
     let mut browsers = workos.browsers()?;
     let session = browsers.sessions.get(id).ok_or(Failure::Failed)?;
     if session.nonce != form.nonce {

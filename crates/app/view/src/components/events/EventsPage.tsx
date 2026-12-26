@@ -1,249 +1,106 @@
-import {
-  BookOpen,
-  ChevronLeft,
-  ChevronRight,
-  Database,
-  Ellipsis,
-  RefreshCw,
-  Search,
-} from "lucide-react";
-import {
-  use,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { Calendar, ChevronRight, RefreshCw, Search } from "lucide-react";
+import { type MouseEvent, use, useState } from "react";
 import { type PageApp, PreviewBoard } from "../../component";
+import collection from "../../controls/CollectionPage.module.css";
+import { FileGroup } from "../../controls/FileGroup";
+import start from "../../controls/FilesStart.module.css";
 import { GameLine } from "../../controls/GameRows";
-import { IconButton } from "../../controls/IconButton";
-import { Menu, type MenuPoint } from "../../controls/Menu";
+import { PageToolbar } from "../../controls/PageToolbar";
+import bar from "../../controls/PageToolbar.module.css";
 import type { BroadcastEvent } from "../../generated/BroadcastEvent";
-import type { BroadcastGame } from "../../generated/BroadcastGame";
-import type { BroadcastRound } from "../../generated/BroadcastRound";
-import type { Side } from "../../generated/Side";
-import { ask, errorText } from "../../ipc";
 import {
-  followBroadcast,
-  type LoadedRound,
   moreBroadcasts,
   recentLimit,
-  type Selection,
   searchBroadcasts,
-  selectBroadcast,
+  surname,
 } from "./broadcasts";
 import styles from "./EventsPage.module.css";
-import { SaveGames, type SaveTarget } from "./SaveGames";
+import { TopGameCard } from "./LiveGame";
+import {
+  forgetBroadcasts,
+  listBroadcasts,
+  loadRound,
+  openGame,
+  type TopGame,
+  topGames,
+  useBroadcasts,
+} from "./liveRounds";
+import { useFollowed, useVisible } from "./useFollowed";
 
 const {
-  page,
-  toolbar,
-  scope,
+  name,
   searchField,
-  tournaments,
-  compact,
   body,
-  eventHeader,
-  controls,
-  feedError,
-  boards,
-  player,
-  clock,
-  tools,
-  book,
-  pager,
-  footer,
+  topRow,
+  small,
+  heading,
+  tournaments,
+  past,
   results,
   summary,
   eventLink,
   score,
   notice,
+  licence,
 } = styles;
 
-/** Polling rests while the window is hidden. */
-export function useVisible() {
-  const [visible, setVisible] = useState(true);
-  useEffect(() => {
-    const update = () => setVisible(!document.hidden);
-    update();
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-  return visible;
-}
+const { heading: startHeading, card, today, line } = start;
+const { trigger } = bar;
+const { tree, entryButton } = collection;
 
-function useBroadcast<T extends { error: string | null }>(
-  key: string | undefined,
-  request: () => Promise<T>,
-  receive: (answer: T) => void,
-  interval?: number,
-) {
-  const [problem, report] = useState<{ key: string; message: string }>();
-  const [retry, refresh] = useState(0);
-  const start = useEffectEvent((key: string) => {
-    const failed = (message: string) => report({ key, message });
-    return followBroadcast(
-      request,
-      (answer) => {
-        if (answer.error) failed(answer.error);
-        else {
-          report(undefined);
-          receive(answer);
-        }
-      },
-      failed,
-      interval,
-    );
-  });
-  useEffect(() => {
-    return key ? start(key) : undefined;
-  }, [key, interval, retry]);
-  if (!problem || problem.key !== key) return null;
-  return (
-    <div className={feedError} role="alert">
-      {problem.message}
-      <button
-        className="actionButton"
-        type="button"
-        onClick={() => {
-          report(undefined);
-          refresh(retry + 1);
-        }}
-      >
-        Retry
-      </button>
-    </div>
-  );
-}
+/** One large board and three beside it. */
+const shownTopGames = 4;
 
-function Player({ game, side }: { game: BroadcastGame; side: Side }) {
-  const white = side === "white";
-  const name = game[side];
-  const rating = white ? game.whiteElo : game.blackElo;
-  const time = white ? game.whiteClock : game.blackClock;
-  const result =
-    game.result === "*"
-      ? time
-      : game.result === "1/2-1/2"
-        ? "½"
-        : game.result.split("-")[white ? 0 : 1];
-  return (
-    <span className={player} data-side={side}>
-      <strong title={name}>{name.split(",")[0]}</strong>
-      <span>{rating}</span>
-      {result && (
-        <span
-          className={clock}
-          data-running={game.result === "*" && game.turn === side}
-        >
-          {result}
-        </span>
-      )}
-    </span>
-  );
-}
-
-export function RoundBoards({
+function MoreTopGames({
   games,
-  active = true,
+  active,
   open,
-  save,
 }: {
-  games: BroadcastGame[];
-  active?: boolean;
-  open: (index: number, repertoire: boolean, background: boolean) => void;
-  save: (index: number) => void;
+  games: readonly TopGame[];
+  active: boolean;
+  open: (top: TopGame) => void;
 }) {
   const Board = use(PreviewBoard);
-  const grid = useRef<HTMLDivElement>(null);
-  const [columns, setColumns] = useState(3);
-  const [first, move] = useState(0);
-  useLayoutEffect(() => {
-    const element = grid.current;
-    if (!element) return;
-    const sizes = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      const width = entry.contentRect.width;
-      setColumns(width < 510 ? 1 : width < 790 ? 2 : 3);
-    });
-    sizes.observe(element);
-    return () => sizes.disconnect();
-  }, [active]);
-  if (!active) return null;
-  const start =
-    Math.floor(Math.min(first, games.length - 1) / columns) * columns;
-  const end = Math.min(start + columns, games.length);
   return (
-    <>
-      <div
-        className={boards}
-        ref={grid}
-        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0,1fr))` }}
-      >
-        {games.slice(start, end).map((game, offset) => {
-          const index = start + offset;
-          const title = `Open game · ${game.white} – ${game.black}`;
+    <section aria-label="More top games">
+      <h2 className={startHeading}>More top games</h2>
+      <div className={`${card} ${today}`}>
+        {games.map((top) => {
+          const { event, game, index } = top;
+          const ratings = [game.whiteElo, game.blackElo]
+            .filter(Boolean)
+            .join("–");
+          const detail = [ratings, event.name].filter(Boolean).join(" · ");
           return (
-            <article key={index}>
-              <GameLine
-                button={{
-                  title: game.opening || title,
-                  "aria-label": title,
-                  disabled: false,
-                }}
-                open={(background) => open(index, false, background)}
-              >
-                <Player game={game} side="black" />
-                {Board && (
+            <div className={line} key={`${event.id} ${index}`}>
+              <div className={small}>
+                {Board && active && (
                   <Board
                     fen={game.fen}
                     bottomSide="white"
                     lastMove={game.lastMove}
                   />
                 )}
-                <Player game={game} side="white" />
-              </GameLine>
-              <div className={tools}>
-                {game.repertoire && (
-                  <button
-                    className={book}
-                    type="button"
-                    onClick={() => open(index, true, false)}
-                  >
-                    <BookOpen aria-hidden="true" /> Your repertoire ·{" "}
-                    {game.repertoire}
-                  </button>
-                )}
-                <IconButton
-                  name="Save game to database…"
-                  icon={Database}
-                  onClick={() => save(index)}
-                />
               </div>
-            </article>
+              <div>
+                <strong>
+                  {surname(game.white)} - {surname(game.black)}
+                </strong>
+                <small title={detail}>{detail}</small>
+              </div>
+              <button
+                type="button"
+                className="actionButton"
+                aria-label={`Open game · ${game.white} – ${game.black}`}
+                onClick={() => open(top)}
+              >
+                Open game
+              </button>
+            </div>
           );
         })}
       </div>
-      {games.length > columns && (
-        <div className={pager}>
-          <IconButton
-            name="Previous boards"
-            icon={ChevronLeft}
-            disabled={!start}
-            onClick={() => move(start - columns)}
-          />
-          {columns === 1 ? `Board ${start + 1}` : `Boards ${start + 1}–${end}`}{" "}
-          of {games.length}
-          <IconButton
-            name="Next boards"
-            icon={ChevronRight}
-            disabled={end >= games.length}
-            onClick={() => move(end)}
-          />
-        </div>
-      )}
-    </>
+    </section>
   );
 }
 
@@ -254,141 +111,70 @@ export function EventsPage({
   app: PageApp;
   active?: boolean;
 }) {
-  const [events, setEvents] = useState<BroadcastEvent[]>();
-  const [selection, select] = useState<Selection>("Live");
-  const [schedule, setSchedule] = useState<{
-    eventId: string;
-    rounds: BroadcastRound[];
-  }>();
-  const [recent, remember] = useState<LoadedRound[]>([]);
+  const { events, rounds: recent } = useBroadcasts();
+  const [top, setTop] = useState<TopGame[]>();
   const [search, query] = useState("");
   const [{ queue, after }, scan] = useState<{
     queue: BroadcastEvent[];
     after?: string;
   }>({ queue: [] });
-  const [menu, setMenu] = useState<{
-    point: MenuPoint;
-    trigger: HTMLButtonElement;
-  }>();
-  const [target, save] = useState<SaveTarget>();
   const [message, tell] = useState("");
   const [revision, refresh] = useState(0);
-  const strip = useRef<HTMLFieldSetElement>(null);
   const searching = !!search.trim();
   const running = useVisible() && active;
-  const { live, tabs, event } = selectBroadcast(events ?? [], selection);
-  const options =
-    event && schedule?.eventId === event.id ? schedule.rounds : [];
-  const rounds = event
-    ? [...options.filter((item) => item.id !== event.round.id), event.round]
-    : [];
-  const round =
-    (typeof selection !== "string" &&
-      rounds.find((item) => item.id === selection.roundId)) ||
-    event?.round;
-  const loaded = recent.find((item) => item.round.id === round?.id);
-  const loadEvent = searching ? queue[0] : event;
-  const loadRound = searching ? queue[0]?.round : round;
+  const live = events?.filter(({ round }) => round.live) ?? [];
+  const finished = events?.filter(({ round }) => !round.live) ?? [];
+  const next = queue[0];
 
-  useLayoutEffect(() => {
-    if (active && !searching && event?.id)
-      strip.current
-        ?.querySelector('[aria-pressed="true"]')
-        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [active, searching, event?.id]);
-
-  const eventError = useBroadcast(
+  const listing = useFollowed(
     running ? `events-${revision}` : undefined,
-    () => ask({ type: "ListBroadcasts" }),
-    (answer) => {
-      setEvents(answer.events);
-      select((current) => {
-        if (typeof current !== "string") return current;
-        const selected = selectBroadcast(answer.events, current).event;
-        return selected ? { eventId: selected.id } : current;
-      });
-    },
-    120000,
+    listBroadcasts,
+    () => undefined,
+    120_000,
   );
-  const scheduleError = useBroadcast(
-    running && event ? `${event.id}-${event.round.id}-${revision}` : undefined,
-    () => ask({ type: "ListBroadcastRounds", eventId: event?.id ?? "" }),
-    (answer) => {
-      if (event) setSchedule({ eventId: event.id, rounds: answer.rounds });
+  const comparing = useFollowed(
+    running && !searching ? `top-${revision}` : undefined,
+    (wanted) => topGames(shownTopGames, wanted),
+    (games) => {
+      if (games) setTop(games);
     },
+    60_000,
   );
-  const gameError = useBroadcast(
-    running && loadRound && !(target && loadRound.live)
-      ? `${loadRound.id}-${revision}`
-      : undefined,
-    () => ask({ type: "LoadBroadcastRound", roundId: loadRound?.id ?? "" }),
-    ({ snapshot, games }) => {
-      if (!loadRound || !loadEvent) return;
-      remember((previous) =>
-        [
-          { snapshot, games, round: loadRound, eventId: loadEvent.id },
-          ...previous.filter((item) => item.round.id !== loadRound.id),
-        ].slice(0, recentLimit),
-      );
-      if (searching)
-        scan((previous) => ({
-          queue: previous.queue.slice(1),
-          after: loadEvent.id,
-        }));
-    },
-    !searching && loadRound?.live ? 30000 : undefined,
+  const scanning = useFollowed(
+    running && searching && next ? `scan-${next.round.id}` : undefined,
+    async () => next && loadRound(next.id, next.round),
+    () =>
+      scan((previous) => ({
+        queue: previous.queue.slice(1),
+        ...(next && { after: next.id }),
+      })),
   );
-
-  function choose(next: Selection) {
-    select(next);
-    query("");
-    scan({ queue: [] });
-    tell("");
-  }
 
   async function open(
-    snapshot: string,
-    index: number,
-    repertoire: boolean,
-    background: boolean,
+    game: { snapshot: string; index: number },
+    background = false,
   ) {
-    const stillHere = app.followSelection();
     tell("");
-    try {
-      const { opened, error } = await ask({
-        type: "OpenBroadcastGame",
-        snapshot,
-        index,
-        repertoire,
-      });
-      if (opened)
-        app.openOnBoard({ ...opened, background: background || !stillHere() });
-      else tell(error ?? "Could not open this game.");
-    } catch (cause) {
-      tell(errorText(cause));
-    }
+    tell((await openGame(app, game, { background })) ?? "");
   }
+  const show =
+    ({ id, name }: BroadcastEvent) =>
+    ({ ctrlKey, metaKey }: MouseEvent) =>
+      app.openDocument(id, name, ctrlKey || metaKey);
 
-  const resultsByEvent = searching
-    ? searchBroadcasts(events ?? [], recent, search)
-    : [];
+  const found = searching ? searchBroadcasts(events ?? [], recent, search) : [];
   const more = moreBroadcasts(events ?? [], recent, after);
+  const [first, ...others] = top ?? [];
+  const problem =
+    listing.problem || scanning.problem || (!searching && comparing.problem);
 
   return (
-    <div className={page}>
-      <div className={toolbar}>
-        {(["Live", "Past week"] as const).map((label) => (
-          <button
-            type="button"
-            className={scope}
-            key={label}
-            aria-label={label}
-            aria-pressed={!searching && live === (label === "Live")}
-            onClick={() => choose(label)}
-          >
-            {label}
-          </button>
-        ))}
+    <>
+      <PageToolbar name="Events">
+        {/* The heading of the page says it to a screen reader. */}
+        <strong className={name} aria-hidden="true">
+          Events
+        </strong>
         <label className={searchField}>
           <Search aria-hidden="true" />
           <input
@@ -403,51 +189,28 @@ export function EventsPage({
             }}
           />
         </label>
-      </div>
-      {!searching && event && (
-        <>
-          <fieldset
-            className={tournaments}
-            aria-label="Tournaments"
-            ref={strip}
-          >
-            {tabs.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                title={item.name}
-                aria-pressed={event.id === item.id}
-                onClick={() => choose({ eventId: item.id })}
-              >
-                {item.name}
-              </button>
-            ))}
-          </fieldset>
-          <select
-            className={compact}
-            aria-label="Tournament"
-            value={event.id}
-            onChange={(event) => choose({ eventId: event.target.value })}
-          >
-            {tabs.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </>
-      )}
-      <section className={body} aria-label="Broadcasts">
-        {eventError}
-        {scheduleError}
-        {gameError}
+        <button
+          type="button"
+          className={trigger}
+          disabled={listing.busy || comparing.busy}
+          onClick={() => {
+            forgetBroadcasts();
+            refresh(revision + 1);
+          }}
+        >
+          <RefreshCw aria-hidden="true" />
+          Refresh
+        </button>
+      </PageToolbar>
+      <div className={body}>
+        {problem}
         {message && (
-          <div role="status" className={notice}>
+          <p role="status" className={notice}>
             {message}
-          </div>
+          </p>
         )}
         {!events ? (
-          !eventError && <p role="status">Loading broadcasts…</p>
+          !listing.problem && <p role="status">Loading broadcasts…</p>
         ) : searching ? (
           <div className={results}>
             <div className={summary}>
@@ -457,7 +220,7 @@ export function EventsPage({
                 {recent.length} loaded{" "}
                 {recent.length === 1 ? "round" : "rounds"}
               </span>
-              {queue.length ? (
+              {next ? (
                 <button
                   className="actionButton"
                   type="button"
@@ -482,18 +245,18 @@ export function EventsPage({
                 )
               )}
             </div>
-            {queue[0] && !gameError && (
-              <p role="status">Searching {queue[0].name}…</p>
+            {next && !scanning.problem && (
+              <p role="status">Searching {next.name}…</p>
             )}
-            {!resultsByEvent.length && !queue.length && (
+            {!found.length && !next && (
               <p role="status">No matches in these broadcasts.</p>
             )}
-            {resultsByEvent.map(({ event, matches }) => (
+            {found.map(({ event, matches }) => (
               <section key={event.id}>
                 <button
                   type="button"
                   className={eventLink}
-                  onClick={() => choose({ eventId: event.id })}
+                  onClick={show(event)}
                 >
                   {event.name}
                   <ChevronRight aria-hidden="true" />
@@ -503,7 +266,7 @@ export function EventsPage({
                     key={`${snapshot}-${index}`}
                     button={{ title: "Open game", disabled: false }}
                     open={(background) =>
-                      open(snapshot, index, false, background)
+                      void open({ snapshot, index }, background)
                     }
                   >
                     <span>
@@ -524,139 +287,82 @@ export function EventsPage({
               </section>
             ))}
           </div>
-        ) : event && round ? (
-          <>
-            <div className={eventHeader}>
-              <div>
-                <h2>{event.name}</h2>
-                {[
-                  event.location,
-                  event.timeControl,
-                  round.startsAt &&
-                    new Date(round.startsAt).toLocaleDateString(undefined, {
-                      day: "numeric",
-                      month: "short",
-                    }),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </div>
-              <div className={controls}>
-                <select
-                  aria-label="Round"
-                  value={round.id}
-                  onChange={(change) =>
-                    choose({ eventId: event.id, roundId: change.target.value })
-                  }
-                >
-                  {rounds.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                      {item.live ? " · Live" : ""}
-                    </option>
-                  ))}
-                </select>
-                <IconButton
-                  name="Round actions"
-                  icon={Ellipsis}
-                  onClick={(click) => {
-                    const trigger = click.currentTarget;
-                    const { left, bottom } = trigger.getBoundingClientRect();
-                    setMenu({ point: { x: left, y: bottom }, trigger });
-                  }}
-                />
-                {menu && active && (
-                  <Menu
-                    name="Round actions"
-                    placement={{ point: menu.point }}
-                    entries={[
-                      {
-                        name: "Save round to database…",
-                        icon: Database,
-                        disabled: !loaded?.games.length,
-                        run: () => {
-                          if (loaded)
-                            save({
-                              snapshot: loaded.snapshot,
-                              index: null,
-                              title: `${event.name} · ${round.name} · ${loaded.games.length} games`,
-                            });
-                        },
-                      },
-                      {
-                        name: "Refresh broadcasts",
-                        icon: RefreshCw,
-                        disabled: false,
-                        run: () => refresh(revision + 1),
-                      },
-                    ]}
-                    onClose={(reason) => {
-                      if (reason === "dismiss") menu.trigger.focus();
-                      setMenu(undefined);
-                    }}
-                  />
-                )}
-              </div>
-            </div>
-            {!loaded ? (
-              !gameError && <p role="status">Loading games…</p>
-            ) : !loaded.games.length ? (
-              <p role="status">No games have started in this round.</p>
-            ) : (
-              <RoundBoards
-                active={active}
-                key={round.id}
-                games={loaded.games}
-                open={(index, repertoire, background) =>
-                  open(loaded.snapshot, index, repertoire, background)
-                }
-                save={(index) => {
-                  const game = loaded.games[index];
-                  if (game)
-                    save({
-                      snapshot: loaded.snapshot,
-                      index,
-                      title: `${game.white} – ${game.black} · ${round.name}`,
-                    });
-                }}
-              />
-            )}
-          </>
         ) : (
-          <p role="status">
-            {live
-              ? "No live broadcasts right now."
-              : "No broadcasts from the past week."}
-            {live && events.length > 0 && (
-              <button
-                className="actionButton"
-                type="button"
-                onClick={() => choose("Past week")}
-              >
-                Browse past week
-              </button>
-            )}
-          </p>
+          <>
+            {live.length > 0 &&
+              (first ? (
+                <div className={topRow}>
+                  <TopGameCard
+                    name="Top game right now"
+                    app={app}
+                    active={active}
+                    top={first}
+                  />
+                  {others.length > 0 && (
+                    <MoreTopGames
+                      games={others}
+                      active={active}
+                      open={(game) => void open(game)}
+                    />
+                  )}
+                </div>
+              ) : (
+                comparing.busy && (
+                  <p role="status">Looking for the top games…</p>
+                )
+              ))}
+            <section aria-label="Live tournaments">
+              <h2 className={heading}>
+                Live tournaments {live.length > 0 && <span>{live.length}</span>}
+              </h2>
+              {live.length > 0 ? (
+                <ul className={tournaments}>
+                  {live.map((event) => (
+                    <li key={event.id}>
+                      <button
+                        type="button"
+                        title={event.name}
+                        onClick={show(event)}
+                      >
+                        <Calendar aria-hidden="true" />
+                        <span>{event.name}</span>
+                        <small>
+                          {[event.round.name, event.location]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p role="status">No live broadcasts right now.</p>
+              )}
+            </section>
+            <FileGroup label="Past week" count={finished.length}>
+              <ul className={`${tree} ${past}`}>
+                {finished.map((event) => (
+                  <li key={event.id}>
+                    <button
+                      type="button"
+                      className={entryButton}
+                      title={event.name}
+                      onClick={show(event)}
+                    >
+                      <Calendar aria-hidden="true" />
+                      <span>{event.name}</span>
+                      <small>{event.round.name}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </FileGroup>
+          </>
         )}
-      </section>
-      <div className={footer}>
-        Featured broadcasts from Lichess · CC BY-SA 4.0
-        <IconButton
-          name="Refresh broadcasts"
-          icon={RefreshCw}
-          onClick={() => refresh(revision + 1)}
-        />
+        <p className={licence}>
+          Featured broadcasts from Lichess · CC BY-SA 4.0
+        </p>
       </div>
-      {target && (
-        <SaveGames
-          app={app}
-          target={target}
-          close={(message) => {
-            save(undefined);
-            if (message) tell(message);
-          }}
-        />
-      )}
-    </div>
+    </>
   );
 }

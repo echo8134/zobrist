@@ -42,12 +42,14 @@ pub use analysis::{
 pub use assistant::{
     AnswerState, AssistantAction, AssistantConnection, AssistantExchange, AssistantModel,
     AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel, Knowledge,
+    WrittenBoard,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
     BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
 };
 pub use database_collection::library::prepare_demo;
+pub use database_collection::training_account::{TrainingAccount, TrainingDelay};
 pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Exercise, ExerciseAnswer, ExerciseQuery,
@@ -78,7 +80,7 @@ pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
 pub use preparation::{PreparationQuery, PreparedSide};
 pub use printing::Paper;
-pub use session::{BoardPicture, SessionRequest};
+pub use session::{BoardPicture, BoardTab, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
 pub use tablebase_files::{TablebaseFiles, TablebaseFilesAction};
 pub use welcome::WelcomeRequest;
@@ -90,11 +92,11 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Outcome, Square};
 use tauri::async_runtime::{Mutex, RwLock, spawn_blocking};
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_core::game::{Game, GameBuilder};
+use zobrist_core::game::{Game, GameBuilder, Outcome};
+use zobrist_core::rules::{ChessPosition, Square};
 
 pub use zobrist_board::{
     DatabaseGame, Diagram, EditableTag, ExerciseMove, ExercisePosition, GameResult, MoveAction,
@@ -168,7 +170,7 @@ pub enum Request {
         /// The requested position. An invalid FEN leaves the game as it was.
         #[serde(with = "start_position")]
         #[ts(as = "String")]
-        fen: Option<Chess>,
+        fen: Option<ChessPosition>,
     },
     /// Open the first game in PGN text.
     OpenPgnText {
@@ -617,6 +619,18 @@ pub enum Response {
         /// The row shown on User.
         row: ZobristRow,
     },
+    /// The training results of this computer and of the account are the same, as far as possible.
+    SyncTraining {
+        /// Whether this computer got or lost results.
+        changed: bool,
+        /// Why the rest has to wait, if it can work later.
+        delay: Option<TrainingDelay>,
+    },
+    /// What the Zobrist account keeps of the training.
+    TrainingAccount {
+        /// Nothing without a sign-in or with a server that keeps no results.
+        training: Option<TrainingAccount>,
+    },
     /// The state of the linked Lichess account.
     LichessAccount {
         /// The row shown on User.
@@ -790,10 +804,10 @@ pub enum Response {
         /// The outcome of the fetch.
         answer: OpenGameLinkAnswer,
     },
-    /// A link for [`Request::OpenGameLink`]. Each one is handed out once.
-    TakeGameLink {
-        /// Absent when no link is left.
-        link: Option<String>,
+    /// The next game that another program has sent. Each one is opened once.
+    OpenSentGame {
+        /// Absent when no game is left.
+        answer: Option<OpenGameLinkAnswer>,
     },
     /// The new board tab, or the reason the collection game could not open.
     OpenDatabaseGame {
@@ -1457,13 +1471,32 @@ impl Games {
         }
     }
 
+    fn open_fetched(
+        &mut self,
+        fetched: Result<Game, impl std::fmt::Display>,
+    ) -> OpenGameLinkAnswer {
+        match fetched {
+            Ok(fetched) => {
+                let source = GameSource::copy_of(&fetched);
+                let (game, picture) = self.open(fetched, source);
+                OpenGameLinkAnswer::Opened {
+                    game,
+                    picture: Box::new(picture),
+                }
+            }
+            Err(refusal) => OpenGameLinkAnswer::Refused {
+                reason: refusal.to_string(),
+            },
+        }
+    }
+
     fn new_game(&mut self) -> Response {
-        let new = GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown);
+        let new = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
         let (game, picture) = self.open(new, GameSource::New);
         Response::NewGame { game, picture }
     }
 
-    fn set_start_position(&mut self, game: usize, fen: Option<Chess>) -> Response {
+    fn set_start_position(&mut self, game: usize, fen: Option<ChessPosition>) -> Response {
         Response::SetStartPosition {
             change: self.open_games.get_mut(&game).map(|open| {
                 let refused = fen.is_none_or(|position| {
@@ -1595,19 +1628,7 @@ fn open_game_link(link: String) -> FirstStep {
     FirstStep::blocking_work(move || {
         let fetched = zobrist_online::fetch_game(&link);
         move |games: &mut Games| Response::OpenGameLink {
-            answer: match fetched {
-                Ok(fetched) => {
-                    let source = GameSource::copy_of(&fetched);
-                    let (game, picture) = games.open(fetched, source);
-                    OpenGameLinkAnswer::Opened {
-                        game,
-                        picture: Box::new(picture),
-                    }
-                }
-                Err(refusal) => OpenGameLinkAnswer::Refused {
-                    reason: refusal.to_string(),
-                },
-            },
+            answer: games.open_fetched(fetched),
         }
     })
 }
@@ -1640,7 +1661,7 @@ pub struct SharedGames {
     restored_selection: OnceLock<Option<usize>>,
     file_rows: RwLock<()>,
     history: SaveHistory,
-    game_links: session::GameLinks,
+    sent_games: session::SentGames,
 }
 
 impl SharedGames {

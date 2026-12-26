@@ -12,14 +12,15 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::san::SanPlus;
-use shakmaty::{Chess, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
+use ureq::AsSendBody;
+use ureq::http::Request;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::{Host, Url};
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, Move};
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::rules::{ChessPosition, WrittenMove};
 
 use super::database_games::Continuation;
 use super::explorer::{ExplorerCounts, ExplorerMove};
@@ -165,6 +166,56 @@ impl CloudAccess {
         address
     }
 
+    pub(super) fn server(&self) -> String {
+        self.origin.origin().ascii_serialization()
+    }
+
+    /// Ends the session after a 401.
+    pub(super) fn refused_by(&self, account: &ZobristAccount) {
+        account.refused(&self.code);
+    }
+
+    /// Takes over when the server ends the session.
+    pub(super) fn ends_at(&self, account: &ZobristAccount, expires: u64) {
+        account.ends(&self.code, expires);
+    }
+
+    /// Sends JSON, or nothing, under the session. The server wants to see its own origin on every
+    /// change.
+    pub(super) fn send(
+        &self,
+        method: &str,
+        path: &[&str],
+        body: Option<Vec<u8>>,
+        limit: u64,
+    ) -> Result<(u16, Vec<u8>), CloudRefusal> {
+        let request = Request::builder()
+            .method(method)
+            .uri(self.address(path).as_str())
+            .header("Authorization", format!("Bearer {}", self.code))
+            .header("Origin", self.server());
+        let response = match body {
+            Some(body) => request
+                .header("Content-Type", "application/json")
+                .body(body)
+                .map(|request| self.agent.run(self.patient(request))),
+            None => request
+                .body(())
+                .map(|request| self.agent.run(self.patient(request))),
+        };
+        let response = response
+            .map_err(|_| CloudRefusal::Failed)?
+            .map_err(|_| CloudRefusal::Offline)?;
+        read_answer(response, limit)
+    }
+
+    fn patient<Content: AsSendBody>(&self, request: Request<Content>) -> Request<Content> {
+        self.agent
+            .configure_request(request)
+            .timeout_global(Some(REPLY_WAIT))
+            .build()
+    }
+
     /// Sends one authorized request. A good body must fit `limit`, and of any other body only
     /// the first bytes are kept.
     fn fetch(
@@ -182,22 +233,29 @@ impl CloudAccess {
             .build()
             .call()
             .map_err(|_| CloudRefusal::Offline)?;
-        let status = response.status().as_u16();
-        let kept = if status == 200 {
-            limit + 1
-        } else {
-            REFUSAL_LIMIT
-        };
-        let mut reader = response.into_body().into_reader().take(kept);
-        let mut body = Vec::new();
-        reader
-            .read_to_end(&mut body)
-            .map_err(|_| CloudRefusal::Offline)?;
-        if status == 200 && reader.limit() == 0 {
-            return Err(CloudRefusal::Failed);
-        }
-        Ok((status, body))
+        read_answer(response, limit)
     }
+}
+
+fn read_answer(
+    response: ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> Result<(u16, Vec<u8>), CloudRefusal> {
+    let status = response.status().as_u16();
+    let kept = if status == 200 {
+        limit + 1
+    } else {
+        REFUSAL_LIMIT
+    };
+    let mut reader = response.into_body().into_reader().take(kept);
+    let mut body = Vec::new();
+    reader
+        .read_to_end(&mut body)
+        .map_err(|_| CloudRefusal::Offline)?;
+    if status == 200 && reader.limit() == 0 {
+        return Err(CloudRefusal::Failed);
+    }
+    Ok((status, body))
 }
 
 /// What the view can ask of Zobrist Cloud.
@@ -501,7 +559,7 @@ struct BoardRevision {
 
 impl BoardRevision {
     /// The position on the board, unless the board has closed or moved on.
-    fn position(self, games: &Games) -> Option<Chess> {
+    fn position(self, games: &Games) -> Option<ChessPosition> {
         games
             .open_games
             .get(&self.game)
@@ -516,7 +574,7 @@ struct Ticket {
     epoch: u64,
     collection: String,
     board: BoardRevision,
-    position: Chess,
+    position: ChessPosition,
     /// Absent while the game is still being fetched and checked.
     open: Option<OpenGame>,
 }
@@ -801,7 +859,7 @@ impl CloudState {
         let scan = Scan {
             epoch,
             collection: query.collection.clone(),
-            fen: Fen::from_position(&position, EnPassantMode::Always).to_string(),
+            fen: position.written().to_string(),
             page: query.page,
         };
         let shared = {
@@ -846,7 +904,7 @@ impl CloudState {
         &self,
         scan: &Scan,
         board: BoardRevision,
-        position: &Chess,
+        position: &ChessPosition,
         games: &SharedGames,
     ) -> Result<(), CloudRefusal> {
         self.desk().granted(&scan.collection, Some(scan.epoch))?;
@@ -1020,7 +1078,11 @@ impl CloudState {
 }
 
 /// One page for the view, or nothing when a move row is not a distinct legal move.
-fn shown(matches: &Matches, position: &Chess, page: NonZeroU32) -> Option<CloudSearchAnswer> {
+fn shown(
+    matches: &Matches,
+    position: &ChessPosition,
+    page: NonZeroU32,
+) -> Option<CloudSearchAnswer> {
     let mut moves = Vec::new();
     for row in &matches.moves {
         if row.san == NULL_MOVE {
@@ -1028,12 +1090,11 @@ fn shown(matches: &Matches, position: &Chess, page: NonZeroU32) -> Option<CloudS
         }
         let legal = row
             .san
-            .parse::<SanPlus>()
+            .parse::<WrittenMove>()
             .ok()?
-            .san
             .to_move(position)
             .ok()?;
-        let play = Continuation::from_move(Move::Legal(legal), position.turn())?;
+        let play = Continuation::from_move(Move::Legal(legal))?;
         if moves.iter().any(|entry: &ExplorerMove| entry.play == play) {
             return None;
         }
@@ -1081,7 +1142,7 @@ fn first_game(body: &[u8]) -> Option<Game> {
 
 /// Whether the main line stands at `position` after `ply` half-moves. Positions are equal by
 /// placement, turn, castling rights and legal en passant, so move counters may differ.
-fn reaches(game: &Game, ply: usize, position: &Chess) -> bool {
+fn reaches(game: &Game, ply: usize, position: &ChessPosition) -> bool {
     match ply.checked_sub(1) {
         None => game.start_position() == position,
         Some(last) => game

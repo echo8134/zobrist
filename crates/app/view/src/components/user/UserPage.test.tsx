@@ -102,6 +102,27 @@ test("a waiting sign-in can be cancelled and a session can be ended", () => {
   expect(signedIn).not.toContain("Sign in with");
 });
 
+test("the picture of the account is its first letter once signed in", () => {
+  const signedIn = page({
+    zobrist: { state: "SignedIn", name: "émile", tier: null, checkAfter: 60 },
+  });
+  expect(signedIn).toMatch(/<span[^>]*aria-hidden="true">É<\/span>/);
+  expect(signedIn).not.toContain("lucide-user");
+  const signedOut = page({ zobrist: { state: "SignedOut", message: null } });
+  expect(signedOut).toContain("lucide-user");
+});
+
+test("the card of Lichess says whether it is connected", () => {
+  expect(page({})).toContain("<p>Not connected</p>");
+  const connected = page({
+    lichess: { state: "Connected", name: "RookExample" },
+  });
+  expect(connected).not.toContain("Not connected");
+  const waiting = page({ lichess: { state: "Waiting" } });
+  expect(waiting).toContain("Waiting for Lichess in your browser");
+  expect(button(waiting, "Cancel")).toBeDefined();
+});
+
 test.each([
   ["free", "Plan: Free"],
   ["plus", "Plan: Plus"],

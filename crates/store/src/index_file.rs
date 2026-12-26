@@ -53,7 +53,8 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use crc32fast::Hasher;
-use shakmaty::{Chess, Color, EnPassantMode, Outcome, Position};
+use zobrist_core::game::Outcome;
+use zobrist_core::rules::{ChessPosition, Color, Piece};
 
 use crate::codec::{
     Decoder, IndexedGame, Location, damaged, read_number, result_code, result_from_code,
@@ -95,7 +96,7 @@ struct Key {
 }
 
 impl Key {
-    fn new(position: &Chess) -> Self {
+    fn new(position: &ChessPosition) -> Self {
         // Fractional digits of pi. Stored files depend on them.
         const LANES: [[u64; 6]; 2] = [
             [
@@ -117,14 +118,23 @@ impl Key {
         ];
         let board = position.board();
         let en_passant = position
-            .ep_square(EnPassantMode::Legal)
-            .map_or(64, u64::from);
+            .en_passant()
+            .map_or(64, |square| u64::from(square.index()));
         // The kings are the pieces that no other set holds.
         let sets = [
-            (board.white().0, board.black().0),
-            (board.pawns().0, board.knights().0),
-            (board.bishops().0, board.rooks().0),
-            (board.queens().0, position.castles().castling_rights().0),
+            (board.of(Color::White).bits(), board.of(Color::Black).bits()),
+            (
+                board.all(Piece::Pawn).bits(),
+                board.all(Piece::Knight).bits(),
+            ),
+            (
+                board.all(Piece::Bishop).bits(),
+                board.all(Piece::Rook).bits(),
+            ),
+            (
+                board.all(Piece::Queen).bits(),
+                position.castling_rooks().bits(),
+            ),
             (u64::from(position.turn() == Color::White), en_passant),
         ];
         let [high, low] = LANES.map(|lane| {
@@ -1263,7 +1273,7 @@ impl IndexPiece {
         Ok(self.years.get_or_init(|| years))
     }
 
-    pub(super) fn find(&self, target: &Chess) -> io::Result<Games> {
+    pub(super) fn find(&self, target: &ChessPosition) -> io::Result<Games> {
         let key = Key::new(target);
         let bits = self.buckets.len().ilog2();
         let place = self.buckets[key.bucket(bits)?];
@@ -1308,7 +1318,7 @@ impl IndexPiece {
     }
 
     /// The games to replay for a position, in ascending order.
-    pub(super) fn games_with(&self, target: &Chess) -> io::Result<Vec<u64>> {
+    pub(super) fn games_with(&self, target: &ChessPosition) -> io::Result<Vec<u64>> {
         let mut games = Vec::new();
         match self.find(target)? {
             Games::Candidates(candidates) => games = candidates,
@@ -1653,7 +1663,7 @@ mod tests {
         let directory = StagingDirectory::beside(&env::temp_dir().join(name))?;
         let path = directory.0.join("games");
         let play = |moves: &str| -> Result<GameBuilder, Box<dyn Error>> {
-            let mut game = GameBuilder::new(Vec::new(), Chess::new());
+            let mut game = GameBuilder::new(Vec::new(), ChessPosition::default());
             for san in moves.split_whitespace() {
                 game.play(san.parse()?).map_err(|_| "Illegal move")?;
             }
@@ -1671,7 +1681,9 @@ mod tests {
                 name: "Site".to_owned(),
                 value: format!("{number:02000}"),
             };
-            writer.push(&GameBuilder::new(vec![tag], Chess::new()).finish(Outcome::Unknown))?;
+            writer.push(
+                &GameBuilder::new(vec![tag], ChessPosition::default()).finish(Outcome::Unknown),
+            )?;
         }
         writer.finish()?;
 
@@ -1743,7 +1755,7 @@ mod tests {
             } else {
                 Outcome::Unknown
             };
-            writer.push(&GameBuilder::new(tags, Chess::new()).finish(result))?;
+            writer.push(&GameBuilder::new(tags, ChessPosition::default()).finish(result))?;
         }
         writer.finish()?;
         let mut database = Database::open(&directory.0.join("games"))?;
@@ -1835,12 +1847,15 @@ mod tests {
         let mut tags = vec![tag("White", "Anderssen, Adolf")];
         // One more tag value than the first entry of their table covers.
         tags.extend((0..VALUE_STRIDE).map(|number| tag("Note", &number.to_string())));
-        let mut game = GameBuilder::new(tags, Chess::new());
+        let mut game = GameBuilder::new(tags, ChessPosition::default());
         game.play("a3".parse()?).map_err(|_| "Illegal move")?;
         let target = game.position().clone();
         let game = game.finish(Outcome::Unknown);
-        let mut games =
-            vec![GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown); 128];
+        let mut games = vec![
+            GameBuilder::new(Vec::new(), ChessPosition::default())
+                .finish(Outcome::Unknown);
+            128
+        ];
         games[0] = game.clone();
         let (stored, start) = indexed(&path, &games)?;
         let index = only(&stored)?;
@@ -1894,9 +1909,9 @@ mod tests {
         let name = format!("zobrist-index-order-{}", process::id());
         let directory = StagingDirectory::beside(&env::temp_dir().join(name))?;
         let path = directory.0.join("games");
-        let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+        let game = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
         let (database, start) = indexed(&path, &vec![game; GAMES])?;
-        let Games::Common(list) = only(&database)?.find(&Chess::new())? else {
+        let Games::Common(list) = only(&database)?.find(&ChessPosition::default())? else {
             return Err("No list".into());
         };
         let mut bytes = fs::read(&path)?;
@@ -1914,7 +1929,8 @@ mod tests {
         // Two sources make the search replay the games of the list one after the other.
         let sources = [database.clone(), database.clone()];
         let page = NonZeroUsize::MIN;
-        let found = Database::compare_position(&sources, &Chess::new(), None, None, page)?;
+        let found =
+            Database::compare_position(&sources, &ChessPosition::default(), None, None, page)?;
         assert_eq!(found.total, 2 * GAMES);
         Ok(())
     }
@@ -1926,7 +1942,8 @@ mod tests {
         let path = directory.0.join("games");
         let game = |site: String| {
             let name = "Site".to_owned();
-            GameBuilder::new(vec![Tag { name, value: site }], Chess::new()).finish(Outcome::Unknown)
+            GameBuilder::new(vec![Tag { name, value: site }], ChessPosition::default())
+                .finish(Outcome::Unknown)
         };
         let mut writer = DatabaseWriter::create(&path)?;
         for number in 0..200 {
@@ -1949,7 +1966,7 @@ mod tests {
         let name = format!("zobrist-index-pieces-{}", process::id());
         let directory = StagingDirectory::beside(&env::temp_dir().join(name))?;
         let path = directory.0.join("games");
-        let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+        let game = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
         indexed(&path, &vec![game.clone(); 1000])?;
         let mut pieces = Vec::new();
         for _ in 0..700 {
