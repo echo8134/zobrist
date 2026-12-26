@@ -64,7 +64,7 @@ fn indexes(bytes: &[u8]) -> Vec<Range<usize>> {
         let count = array::from_fn(|index| counts[start + index]);
         u32::from_le_bytes(count) as usize
     });
-    let entries = state + 44 + 60 * segments;
+    let entries = state + 44 + 68 * segments;
     let entries = (0..indexes).map(|index| entries + 16 * index);
     let places = entries.map(|entry| (number(entry), number(entry + 8)));
     places
@@ -1294,50 +1294,21 @@ fn answers_stay_the_same_when_no_more_threads_can_be_started() -> Result<()> {
 }
 
 #[test]
-fn an_illegal_move_gets_no_index() {
-    let directory = Directory::new("illegal").unwrap();
-    let path = directory.0.join("games");
-    let games = vec![play(&[], "e4", Outcome::Unknown).unwrap(); 127];
-    store(&path, &games).unwrap();
-    let mut bytes = fs::read(&path).unwrap();
-    // The moves follow the games, which take three bytes each. The only block ends before its
-    // checksum, which is also that of the segment.
-    let (start, moves, end) = (28, 28 + 127 * 3, 28 + 127 * 5);
-    assert_eq!(bytes[moves..moves + 2], 0x070c_u16.to_le_bytes());
-    // e2 to e5, with all checksums updated.
-    bytes[moves..moves + 2].copy_from_slice(&0x090c_u16.to_le_bytes());
-    let block = crc32fast::hash(&bytes[start..end]).to_le_bytes();
-    bytes[end..end + 4].copy_from_slice(&block);
-    let state = end + 4;
-    let segment = crc32fast::hash(&block).to_le_bytes();
-    bytes[state + 100..state + 104].copy_from_slice(&segment);
-    let newest = crc32fast::hash(&bytes[state..]).to_le_bytes();
-    bytes[24..28].copy_from_slice(&newest);
-    fs::write(&path, &bytes).unwrap();
-    assert!(Database::open(&path).unwrap().verify().is_ok());
-    // The next game is the first that needs an index.
-    let error = append_database_game(&path, &games[0]).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    assert!(fs::read(&path).unwrap() == bytes);
-    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
-}
-
-#[test]
 fn a_collection_has_the_documented_layout() {
     let directory = Directory::new("layout").unwrap();
     let path = directory.0.join("games");
     store(&path, &varied_games(128).unwrap()).unwrap();
     let mut bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes[..12], *b"ZOBRIST\0\x03\0\0\0");
+    assert_eq!(bytes[..12], *b"ZOBRIST\0\x04\0\0\0");
     let state = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
     let state = usize::try_from(state).unwrap();
-    assert_eq!(bytes.len(), state + 44 + 60 + 16);
+    assert_eq!(bytes.len(), state + 44 + 68 + 16);
     // Leave out the time of the save, its checksum and that of the state.
     bytes[24..28].fill(0);
     bytes[state + 8..state + 16].fill(0);
     bytes[state + 24..state + 28].fill(0);
     // Raise the format version whenever this changes.
-    assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (32107, 975_451_193));
+    assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (16785, 901_047_621));
 }
 
 #[test]

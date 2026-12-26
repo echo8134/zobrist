@@ -150,6 +150,34 @@ impl ChessPosition {
         })
     }
 
+    /// The squares that a piece of the side to move reaches, even if its king would then be in
+    /// check. A pawn also reaches the square of a pawn's double step that it attacks, and a king
+    /// the rooks that may still castle.
+    #[must_use]
+    pub fn reached_from(&self, from: Square) -> Squares {
+        let own = self.board.of(self.turn);
+        let occupied = self.board.occupied();
+        let Some((_, piece)) = self.board.at(from).filter(|(color, _)| *color == self.turn) else {
+            return Squares::NONE;
+        };
+        let reached = match piece {
+            Piece::Pawn => {
+                let passed = self.passed_square.map_or(Squares::NONE, Squares::only);
+                let captures = self.board.of(self.turn.other()) | passed;
+                return reach::pawn(self.turn, from) & captures
+                    | reach::pawn_steps(self.turn, from, occupied);
+            }
+            Piece::King => {
+                return reach::king(from).without(own) | self.castling_rooks & own;
+            }
+            Piece::Knight => reach::knight(from),
+            Piece::Bishop => reach::bishop(from, occupied),
+            Piece::Rook => reach::rook(from, occupied),
+            Piece::Queen => reach::bishop(from, occupied) | reach::rook(from, occupied),
+        };
+        reached.without(own)
+    }
+
     /// Plays a legal move of this position.
     pub fn play(&mut self, chess_move: ChessMove) {
         let ChessMove {

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::{env, process, thread};
 
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Outcome, Tag};
-use zobrist_core::rules::{CastlingRules, ChessPosition, Coordinates, WrittenPosition};
+use zobrist_core::rules::{CastlingRules, ChessPosition, Coordinates, Fault, WrittenPosition};
 use zobrist_store::{
     Database, GameColumn, GameQuery, HeaderRanges, OpenError, PendingWrite, RatedPlayers,
     append_database_game, compose_collection, replace_database_game, upgrade_database,
@@ -19,6 +19,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const FIXTURE: &[u8] = include_bytes!("fixtures/version-1.zobrist");
 /// 130 games with an index.
 const VERSION_2: &[u8] = include_bytes!("fixtures/version-2.zobrist");
+/// The games of `games`, and the fourth again, which was added later.
+const VERSION_3: &[u8] = include_bytes!("fixtures/version-3.zobrist");
 
 struct Directory(PathBuf);
 
@@ -219,7 +221,7 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
         Database::open(&path),
         Err(OpenError::Version {
             found: 1,
-            expected: 3
+            expected: 4
         })
     ));
     upgrade(&path)?;
@@ -245,6 +247,46 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
 }
 
 #[test]
+fn a_game_with_more_moves_than_a_byte_counts_can_be_upgraded_and_added() -> Result<()> {
+    let directory = Directory::new("queens")?;
+    let written: WrittenPosition =
+        "knQ1QQQQ/pp5Q/QQ5Q/3Q3Q/Q6Q/Q6Q/Q6Q/QQQQQQQK w - - 0 1".parse()?;
+    let start = written.check(CastlingRules::Standard, &[Fault::TooManyPieces]);
+    let start = start.unwrap();
+    let game = |main: &str, variations: &[&str]| -> Result<Game> {
+        let mut builder = GameBuilder::new(Vec::new(), start.clone());
+        builder.play_uci(main.parse()?).unwrap();
+        for variation in variations {
+            builder.begin_variation().unwrap();
+            builder.play_uci(variation.parse()?).unwrap();
+            builder.end_variation();
+        }
+        Ok(builder.finish(Outcome::Unknown))
+    };
+    let games = [
+        game("h8d4", &[])?,
+        game("a1b2", &["h8d4", "a1c3"])?,
+        game("h8d4", &["h8e5"])?,
+    ];
+    let path = directory.0.join("games.zobrist");
+    fs::write(&path, version_1(&games))?;
+    upgrade(&path)?;
+    append_database_game(&path, &games[1])?;
+
+    let mut database = Database::open(&path)?;
+    database.verify()?;
+    let stored: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+    assert_eq!(stored, [&games[..], &games[1..2]].concat());
+    let mut after = start.clone();
+    after.play("h8d4".parse::<Coordinates>()?.to_move(&start).unwrap());
+    for (position, expected) in [(&start, 4), (&after, 2)] {
+        let found = database.search_position(position, None, NonZeroUsize::MIN)?;
+        assert_eq!(found.games.total, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_collection_of_version_2_keeps_its_games_and_gets_a_new_index() -> Result<()> {
     let directory = Directory::new("version-2")?;
     let path = directory.0.join("games.zobrist");
@@ -253,7 +295,7 @@ fn a_collection_of_version_2_keeps_its_games_and_gets_a_new_index() -> Result<()
         Database::open(&path),
         Err(OpenError::Version {
             found: 2,
-            expected: 3
+            expected: 4
         })
     ));
     upgrade(&path)?;
@@ -283,6 +325,34 @@ fn a_collection_of_version_2_keeps_its_games_and_gets_a_new_index() -> Result<()
     let list = database.query(&query, Some(NonZeroUsize::MIN))?;
     let numbers: Vec<_> = list.rows.iter().map(|row| row.number).collect();
     assert_eq!((list.total, numbers), (6, vec![86, 102, 118, 88, 104, 120]));
+    assert_eq!(directory.files()?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_collection_of_version_3_keeps_every_kind_of_move() -> Result<()> {
+    let directory = Directory::new("version-3")?;
+    let path = directory.0.join("games.zobrist");
+    fs::write(&path, VERSION_3)?;
+    assert!(matches!(
+        Database::open(&path),
+        Err(OpenError::Version {
+            found: 3,
+            expected: 4
+        })
+    ));
+    upgrade(&path)?;
+    let mut games = games()?;
+    games.push(games[3].clone());
+    let mut database = Database::open(&path)?;
+    database.verify()?;
+    let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+    assert_eq!(read, games);
+    let saves = database
+        .saves()
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let games: Vec<_> = saves.iter().map(|(_, games)| *games).collect();
+    assert_eq!(games, [201, 201, 200]);
     assert_eq!(directory.files()?, 1);
     Ok(())
 }

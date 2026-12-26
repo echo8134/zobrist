@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::codec::damaged;
-use crate::{MAGIC, OpenError, VERSION, index_file, read_bytes};
+use crate::{MAGIC, OpenError, VERSION, index_file, packing, read_bytes};
 
 pub(super) const PARTS: usize = 5;
 pub(super) const GAMES: usize = 0;
@@ -20,9 +20,11 @@ pub(super) const VALUES: usize = 4;
 pub(super) const HEADER: u64 = 28;
 /// Where the header names the newest state.
 pub(super) const NEWEST: u64 = 12;
-/// The bytes of a segment that share a checksum.
+/// The bytes of a segment that are packed together and share a checksum.
 pub(super) const BLOCK: usize = 16 * 1024;
-const SEGMENT_ENTRY: u64 = 60;
+const SEGMENT_ENTRY: u64 = 68;
+/// In versions 2 and 3, which did not pack the blocks.
+const UNPACKED_SEGMENT_ENTRY: u64 = 60;
 const INDEX_ENTRY: u64 = 16;
 const STATE_START: usize = 44;
 
@@ -30,6 +32,7 @@ const STATE_START: usize = 44;
 #[derive(Debug)]
 pub(super) struct Source {
     pub file: File,
+    /// Counts a packed block with all its bytes.
     #[cfg(test)]
     pub bytes_read: AtomicU64,
 }
@@ -141,13 +144,15 @@ impl Place {
     }
 }
 
-/// Five parts that lie back to back in the file, followed by the checksums of their blocks.
+/// Five parts that lie back to back in packed blocks, followed by the table of these blocks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Segment {
     pub offset: u64,
     pub games: u64,
     pub lengths: [u64; PARTS],
-    /// The checksum of the block checksums.
+    /// The bytes that the packed blocks take.
+    pub packed: u64,
+    /// The checksum of the table.
     pub checksum: u32,
 }
 
@@ -156,15 +161,80 @@ impl Segment {
         self.lengths.iter().sum()
     }
 
-    /// The bytes in the file, with the block checksums.
+    /// The bytes in the file, with the table.
     pub(super) fn stored(&self) -> u64 {
-        self.length() + self.length().div_ceil(BLOCK as u64) * 4
+        self.packed + self.length().div_ceil(BLOCK as u64) * 8
     }
 
     /// Where a part starts in this segment.
     fn start(&self, part: usize) -> u64 {
         self.lengths[..part].iter().sum()
     }
+}
+
+/// Where the blocks of a segment lie, and their checksums.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Blocks {
+    /// Where each block ends, counted from the start of the segment.
+    ends: Vec<u32>,
+    checksums: Vec<u32>,
+    /// Whether the segment has an earlier format version, which did not pack its blocks.
+    unpacked: bool,
+}
+
+impl Blocks {
+    /// Adds the checksum of the next block as the file holds it.
+    pub(super) fn add(&mut self, block: &[u8]) -> io::Result<()> {
+        let end = u64::from(self.end()) + block.len() as u64;
+        self.ends
+            .push(u32::try_from(end).map_err(io::Error::other)?);
+        self.checksums.push(crc32fast::hash(block));
+        Ok(())
+    }
+
+    /// The bytes that all blocks take.
+    pub(super) fn end(&self) -> u32 {
+        self.ends.last().copied().unwrap_or_default()
+    }
+
+    fn count(&self) -> usize {
+        self.checksums.len()
+    }
+
+    /// The table that follows the blocks.
+    pub(super) fn table(&self) -> Vec<u8> {
+        let numbers = self.ends.iter().chain(&self.checksums);
+        numbers.flat_map(|number| number.to_le_bytes()).collect()
+    }
+
+    fn from_table(table: &[u8]) -> Self {
+        let mut ends = numbers(table);
+        let checksums = ends.split_off(ends.len() / 2);
+        Self {
+            ends,
+            checksums,
+            unpacked: false,
+        }
+    }
+
+    /// The blocks of a segment of version 2 or 3, which are all full except for the last one.
+    fn from_checksums(checksums: &[u8], length: u64) -> io::Result<Self> {
+        let checksums = numbers(checksums);
+        let ends = (1..=checksums.len() as u64).map(|block| length.min(block * BLOCK as u64));
+        Ok(Self {
+            ends: ends
+                .map(|end| u32::try_from(end).map_err(|_| damaged()))
+                .collect::<io::Result<_>>()?,
+            checksums,
+            unpacked: true,
+        })
+    }
+}
+
+fn numbers(bytes: &[u8]) -> Vec<u32> {
+    let (numbers, _) = bytes.as_chunks();
+    let numbers = numbers.iter().map(|bytes| u32::from_le_bytes(*bytes));
+    numbers.collect()
 }
 
 /// A segment with what is needed to read it.
@@ -174,7 +244,7 @@ pub(super) struct StoredSegment {
     /// The bytes of each part, and the games, in the segments before this one.
     pub before: [u64; PARTS],
     pub games_before: u64,
-    pub checksums: Arc<[u32]>,
+    pub blocks: Arc<Blocks>,
 }
 
 impl StoredSegment {
@@ -184,9 +254,31 @@ impl StoredSegment {
         let start = block * BLOCK as u64;
         let length = (self.segment.length() - start).min(BLOCK as u64);
         let number = usize::try_from(block).map_err(|_| damaged())?;
-        buffer.resize(usize::try_from(length).map_err(|_| damaged())?, 0);
-        source.read(buffer, self.segment.offset + start)?;
-        if crc32fast::hash(buffer) != self.checksums[number] {
+        let length = usize::try_from(length).map_err(|_| damaged())?;
+        let ends = &self.blocks.ends;
+        let first = number.checked_sub(1).map_or(0, |before| ends[before]);
+        // One more byte says how the block is packed.
+        let stored = ends[number]
+            .checked_sub(first)
+            .and_then(|stored| usize::try_from(stored).ok())
+            .filter(|stored| *stored <= BLOCK + 1)
+            .ok_or_else(damaged)?;
+        let mut bytes = vec![0; stored];
+        source.read(&mut bytes, self.segment.offset + u64::from(first))?;
+        if crc32fast::hash(&bytes) != self.blocks.checksums[number] {
+            return Err(damaged());
+        }
+        if self.blocks.unpacked {
+            *buffer = bytes;
+        } else {
+            packing::unpack(&bytes, length, buffer)?;
+            #[cfg(test)]
+            source.bytes_read.fetch_add(
+                (length + 1).saturating_sub(stored) as u64,
+                Ordering::Relaxed,
+            );
+        }
+        if buffer.len() != length {
             return Err(damaged());
         }
         usize::try_from(byte - start).map_err(|_| damaged())
@@ -269,16 +361,31 @@ impl State {
         segments.sum::<u64>() + indexes.sum::<u64>()
     }
 
-    pub(super) fn add(&mut self, segment: Segment, checksums: Arc<[u32]>) {
+    pub(super) fn add(&mut self, segment: Segment, blocks: Arc<Blocks>) {
         self.segments.push(StoredSegment {
             segment,
             before: self.lengths(),
             games_before: self.games(),
-            checksums,
+            blocks,
         });
     }
 
     pub(super) fn read(source: &Source, place: Place) -> Result<Self, OpenError> {
+        Self::of_version(VERSION, source, place)
+    }
+
+    /// Reads a state of this version, which is at least 2.
+    pub(super) fn of_version(
+        version: u32,
+        source: &Source,
+        place: Place,
+    ) -> Result<Self, OpenError> {
+        let packed = version >= 4;
+        let (segment_entry, block_entry) = if packed {
+            (SEGMENT_ENTRY, 8)
+        } else {
+            (UNPACKED_SEGMENT_ENTRY, 4)
+        };
         let size = source.file.metadata()?.len();
         let length = usize::try_from(place.length).map_err(|_| OpenError::Damaged)?;
         if place.offset < HEADER
@@ -300,7 +407,7 @@ impl State {
         let segments = u32::from_le_bytes(read_bytes(&mut input)?);
         let indexes = u32::from_le_bytes(read_bytes(&mut input)?);
         if input.len() as u64
-            != u64::from(segments) * SEGMENT_ENTRY + u64::from(indexes) * INDEX_ENTRY
+            != u64::from(segments) * segment_entry + u64::from(indexes) * INDEX_ENTRY
         {
             return Err(OpenError::Damaged);
         }
@@ -326,29 +433,39 @@ impl State {
             for length in &mut segment.lengths {
                 *length = number()?;
             }
-            segment.checksum = u32::from_le_bytes(read_bytes(&mut input)?);
             let length = segment
                 .lengths
                 .iter()
                 .try_fold(0, |sum: u64, length| sum.checked_add(*length));
-            // Checked first, so that the sums and products of the lengths fit. A game takes at
-            // least three bytes.
-            if !lies_before(segment.offset, length)
-                || !lies_before(segment.offset, Some(segment.stored()))
+            let length = length.ok_or(OpenError::Damaged)?;
+            segment.packed = if packed {
+                u64::from_le_bytes(read_bytes(&mut input)?)
+            } else {
+                length
+            };
+            segment.checksum = u32::from_le_bytes(read_bytes(&mut input)?);
+            let table_length = length.div_ceil(BLOCK as u64) * block_entry;
+            // Checked before memory is set aside for the table. A game takes at least three bytes.
+            if !lies_before(segment.offset, segment.packed.checked_add(table_length))
                 || segment.games > segment.lengths[GAMES] / 3
             {
                 return Err(OpenError::Damaged);
             }
-            let count = segment.length().div_ceil(BLOCK as u64);
-            let count = usize::try_from(count).map_err(|_| OpenError::Damaged)?;
-            let mut checksums = vec![0; count * 4];
-            source.read(&mut checksums, segment.offset + segment.length())?;
-            if crc32fast::hash(&checksums) != segment.checksum {
+            let table_length = usize::try_from(table_length).map_err(|_| OpenError::Damaged)?;
+            let mut table = vec![0; table_length];
+            source.read(&mut table, segment.offset + segment.packed)?;
+            if crc32fast::hash(&table) != segment.checksum {
                 return Err(OpenError::Damaged);
             }
-            let (checksums, _) = checksums.as_chunks();
-            let checksums = checksums.iter().map(|bytes| u32::from_le_bytes(*bytes));
-            state.add(segment, checksums.collect());
+            let blocks = if packed {
+                Blocks::from_table(&table)
+            } else {
+                Blocks::from_checksums(&table, length)?
+            };
+            if u64::from(blocks.end()) != segment.packed {
+                return Err(OpenError::Damaged);
+            }
+            state.add(segment, Arc::new(blocks));
         }
         for _ in 0..indexes {
             let offset = u64::from_le_bytes(read_bytes(&mut input)?);
@@ -383,6 +500,7 @@ impl State {
             for length in segment.lengths {
                 bytes.extend_from_slice(&length.to_le_bytes());
             }
+            bytes.extend_from_slice(&segment.packed.to_le_bytes());
             bytes.extend_from_slice(&segment.checksum.to_le_bytes());
         }
         for (offset, length) in &self.indexes {
@@ -397,7 +515,7 @@ impl State {
         const BLOCKS: usize = 512;
         let mut runs = Vec::new();
         for segment in segments {
-            let blocks = 0..segment.checksums.len();
+            let blocks = 0..segment.blocks.count();
             runs.extend(blocks.step_by(BLOCKS).map(|first| (segment, first)));
         }
         index_file::in_order(
@@ -405,7 +523,7 @@ impl State {
             |run| {
                 let (segment, first) = runs[run];
                 let mut buffer = Vec::new();
-                for block in first..segment.checksums.len().min(first + BLOCKS) {
+                for block in first..segment.blocks.count().min(first + BLOCKS) {
                     segment.block(source, (block * BLOCK) as u64, &mut buffer)?;
                 }
                 Ok(())
@@ -420,6 +538,9 @@ pub(super) struct PartReader<'file> {
     source: &'file Source,
     segments: &'file [StoredSegment],
     part: usize,
+    /// All segments, and the one and the block that the bytes below come from.
+    all: &'file [StoredSegment],
+    held: Option<(u64, u64)>,
     /// The bytes of the part before the next one to read.
     pub position: u64,
     block: Vec<u8>,
@@ -435,25 +556,34 @@ impl<'file> PartReader<'file> {
         part: usize,
         position: u64,
     ) -> io::Result<Self> {
-        let first = segments.partition_point(|stored| {
-            stored.before[part] + stored.segment.lengths[part] <= position
-        });
-        let reader = Self {
+        let mut reader = Self {
             source,
-            segments: &segments[first..],
+            segments,
             part,
+            all: segments,
+            held: None,
             position,
             block: Vec::new(),
             next: 0,
             end: 0,
         };
-        let length = segments
-            .last()
-            .map_or(0, |last| last.before[part] + last.segment.lengths[part]);
-        if position > length {
+        reader.seek(position)?;
+        Ok(reader)
+    }
+
+    /// Goes on at this byte of the part. A block that is still in memory is not read again.
+    pub(super) fn seek(&mut self, position: u64) -> io::Result<()> {
+        let part = self.part;
+        let end = |stored: &StoredSegment| stored.before[part] + stored.segment.lengths[part];
+        if position > self.all.last().map_or(0, end) {
             return Err(damaged());
         }
-        Ok(reader)
+        let first = self.all.partition_point(|stored| end(stored) <= position);
+        self.segments = &self.all[first..];
+        self.position = position;
+        self.next = 0;
+        self.end = 0;
+        Ok(())
     }
 
     /// Reads the next bytes. A stored length can be wrong, so this sets memory aside only for
@@ -479,7 +609,14 @@ impl BufRead for PartReader<'_> {
                 continue;
             }
             let start = stored.segment.start(self.part);
-            self.next = stored.block(self.source, start + read, &mut self.block)?;
+            let block = (stored.segment.offset, (start + read) / BLOCK as u64);
+            if self.held == Some(block) {
+                self.next = usize::try_from((start + read) % BLOCK as u64).unwrap_or_default();
+            } else {
+                self.held = None;
+                self.next = stored.block(self.source, start + read, &mut self.block)?;
+                self.held = Some(block);
+            }
             let left = usize::try_from(length - read).unwrap_or(usize::MAX);
             self.end = self.block.len().min(self.next.saturating_add(left));
         }
@@ -531,7 +668,7 @@ mod tests {
                     segment,
                     before: [0; PARTS],
                     games_before: 0,
-                    checksums: Arc::default(),
+                    blocks: Arc::default(),
                 });
             }
             let bytes = state.bytes();

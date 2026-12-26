@@ -48,7 +48,7 @@ impl Offered {
             size: bytes.len().try_into().unwrap(),
             bytes,
             date,
-            format_version: 3,
+            format_version: 4,
         }
     }
 
@@ -300,7 +300,7 @@ fn a_download_lists_the_checked_file_with_its_credit() {
     let app = host.app();
     let file = json!({
         "sha256": hex::encode(Sha256::digest(&bytes)), "date": "2026-12-01", "bytes": bytes.len(),
-        "formatVersion": 3, "games": 40, "notice": NOTICE
+        "formatVersion": 4, "games": 40, "notice": NOTICE
     });
     assert_eq!(
         app.ask(json!({"type": "OfferCloudCopies"})).unwrap()["answer"],
@@ -568,7 +568,7 @@ fn a_download_that_cannot_work_leaves_nothing_behind() {
         reason
     };
     assert_eq!(
-        refused(|file| file.format_version = 4),
+        refused(|file| file.format_version = 5),
         "This database needs a newer version of Zobrist. Update the app first."
     );
     let reason = refused(|file| file.size = 4_000_000_000_000_000);
