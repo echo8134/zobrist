@@ -301,9 +301,9 @@ function gapAt(tiling: Tiling, split: number[], after: number, on = page) {
   if (gap === undefined) throw new Error("The tree has no such gap");
   return gap;
 }
-/** A custom layout that draws the first part of the root 100 pixels larger. */
-const custom = (tiling: Tiling, on = page) =>
-  resizeAtGap(tiling, gapAt(tiling, [], 0, on), 100);
+/** A custom layout that draws the first part of the root larger. */
+const custom = (tiling: Tiling, on = page, pixels = 16) =>
+  resizeAtGap(tiling, gapAt(tiling, [], 0, on), pixels);
 
 type Parts = [share: number, tree: unknown][];
 const split = (direction: string) => (parts: Parts) => ({
@@ -324,15 +324,15 @@ const rounded = (tree: Tree | undefined): unknown =>
         })),
       };
 
-test("the page starts with the board at 46 percent of the width and the notation beside it", () => {
+test("the page starts with the board at 54 percent of the width and the notation beside it", () => {
   expect(startTiling).toEqual({
     tiles: [
       { name: "Board", kind: "Board" },
       { name: "Notation", kind: "Notation" },
     ],
     tree: row([
-      [0.46, "Board"],
-      [0.54, "Notation"],
+      [0.54, "Board"],
+      [0.46, "Notation"],
     ]),
     layout: "Automatic",
   });
@@ -598,9 +598,9 @@ test("one database stands under the notation with 45 percent, and two stand side
 
   expect(one.tree).toEqual(
     row([
-      [0.46, "Board"],
+      [0.54, "Board"],
       [
-        0.54,
+        0.46,
         column([
           [0.55, "Notation"],
           [0.45, "Database"],
@@ -610,9 +610,9 @@ test("one database stands under the notation with 45 percent, and two stand side
   );
   expect(add(one, "Database").tree).toEqual(
     row([
-      [0.46, "Board"],
+      [0.54, "Board"],
       [
-        0.54,
+        0.46,
         column([
           [0.5, "Notation"],
           [
@@ -797,9 +797,9 @@ test("with neither board nor notation, the tiles of a single zone stand in a gri
 test("the comments stand directly under the notation with 22 percent of the height of both", () => {
   expect(add(startTiling, "Comments").tree).toEqual(
     row([
-      [0.46, "Board"],
+      [0.54, "Board"],
       [
-        0.54,
+        0.46,
         column([
           [0.78, "Notation"],
           [0.22, "Comments"],
@@ -821,9 +821,9 @@ test("the block of notation and comments stands where the notation stands alone"
 
   expect(rounded(one.tree)).toEqual(
     row([
-      [0.46, "Board"],
+      [0.54, "Board"],
       [
-        0.54,
+        0.46,
         column([
           [0.429, "Notation"],
           [0.121, "Comments"],
@@ -834,9 +834,9 @@ test("the block of notation and comments stands where the notation stands alone"
   );
   expect(rounded(two.tree)).toEqual(
     row([
-      [0.46, "Board"],
+      [0.54, "Board"],
       [
-        0.54,
+        0.46,
         column([
           [0.39, "Notation"],
           [0.11, "Comments"],
@@ -901,8 +901,8 @@ test("without the notation the comments are a tile of its zone, before the datab
   );
   expect(close(tiling, "Database", "Engine").tree).toEqual(
     row([
-      [0.46, "Board"],
-      [0.54, "Comments"],
+      [0.54, "Board"],
+      [0.46, "Comments"],
     ]),
   );
 });
@@ -911,26 +911,26 @@ test("the rectangles of the start fill the page with a gap of 6 pixels", () => {
   expect(drawn(startTiling)).toEqual({
     needs: { width: 478, height: 282 },
     rectangles: {
-      Board: { x: 6, y: 6, width: 485, height: 708 },
-      Notation: { x: 497, y: 6, width: 569, height: 708 },
+      Board: { x: 6, y: 6, width: 569, height: 708 },
+      Notation: { x: 581, y: 6, width: 485, height: 708 },
     },
     gaps: [
       {
         split: [],
         after: 0,
         direction: "row",
-        x: 491,
+        x: 575,
         y: 6,
         width: 6,
         height: 708,
-        sizes: [485, 569],
-        back: 255,
-        forward: 339,
+        sizes: [569, 485],
+        back: 339,
+        forward: 255,
       },
     ],
     tree: row([
-      [485 / 1054, "Board"],
-      [569 / 1054, "Notation"],
+      [569 / 1054, "Board"],
+      [485 / 1054, "Notation"],
     ]),
   });
 });
@@ -981,8 +981,8 @@ test("a drag at a gap moves it by the distance and makes the layout custom", () 
 
   expect(resized.layout).toBe("Custom");
   expect(drawn(resized).rectangles).toEqual({
-    Board: { x: 6, y: 6, width: 585, height: 708 },
-    Notation: { x: 597, y: 6, width: 469, height: 708 },
+    Board: { x: 6, y: 6, width: 669, height: 708 },
+    Notation: { x: 681, y: 6, width: 385, height: 708 },
   });
 });
 
@@ -1185,6 +1185,8 @@ test("in a custom layout the first database stands under the notation with 45 pe
 test("in a custom layout a board that is switched on takes 40 percent at the left of a row", () => {
   const tiling = custom(
     add(close(startTiling, "Board"), "Database", "Database"),
+    page,
+    100,
   );
 
   expect(rounded(add(tiling, "Board").tree)).toEqual(
@@ -1221,6 +1223,8 @@ test("in a custom layout a board that is switched on takes 42 percent when the p
 test("in a custom layout a notation that is switched on stands right of the column that holds the board", () => {
   const tiling = custom(
     add(close(startTiling, "Notation"), "Engine", "Database"),
+    page,
+    100,
   );
 
   expect(rounded(add(tiling, "Notation").tree)).toEqual(

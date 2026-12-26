@@ -376,15 +376,32 @@ describe("recorded evaluation and move times in a PGN file", () => {
     await expect(board().$("span=GM")).toBeDisplayed();
     const name = await board().$("span=Carlsen, Magnus");
     await expect(name).toBeDisplayed();
-    expect(
-      await browser.execute(
+    const fits = () =>
+      browser.execute(
         "return arguments[0].scrollWidth <= arguments[0].clientWidth",
         name,
-      ),
-    ).toBe(true);
-    expect(await board().$("aria/Next move").getLocation("y")).toBeGreaterThan(
-      await name.getLocation("y"),
-    );
+      );
+    const nextMove = () => board().$("aria/Next move").getLocation("y");
+    try {
+      // The narrowest board that still has the move controls beside the name.
+      await browser.setWindowSize(1165, 800);
+      await expect(board().$("cg-board")).toHaveSize({
+        width: 472,
+        height: 472,
+      });
+      expect(await fits()).toBe(true);
+      expect(await nextMove()).toBeLessThanOrEqual(await name.getLocation("y"));
+
+      await browser.setWindowSize(1120, 800);
+      await expect(board().$("cg-board")).toHaveSize({
+        width: 448,
+        height: 448,
+      });
+      expect(await fits()).toBe(true);
+      expect(await nextMove()).toBeGreaterThan(await name.getLocation("y"));
+    } finally {
+      await browser.setWindowSize(1280, 800);
+    }
   });
 });
 

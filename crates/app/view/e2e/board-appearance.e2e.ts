@@ -167,10 +167,10 @@ async function expectDefaultBoard(app: WebdriverIO.Browser) {
     "/pieces/cburnett/wN.svg",
   );
   const colour = await board.getCSSProperty("background-color");
-  expect(colour.parsed.hex).toBe("#fbfcff");
+  expect(colour.parsed.hex).toBe("#e8edf4");
   const gradient = await board.getCSSProperty("background-image");
-  expect(gradient.value).toContain("rgb(70, 120, 185)");
-  expect(gradient.value).toContain("rgb(251, 252, 255)");
+  expect(gradient.value).toContain("rgb(94, 130, 176)");
+  expect(gradient.value).toContain("rgb(232, 237, 244)");
   await expectCoordinates(app, "abcdefgh", "12345678");
 }
 

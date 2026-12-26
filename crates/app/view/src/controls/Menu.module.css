@@ -134,3 +134,15 @@
   font-size: var(--analysis-subtitle-size);
   line-height: var(--list-row-height);
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu {
+    animation: open var(--menu-open-time) ease-out;
+  }
+}
+
+@keyframes open {
+  from {
+    opacity: 0;
+  }
+}
