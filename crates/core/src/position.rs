@@ -1,6 +1,6 @@
 //! The notation of a position while pieces and starting rights are still being set up.
 
-use shakmaty::{Board, Color, Square};
+use crate::rules::{Board, Color, Square};
 
 const CASTLING_LETTERS: [char; 4] = ['K', 'Q', 'k', 'q'];
 
@@ -71,14 +71,14 @@ impl PositionDraft {
         halfmoves: &str,
         fullmoves: &str,
     ) -> Option<Self> {
-        let board = Board::from_ascii_board_fen(pieces.as_bytes()).ok()?;
-        if board.board_fen().to_string() != pieces {
+        let board = pieces.parse::<Board>().ok()?;
+        if board.to_string() != pieces {
             return None;
         }
         let square = en_passant.map(str::parse::<Square>).transpose().ok()?;
         let fen = format!(
             "{pieces} {} {} {} {halfmoves} {fullmoves}",
-            turn.char(),
+            turn.letter(),
             castling_text(castling),
             en_passant.unwrap_or("-")
         );

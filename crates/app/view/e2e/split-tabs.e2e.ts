@@ -123,7 +123,7 @@ const firstRows = {
   "My games": '[role="toolbar"][aria-label="My games"]',
   "Opening repertoire": "h1",
   Tactics: '[role="toolbar"][aria-label="Tactics"]',
-  Events: ':has(> [aria-label="Live"])',
+  Events: '[role="toolbar"][aria-label="Events"]',
   Engines: "h1",
 };
 
@@ -879,7 +879,7 @@ describe("split tabs and the sidebar preview", function () {
         await expect(heading(app)).toHaveText(name);
         if (name === "Engines")
           await expect(
-            shown().$('section[aria-label="Public engines"]'),
+            shown().$('section[aria-label="Local engines"]'),
           ).toBeDisplayed();
         expect(await firstRow(app, shown(), name)).toEqual(atFilesToolbar);
         if (name === "Opening repertoire")
@@ -982,9 +982,8 @@ describe("split tabs and the sidebar preview", function () {
         }
         if (name === "Events")
           for (const control of [
-            'button[aria-label="Live"]',
-            'button[aria-label="Past week"]',
             'input[aria-label="Event, player or opening"]',
+            "button=Refresh",
           ])
             await expect(right.$(control)).toBeDisplayed();
         if (name === "Engines")

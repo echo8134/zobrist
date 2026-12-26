@@ -22,11 +22,11 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Position, uci::UciMove};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_board::{AnalysisLine, AnalysisState};
 use zobrist_core::editor::{GameEditor, Place};
+use zobrist_core::rules::{ChessPosition, Coordinates};
 use zobrist_engine::{Engine, LineCount, Position as EnginePosition, numbered_moves};
 
 use super::{
@@ -205,8 +205,17 @@ impl BoardAnalysis {
         )
     }
 
+    /// Whether the player plays against an engine here, also after the last move of that game.
+    pub(super) fn has_opponent(&self) -> bool {
+        self.opponent.lock().is_some()
+    }
+
     /// What the engines beside the board have found for this position, for the Assistant.
-    pub(super) fn running_lines(&self, revision: usize, position: &Chess) -> Vec<EngineLines> {
+    pub(super) fn running_lines(
+        &self,
+        revision: usize,
+        position: &ChessPosition,
+    ) -> Vec<EngineLines> {
         self.tiles
             .iter()
             // A tile whose engine is just starting holds its lock and has no lines yet.
@@ -260,8 +269,8 @@ impl TileAnalysis {
         &self,
         revision: usize,
         command: EnginePosition,
-        position: &Chess,
-    ) -> (EnginePosition, Chess) {
+        position: &ChessPosition,
+    ) -> (EnginePosition, ChessPosition) {
         if self.threat == Some(revision)
             && let Some(threat) = EnginePosition::threat(position)
         {
@@ -401,7 +410,7 @@ impl EngineVariation {
         let Ok(moves) = self
             .moves
             .iter()
-            .map(|text| text.parse::<UciMove>())
+            .map(|text| text.parse::<Coordinates>())
             .collect::<Result<Vec<_>, _>>()
         else {
             return VariationAnswer::Refused;
@@ -444,7 +453,7 @@ impl EngineVariation {
 }
 
 impl VariationAnswer {
-    pub(super) fn insert(open: &mut super::OpenGame, moves: &[UciMove]) -> Self {
+    pub(super) fn insert(open: &mut super::OpenGame, moves: &[Coordinates]) -> Self {
         match open.edit(|editor| editor.add_variation(moves)) {
             Ok(true) => VariationAnswer::Added {
                 picture: Box::new(open.picture()),
@@ -502,8 +511,8 @@ mod tests {
     };
 
     use serde_json::json;
-    use shakmaty::fen::Fen;
     use tauri::async_runtime::block_on;
+    use zobrist_core::rules::{CastlingRules, Color, WrittenPosition};
 
     use super::*;
     use crate::ipc::{EngineAction, Games, PgnExport, Request, engines::ENGINE_START};
@@ -592,9 +601,9 @@ mod tests {
     #[test]
     fn a_threat_passes_the_move_only_at_its_revision_and_never_in_check() {
         let position = |fen: &str| {
-            fen.parse::<Fen>()
+            fen.parse::<WrittenPosition>()
                 .unwrap()
-                .into_position::<Chess>(shakmaty::CastlingMode::Standard)
+                .check(CastlingRules::Standard, &[])
                 .unwrap()
         };
         let game = || EnginePosition {
@@ -611,7 +620,7 @@ mod tests {
             search.command,
             "position fen rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"
         );
-        assert_eq!(root.turn(), shakmaty::Color::White);
+        assert_eq!(root.turn(), Color::White);
         let (search, root) = tile.follow(4, game(), &after_e4);
         assert_eq!(search.command, "position startpos moves e2e4");
         assert_eq!(root, after_e4);
@@ -703,22 +712,13 @@ mod tests {
         #[cfg(windows)]
         let program = {
             let program = directory.join("test-uci.cmd");
+            // PowerShell can take longer to start than an engine has to answer, so this program
+            // plays the engine itself.
             fs::write(
                 &program,
-                concat!(
-                    "@powershell.exe -NoProfile -NonInteractive -Command \"",
-                    "while ($line = [Console]::ReadLine()) { ",
-                    "[IO.File]::AppendAllText('%~f0.commands', $line + [Environment]::NewLine); ",
-                    "switch ($line) { ",
-                    "'uci' { 'id name Engine A'; 'id author A Team'; ",
-                    "'option name MultiPV type spin default 1 min 1 max 5'; ",
-                    "'option name Threads type spin default 1 min 1 max 8'; 'uciok' } ",
-                    "'isready' { 'readyok' } ",
-                    "'go infinite' { ",
-                    "'info depth 30 multipv 1 score cp 34 nps 7555000 pv e2e4 e7e5'; ",
-                    "'info multipv 2 score cp 12 pv d2d4 d7d5'; ",
-                    "'info multipv 3 score cp 10 pv g1f3' } ",
-                    "'quit' { exit } } }\"\r\n"
+                format!(
+                    "@set \"STAND_IN_ENGINE=%~f0\"\r\n@\"{}\" ipc::analysis::tests::plays_the_engine --exact --ignored --quiet\r\n",
+                    env::current_exe()?.display()
                 ),
             )?;
             program
@@ -728,6 +728,39 @@ mod tests {
         }
         .apply(directory)?;
         Ok(program)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "it is the engine that register_engine writes, not a check"]
+    fn plays_the_engine() -> io::Result<()> {
+        use std::io::Write as _;
+        let Some(program) = env::var_os("STAND_IN_ENGINE") else {
+            return Ok(());
+        };
+        let log = Path::new(&program).with_added_extension("commands");
+        for command in io::stdin().lines() {
+            let command = command?;
+            let mut commands = fs::File::options().create(true).append(true).open(&log)?;
+            writeln!(commands, "{command}")?;
+            let answer = match command.as_str() {
+                "uci" => {
+                    "id name Engine A\nid author A Team\n\
+                     option name MultiPV type spin default 1 min 1 max 5\n\
+                     option name Threads type spin default 1 min 1 max 8\nuciok"
+                }
+                "isready" => "readyok",
+                "go infinite" => {
+                    "info depth 30 multipv 1 score cp 34 nps 7555000 pv e2e4 e7e5\n\
+                     info multipv 2 score cp 12 pv d2d4 d7d5\n\
+                     info multipv 3 score cp 10 pv g1f3"
+                }
+                "quit" => break,
+                _ => continue,
+            };
+            writeln!(io::stdout(), "{answer}")?;
+        }
+        Ok(())
     }
 
     #[test]
@@ -860,14 +893,14 @@ mod tests {
             .analysis
             .clone();
         assert_eq!(
-            json!(analysis.running_lines(0, &Chess::default())),
+            json!(analysis.running_lines(0, &ChessPosition::default())),
             json!([{
                 "engine": "Engine A", "depth": 30,
                 "lines": ["+0.34 1. e4 e5", "+0.12 1. d4 d5", "+0.10 1. Nf3"]
             }])
         );
         assert_eq!(
-            json!(analysis.running_lines(1, &Chess::default())),
+            json!(analysis.running_lines(1, &ChessPosition::default())),
             json!([])
         );
     }

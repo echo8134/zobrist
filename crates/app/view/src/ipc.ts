@@ -98,6 +98,7 @@ export function ask<Asked extends Request>(
     request.type === "ListExercises" ||
     request.type === "AnswerExercise" ||
     request.type === "ListPuzzles" ||
+    request.type === "SyncTraining" ||
     request.type === "TrainRepertoire" ||
     request.type === "GuessMove" ||
     request.type === "EngineStrengths" ||
@@ -107,7 +108,11 @@ export function ask<Asked extends Request>(
     request.type === "CompareDatabasePosition" ||
     request.type === "ConnectCloud" ||
     request.type === "SearchCloudPosition" ||
-    request.type === "PrepareCloudGame"
+    request.type === "PrepareCloudGame" ||
+    // Rust stops a download itself when the app closes, and the next start goes on with it.
+    request.type === "ListCloudCopies" ||
+    request.type === "OfferCloudCopies" ||
+    request.type === "DownloadCloudCopy"
   )
     return answer;
   if (

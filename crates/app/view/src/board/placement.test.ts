@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { placeOf, readPlacement } from "./placement";
+import { placeOf, readPlacement, squareAt } from "./placement";
 
 test("reads the pieces of a whole FEN and of its first part", () => {
   const pieces = "4k3/8/8/3pP3/8/8/8/R3K2R";
@@ -21,4 +21,8 @@ test("places a square as the player at the bottom sees it", () => {
   expect(placeOf("g8", "white")).toEqual({ column: 6, row: 0 });
   expect(placeOf("a1", "black")).toEqual({ column: 7, row: 0 });
   expect(placeOf("g8", "black")).toEqual({ column: 1, row: 7 });
+  expect(squareAt(6, 0, "white")).toBe("g8");
+  expect(squareAt(1, 7, "black")).toBe("g8");
+  expect(squareAt(8, 0, "white")).toBeUndefined();
+  expect(squareAt(0, -1, "black")).toBeUndefined();
 });

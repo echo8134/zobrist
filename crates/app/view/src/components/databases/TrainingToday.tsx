@@ -2,6 +2,7 @@ import { GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { PageApp } from "../../component";
 import { TodayLine } from "../../controls/FilesStart";
+import { useTrainingResults } from "../../controls/trainingResults";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import { ask } from "../../ipc";
 import { useDatabases } from "./DatabasesPage";
@@ -43,6 +44,7 @@ export function TrainingToday({
 }) {
   const { entries, cards, cardsLoaded, versions } = useDatabases(false, false);
   const daily = useDaily();
+  const { results } = useTrainingResults(active);
   const [next, setNext] = useState<Awaited<ReturnType<typeof nextTraining>>>();
   // Every visit reads the list again, so positions trained since then are gone.
   useEffect(() => {
@@ -54,7 +56,7 @@ export function TrainingToday({
     return () => {
       current = false;
     };
-  }, [active, entries, cards, cardsLoaded, versions, daily]);
+  }, [active, entries, cards, cardsLoaded, versions, daily, results]);
   if (!next) return null;
   return (
     <TodayLine

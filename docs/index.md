@@ -72,6 +72,6 @@ titleTemplate: false
       <li><a href="./first-game.html"><span>2</span><h3>Open a game</h3><p>Use your own or the one in the guide, and play through it.</p></a></li>
       <li><a href="./first-game.html#_4-ask-an-engine"><span>3</span><h3>Ask an engine</h3><p>Install Stockfish with one click and see its best lines.</p></a></li>
     </ol>
-    <p class="browser">There is also a version for the browser at <a href="https://zobrist.app">zobrist.app</a>. It is in a closed beta: you can sign in, but a new account has to be approved before it works. This guide describes the app for your computer.</p>
+    <p class="browser">You can also <a href="./website.html">use Zobrist in the browser</a>. The website is in a closed beta: you can sign in, but a new account has to be approved before it works.</p>
   </section>
 </div>

@@ -152,6 +152,11 @@
   overflow-wrap: anywhere;
 }
 
+.notice {
+  padding: 0;
+  white-space: pre-line;
+}
+
 .credit a {
   color: var(--text-color);
   text-decoration: underline;

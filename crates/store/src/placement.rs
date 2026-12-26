@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use shakmaty::{Bitboard, Board, Color, Position, Rank, Role};
+use zobrist_core::rules::{Board, Color, Piece, Squares};
 
 use crate::{Database, GameSet, OpenError, PgnGameRow};
 
@@ -18,24 +18,24 @@ pub struct PlacementQuery {
 }
 
 /// The wanted pieces that do not stand on their squares.
-fn missing(wanted: &Board, board: &Board) -> Bitboard {
-    let of_colors = Color::ALL.map(|color| wanted.by_color(color) & !board.by_color(color));
-    let of_roles = Role::ALL.map(|role| wanted.by_role(role) & !board.by_role(role));
+fn missing(wanted: &Board, board: &Board) -> Squares {
+    let of_colors = Color::BOTH.map(|color| wanted.of(color) & !board.of(color));
+    let of_roles = Piece::ALL.map(|piece| wanted.all(piece) & !board.all(piece));
     of_colors
         .into_iter()
         .chain(of_roles)
-        .fold(Bitboard::EMPTY, |all, some| all | some)
+        .fold(Squares::NONE, |all, some| all | some)
 }
 
 /// Whether no later position can have the pieces. A pawn never returns to its first square, and
 /// no side gets more pieces.
-fn is_out_of_reach(wanted: &Board, missing: Bitboard, board: &Board) -> bool {
-    let first_squares = wanted.white() & Bitboard::from_rank(Rank::Second)
-        | wanted.black() & Bitboard::from_rank(Rank::Seventh);
-    (missing & wanted.pawns() & first_squares).any()
-        || Color::ALL
+fn is_out_of_reach(wanted: &Board, missing: Squares, board: &Board) -> bool {
+    let first_squares = wanted.of(Color::White) & Squares::on_rank(1)
+        | wanted.of(Color::Black) & Squares::on_rank(6);
+    !(missing & wanted.all(Piece::Pawn) & first_squares).is_empty()
+        || Color::BOTH
             .iter()
-            .any(|&color| board.by_color(color).count() < wanted.by_color(color).count())
+            .any(|&color| board.of(color).count() < wanted.of(color).count())
 }
 
 impl Database {
@@ -48,9 +48,9 @@ impl Database {
         query: &PlacementQuery,
         among: impl Fn(&PgnGameRow) -> bool + Sync,
     ) -> Result<Arc<GameSet>, OpenError> {
-        let mut wanted = vec![query.pieces.clone()];
+        let mut wanted = vec![query.pieces];
         if query.reversed {
-            wanted.push(query.pieces.clone().into_mirrored());
+            wanted.push(query.pieces.mirrored());
         }
         self.matching_games(
             &self.indexes.with_placement,

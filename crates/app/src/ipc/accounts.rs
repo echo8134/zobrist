@@ -18,12 +18,13 @@ use zobrist_online::{
 };
 use zobrist_store::PendingWrite;
 
+use super::database_collection::training_account::{self, TrainingAccountAction};
 use super::database_collection::{ImportSource, import_database};
 use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
 };
 use super::local_library::{LibraryResult, plain};
-use super::workos::{ZobristAccount, ZobristAction};
+use super::workos::{StoredSession, ZobristAccount, ZobristAction};
 use super::{ExplorerQuery, Response, RunningWrite, SharedGames, explorer::ExplorerTarget};
 
 /// Actions on this device's link to Lichess.
@@ -74,6 +75,14 @@ pub enum AccountRequest {
     ZobristAccount {
         /// The player's action.
         action: ZobristAction,
+    },
+    /// Bring the training results of this computer and of the Zobrist account together. Without a
+    /// sign-in or an answer of the server nothing happens.
+    SyncTraining,
+    /// Inspect or change what the Zobrist account keeps of the training.
+    TrainingAccount {
+        /// The player's action.
+        action: TrainingAccountAction,
     },
     /// Inspect or change the connection.
     LichessAccount {
@@ -147,6 +156,8 @@ pub enum AccountRequest {
 #[serde(rename_all = "camelCase")]
 struct Accounts {
     lichess: Option<StoredGrant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    zobrist: Option<StoredSession>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -291,8 +302,14 @@ impl AccountRequest {
                     #[cfg(desktop)]
                     drop(window.unminimize());
                     drop(window.set_focus());
-                })?;
+                });
                 Ok(Response::ZobristAccount { row })
+            }
+            Self::SyncTraining => {
+                training_account::synchronize(&directory, &window.state::<ZobristAccount>())
+            }
+            Self::TrainingAccount { action } => {
+                training_account::apply(&directory, &window.state::<ZobristAccount>(), action)
             }
             Self::LichessAccount { action } => {
                 let connection = window.state::<AccountConnection>();
@@ -449,13 +466,14 @@ impl AccountConnection {
                 &target,
                 &Accounts {
                     lichess: Some(grant),
+                    zobrist: None,
                 },
             )?;
         } else {
             record.insert("lichess".to_owned(), serde_json::to_value(grant)?);
             publish_collection(&target, &record)?;
         }
-        Ok(LibraryResult::Message { text: "Connection imported. Open User to check it. Disconnecting also revokes access for the original grant.".to_owned() })
+        Ok(LibraryResult::Message { text: "Connection imported. Open User to check it. Disconnecting here also disconnects the other profile.".to_owned() })
     }
 
     fn apply(
@@ -567,6 +585,14 @@ pub(super) fn explorer_token(directory: &Path) -> io::Result<Option<String>> {
         .map(|account| account.token))
 }
 
+pub(super) fn stored_session(directory: &Path) -> io::Result<Option<StoredSession>> {
+    Ok(read(&directory.join("accounts.json"))?.zobrist)
+}
+
+pub(super) fn store_session(directory: &Path, session: Option<StoredSession>) -> io::Result<()> {
+    update(directory, |accounts| accounts.zobrist = session)
+}
+
 /// What the Assistant learns about the connected chess sites.
 #[derive(Serialize)]
 pub(super) struct SitesSetup {
@@ -582,10 +608,14 @@ pub(super) fn sites_setup(directory: &Path) -> io::Result<SitesSetup> {
 }
 
 fn save(directory: &Path, lichess: Option<StoredGrant>) -> io::Result<()> {
+    update(directory, |accounts| accounts.lichess = lichess)
+}
+
+fn update(directory: &Path, change: impl FnOnce(&mut Accounts)) -> io::Result<()> {
     let _lock = lock_collection(directory, "accounts.lock")?;
     let path = directory.join("accounts.json");
     let mut accounts = read(&path)?;
-    accounts.lichess = lichess;
+    change(&mut accounts);
     publish_collection(&path, &accounts)
 }
 

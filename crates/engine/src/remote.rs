@@ -4,19 +4,13 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::num::NonZeroU32;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, FromSetup as _, Position as _, fen::Fen, uci::UciMove};
 use zobrist_core::game::Move;
+use zobrist_core::rules::{CastlingRules, ChessPosition, Coordinates, WrittenPosition};
 
 use super::{History, Line, LineCount, Options, Position, Snapshot, handshake, validate_options};
-
-/// Stockfish ends itself when one of the two counters of a FEN is very large. A game is a draw after
-/// 150 of these halfmoves.
-const MOST_HALFMOVES: u32 = 150;
-const MOST_FULLMOVES: NonZeroU32 = NonZeroU32::new(5000).unwrap();
 
 /// What an app asks for.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -50,9 +44,9 @@ impl Follow {
     #[must_use]
     pub fn new(
         search: usize,
-        start: &Chess,
+        start: &ChessPosition,
         moves: &[Move],
-        position: &Chess,
+        position: &ChessPosition,
         lines: LineCount,
     ) -> Self {
         let History {
@@ -73,23 +67,24 @@ impl Follow {
     /// written from the legal moves, so an engine never reads a word that an app sent.
     #[must_use]
     pub fn position(&self) -> Option<Position> {
-        let mode = CastlingMode::from_chess960(self.chess960);
-        let mut start = match &self.start {
-            Some(fen) => fen.parse::<Fen>().ok()?.into_setup(),
-            None => Fen::default().into_setup(),
+        let rules = if self.chess960 {
+            CastlingRules::Chess960
+        } else {
+            CastlingRules::Standard
         };
-        start.halfmoves = start.halfmoves.min(MOST_HALFMOVES);
-        start.fullmoves = start.fullmoves.min(MOST_FULLMOVES);
-        let start = Chess::from_setup(start, mode).ok()?;
+        let start = match &self.start {
+            Some(fen) => fen.parse().ok()?,
+            None => WrittenPosition::start(),
+        };
+        let start = start.check(rules, &[]).ok()?;
         let mut position = start.clone();
         let mut moves = Vec::with_capacity(self.moves.len());
         for coordinates in &self.moves {
             let chess_move = coordinates
-                .parse::<UciMove>()
+                .parse::<Coordinates>()
                 .ok()?
-                .to_move(&position)
-                .ok()?;
-            position.play_unchecked(chess_move);
+                .to_move(&position)?;
+            position.play(chess_move);
             moves.push(Move::Legal(chess_move));
         }
         Some(Position::after(&start, &moves, &position))

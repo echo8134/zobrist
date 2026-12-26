@@ -1,5 +1,6 @@
 import { type ComponentProps, use, useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
+import { PastedGamesLine } from "../board/PastedGames";
 import { Answered, ExerciseBoard, PreviewBoard, Site } from "../component";
 import { RecordActivity } from "../controls/activityEvents";
 import { Frame } from "../frame/Frame";
@@ -15,6 +16,7 @@ import { cloudAnswers } from "./cloudAnswers";
 import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
+import { PastedAnalyses } from "./PastedAnalyses";
 import { PhoneWelcome } from "./PhoneWelcome";
 import { usePhoneView } from "./phone";
 import { puzzleAnswers } from "./puzzles";
@@ -124,7 +126,9 @@ export default function AppFrame({
                     <PhoneWelcome />
                   </>
                 ) : (
-                  <Frame />
+                  <PastedGamesLine value={PastedAnalyses}>
+                    <Frame />
+                  </PastedGamesLine>
                 )}
               </ExerciseBoard>
             </PreviewBoard>

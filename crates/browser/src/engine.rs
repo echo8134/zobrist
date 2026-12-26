@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use shakmaty::Chess;
 use wasm_bindgen::prelude::wasm_bindgen;
 use zobrist_board::{AnalysisState, Comfortable, EngineOption};
 use zobrist_core::editor::{GameEditor, Place};
+use zobrist_core::rules::ChessPosition;
 use zobrist_engine::{Conversation, LineCount, Position, read_options, validate_options};
 
 use crate::games::read_game;
@@ -18,7 +18,7 @@ pub struct BrowserEngine {
     commands: Vec<String>,
     revision: usize,
     search: Position,
-    root: Chess,
+    root: ChessPosition,
 }
 
 #[wasm_bindgen]
@@ -158,7 +158,7 @@ const MOST_HASH: i32 = 1024;
 
 /// Reads what the page kept. A page can lose or damage it, and the engine then starts with its
 /// own settings.
-fn kept(settings: &str) -> BTreeMap<String, String> {
+pub(crate) fn kept(settings: &str) -> BTreeMap<String, String> {
     let mut settings: BTreeMap<String, String> = serde_json::from_str(settings).unwrap_or_default();
     settings.retain(|name, value| {
         name != "Hash" || value.parse().is_ok_and(|hash: i32| hash <= MOST_HASH)
@@ -166,11 +166,15 @@ fn kept(settings: &str) -> BTreeMap<String, String> {
     settings
 }
 
-fn json(value: &impl serde::Serialize) -> Result<String, String> {
+pub(crate) fn json(value: &impl serde::Serialize) -> Result<String, String> {
     serde_json::to_string(value).map_err(|error| error.to_string())
 }
 
-fn position_at(pgn: &str, place: Vec<usize>, threat: bool) -> Result<(Position, Chess), String> {
+fn position_at(
+    pgn: &str,
+    place: Vec<usize>,
+    threat: bool,
+) -> Result<(Position, ChessPosition), String> {
     let game = read_game(pgn).map_err(|_| "The engine cannot read this game.")?;
     let mut editor = GameEditor::new(game);
     editor

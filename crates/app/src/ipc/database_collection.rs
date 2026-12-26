@@ -8,6 +8,7 @@ mod open_files;
 mod puzzles;
 mod selection;
 mod training;
+pub(super) mod training_account;
 mod upgrades;
 
 pub(super) use open_files::with_position_source;
@@ -15,8 +16,8 @@ pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
 pub(super) use exercises::numbered_move;
 pub use exercises::{BetterLine, Exercise, ExerciseAnswer, ExerciseQuery, ExerciseQuestion};
-pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
-pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
+pub use game_analysis::{GameAnalysis, GamesToAnalyse};
+pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination};
 pub use library::{CitedGame, CollectionCard, CollectionTag, TagEdit};
 pub use puzzles::{Puzzle, PuzzleQuery, PuzzleQuestion};
 #[cfg(target_os = "android")]
@@ -478,7 +479,16 @@ pub(super) fn import_database(
                 member.map(|file| (file.name.as_str(), file.crc32)),
                 &destination,
                 task,
-                |_| Ok(()),
+                |problem| {
+                    // The call without a problem comes last, before the database gets its name.
+                    if problem.is_none() && task.pgn_progress().0 == 0 {
+                        return Err(io::Error::new(
+                            ErrorKind::InvalidData,
+                            "There are no games in this file, so no database was created.",
+                        ));
+                    }
+                    Ok(())
+                },
                 register,
             )
         }
@@ -512,6 +522,11 @@ pub(super) fn import_database(
                 destination.display()
             ),
         ),
+        ImportError::Create(error)
+            if error.kind() == ErrorKind::InvalidData && task.pgn_progress().0 == 0 =>
+        {
+            error
+        }
         ImportError::Create(error) => io::Error::new(
             error.kind(),
             format!("Could not create {}: {error}", destination.display()),
@@ -1192,6 +1207,34 @@ mod tests {
                 "firstProblem":"game 1 (A - B): illegal move \"Ke3\" at White's move 1, 0 moves kept"
             })
         );
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn a_file_without_games_is_refused_and_creates_no_database() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-no-games-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let source = directory.join("Notes.pgn");
+        for text in ["", "Dear Ann, this is a letter and no game at all.\n"] {
+            fs::write(&source, text)?;
+            let error = DatabaseRequest::ImportDatabase {
+                source: source.clone(),
+                member: None,
+                destination: directory.join("Notes.zobrist"),
+            }
+            .apply(&directory, None)
+            .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "There are no games in this file, so no database was created."
+            );
+            assert_eq!(fs::read_to_string(&source)?, text);
+            let left = directory
+                .read_dir()?
+                .map(|entry| Ok(entry?.file_name()))
+                .collect::<io::Result<Vec<_>>>()?;
+            assert_eq!(left, ["Notes.pgn"]);
+        }
         fs::remove_dir_all(directory)
     }
 

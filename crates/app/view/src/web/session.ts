@@ -1,3 +1,4 @@
+import { errorText } from "../ipc";
 import type { Answers } from "./answers";
 import type { Client } from "./api";
 import {
@@ -7,7 +8,13 @@ import {
   textWithComment,
 } from "./drafts";
 import type { Games } from "./games";
-import { type GameText, gameSaving, isUnsaved, openText } from "./saving";
+import {
+  type GameText,
+  gameSaving,
+  isUnsaved,
+  openText,
+  type PastedProgress,
+} from "./saving";
 
 /** The open games of one tab of the browser, in the order of its board tabs. */
 export type TabRecord = {
@@ -314,12 +321,12 @@ export function boardKeeper(games: Games, shelf: Shelf) {
           };
         },
         // Links to games open the desktop app. A game sent to the website is in its address.
-        TakeGameLink: ({ type }) => ({ type, link: null }),
+        OpenSentGame: ({ type }) => ({ type, answer: null }),
         CheckpointBoards: async ({ type, boards, selected }) => {
           if (account === current) {
             // The player went on, so the field still has the text or it was given up.
             current.comments = [];
-            current.order = boards;
+            current.order = boards.map(({ game }) => game);
             current.selected = selected;
             await write();
           }
@@ -362,6 +369,31 @@ export function boardKeeper(games: Games, shelf: Shelf) {
       if (refused.length) return refusedComments(refused);
       const reason = await saving.saveAll(api);
       return signal.aborted ? ended : reason;
+    },
+    /** Saves the games of a pasted text from this index on. The first is the game on the board. */
+    async savePasted(
+      board: number,
+      text: string,
+      from: number,
+      stopped: AbortSignal,
+      report: (progress: PastedProgress) => void,
+    ): Promise<{ refused?: string | undefined; problem: string | null }> {
+      if (!session) return { refused: ended, problem: null };
+      const { api, signal } = session;
+      try {
+        const { found, problem } = games.pasted(text);
+        const refused = await saving.savePasted(
+          api,
+          AbortSignal.any([stopped, signal]),
+          board,
+          found,
+          from,
+          report,
+        );
+        return { refused, problem };
+      } catch (error) {
+        return { refused: errorText(error), problem: null };
+      }
     },
     /**
      * How many games and refused comments a sign-out of this account would lose. First opens the

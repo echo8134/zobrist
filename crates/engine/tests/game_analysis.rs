@@ -10,12 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use shakmaty::{Color, uci::UciMove};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{GameEditor, MoveSymbol, Place};
 use zobrist_core::game::Game;
 use zobrist_core::pgn::{Entry, read_games, write_game};
-use zobrist_engine::{AnalysedGame, Comparison, GameAnalyser, Standing};
+use zobrist_core::rules::{Color, Coordinates};
+use zobrist_engine::{AnalysedGame, Comparison, GameAnalyser, GameConversation, Standing};
 
 // On Unix, another test forking as we write its sibling's script can inherit the
 // writable descriptor until exec and make the script temporarily unexecutable.
@@ -73,10 +73,10 @@ impl Fixture {
             .go_to(Place(vec![0; ply]))
             .map_err(|_| io::Error::other("the game is shorter"))?;
         let legal = |text: &str| {
-            let coordinates: UciMove = text.parse().map_err(io::Error::other)?;
+            let coordinates: Coordinates = text.parse().map_err(io::Error::other)?;
             coordinates
                 .to_move(editor.position())
-                .map_err(io::Error::other)
+                .ok_or_else(|| io::Error::other("the move is illegal"))
         };
         let (candidate, other) = (legal(candidate)?, legal(other)?);
         self.analyser
@@ -343,6 +343,57 @@ fn judges_moves_by_the_chances_they_cost_and_tells_the_better_line() -> io::Resu
 }
 
 #[test]
+fn a_game_is_judged_the_same_without_a_process() -> io::Result<()> {
+    const PGN: &str = "1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0";
+    let scores = [
+        "cp 30 pv e2e4",
+        "cp 30 pv e7e5",
+        "cp 30 pv f1c4",
+        "cp -30 pv g8f6 d2d3",
+        "cp 150 pv d2d3 g8f6",
+        "cp -60 pv g7g6 h5f3",
+        "mate 1 pv h5f7",
+    ];
+    let expected = Fixture::start("process", "id name Engine", &scores)?.analyse(PGN)?;
+    let thinking_time = Duration::from_millis(50);
+    let (mut conversation, mut commands) =
+        GameConversation::start(read_game(PGN)?, thinking_time, BTreeMap::new())
+            .map_err(io::Error::other)?;
+    let mut sent = Vec::new();
+    while !commands.is_empty() {
+        let mut next = Vec::new();
+        for command in commands {
+            let answer = match command.as_str() {
+                "uci" => vec!["uciok".to_owned()],
+                "isready" => vec!["readyok".to_owned()],
+                "go movetime 50" => {
+                    let score = scores.get(conversation.done()).copied().unwrap_or_default();
+                    vec![
+                        format!("info depth 9 score {score}"),
+                        "info depth 10 score cp 900 lowerbound pv a2a3".to_owned(),
+                        "bestmove a2a3".to_owned(),
+                    ]
+                }
+                _ => Vec::new(),
+            };
+            sent.push(command);
+            for line in answer {
+                next.extend(conversation.receive(&line).map_err(io::Error::other)?);
+            }
+        }
+        commands = next;
+    }
+    // The mate on the board needs no engine.
+    assert_eq!(
+        sent.iter().filter(|sent| *sent == "go movetime 50").count(),
+        7
+    );
+    assert_eq!(conversation.done(), 8);
+    assert_eq!(conversation.analysed(), Some(expected));
+    Ok(())
+}
+
+#[test]
 fn a_missed_mate_counts_from_after_its_first_move() -> io::Result<()> {
     let scores = [
         "cp 0 pv e2e4",
@@ -417,8 +468,8 @@ fn chooses_the_move_that_the_engine_announces_and_not_the_one_of_its_line() -> i
     let going = AtomicBool::new(false);
     let chosen = fixture.analyser.choose_move(&editor, &going)?;
     assert_eq!(
-        chosen.map(|played| played.to_string()),
-        Some("Bf1-c4".to_owned())
+        chosen.map(|played| (played.from().to_string(), played.to().to_string())),
+        Some(("f1".to_owned(), "c4".to_owned()))
     );
     let commands = fixture.commands()?;
     assert_eq!(

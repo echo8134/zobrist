@@ -10,17 +10,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use shakmaty::{
-    Color, EnPassantMode, KnownOutcome, Outcome, Position, Role, fen::Fen, uci::UciMove,
-};
 use tokio::task::spawn_blocking;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{
     GameEditor, MoveSymbol, NoSuchPlace, Place, PlacedStep, PositionSymbol, board_target,
 };
-use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
+use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move, Outcome};
 use zobrist_core::openings;
 use zobrist_core::pgn;
+use zobrist_core::rules::{ChessMove, Color, Coordinates, Piece};
 use zobrist_core::shapes::{self, Shapes};
 
 use crate::ApiError;
@@ -291,10 +289,10 @@ impl Action {
             Self::Select {} => Some(()),
             Self::Play { uci } => {
                 let parsed = uci
-                    .parse::<UciMove>()
+                    .parse::<Coordinates>()
                     .ok()
                     .filter(|parsed| parsed.to_string() == uci)?;
-                let UciMove::Normal {
+                let Coordinates::Move {
                     from,
                     to,
                     promotion,
@@ -345,13 +343,9 @@ fn side(color: Color) -> &'static str {
 
 fn result(outcome: Outcome) -> &'static str {
     match outcome {
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White,
-        }) => "whiteWin",
-        Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::Black,
-        }) => "blackWin",
-        Outcome::Known(KnownOutcome::Draw) => "draw",
+        Outcome::WhiteWin => "whiteWin",
+        Outcome::BlackWin => "blackWin",
+        Outcome::Draw => "draw",
         Outcome::Unknown => "unknown",
     }
 }
@@ -389,11 +383,11 @@ fn comment_texts(comments: &[String]) -> Vec<String> {
 }
 
 impl MoveSquares {
-    fn from_move(chess_move: shakmaty::Move, turn: Color) -> Option<Self> {
-        Some(Self {
-            from: chess_move.from()?.to_string(),
-            to: board_target(chess_move, turn).to_string(),
-        })
+    fn from_move(chess_move: ChessMove) -> Self {
+        Self {
+            from: chess_move.from().to_string(),
+            to: board_target(chess_move).to_string(),
+        }
     }
 }
 
@@ -447,7 +441,7 @@ impl NotationMove {
         if &place == current_place {
             *current = CurrentMove {
                 last_move: match node.played() {
-                    Move::Legal(chess_move) => MoveSquares::from_move(chess_move, before.turn()),
+                    Move::Legal(chess_move) => Some(MoveSquares::from_move(chess_move)),
                     Move::Null => None,
                 },
                 move_symbol,
@@ -462,7 +456,7 @@ impl NotationMove {
             position_symbol,
             number: before.fullmoves().get(),
             side: side(before.turn()),
-            text: placed.step().notation().to_string(),
+            text: placed.step().notation(),
             comments_before: comment_texts(node.comments_before()),
             comments_after: comment_texts(node.comments_after()),
             symbols: symbols
@@ -493,13 +487,11 @@ impl GamePicture {
             .filter(|chess_move| {
                 chess_move
                     .promotion()
-                    .is_none_or(|role| role == Role::Queen)
+                    .is_none_or(|piece| piece == Piece::Queen)
             })
-            .filter_map(|chess_move| {
-                Some(LegalMove {
-                    squares: MoveSquares::from_move(chess_move, position.turn())?,
-                    promotion: chess_move.is_promotion(),
-                })
+            .map(|chess_move| LegalMove {
+                squares: MoveSquares::from_move(chess_move),
+                promotion: chess_move.promotion().is_some(),
             })
             .collect();
         Self {
@@ -512,9 +504,9 @@ impl GamePicture {
                 })
                 .collect(),
             result: result(game.result()),
-            fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
+            fen: position.fen(),
             turn: side(position.turn()),
-            in_check: position.is_check(),
+            in_check: position.in_check(),
             legal_moves,
             opening: editor
                 .opening()

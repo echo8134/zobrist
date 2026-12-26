@@ -5,12 +5,15 @@ mod downloads;
 mod editor;
 #[cfg(unix)]
 mod engine;
+mod errors;
 mod feedback;
 mod invitations;
 mod log;
 mod mail;
+mod plans;
 mod puzzles;
 mod reports;
+mod status;
 mod storage;
 mod tiers;
 mod training;
@@ -25,10 +28,10 @@ use axum::http::{Request, StatusCode, header};
 use clap::Parser;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use shakmaty::{Chess, Outcome};
 use tempfile::TempDir;
 use tower::ServiceExt;
-use zobrist_core::game::{GameBuilder, Tag};
+use zobrist_core::game::{GameBuilder, Outcome, Tag};
+use zobrist_core::rules::ChessPosition;
 use zobrist_store::DatabaseWriter;
 
 use crate::reports::Reports;
@@ -61,7 +64,7 @@ fn access_code() -> String {
 
 fn library(directory: &Path) -> (String, String) {
     let mut club = DatabaseWriter::create(&directory.join("club.zobrist")).unwrap();
-    let mut other = GameBuilder::new(Vec::new(), Chess::default());
+    let mut other = GameBuilder::new(Vec::new(), ChessPosition::default());
     other.play("d4".parse().unwrap()).unwrap();
     let game = other.finish(Outcome::Unknown);
     club.push(&game).unwrap();
@@ -75,7 +78,7 @@ fn library(directory: &Path) -> (String, String) {
         name: name.into(),
         value: value.into(),
     });
-    let mut line = GameBuilder::new(tags.to_vec(), Chess::default());
+    let mut line = GameBuilder::new(tags.to_vec(), ChessPosition::default());
     for san in ["e4", "e5", "Nf3"] {
         line.play(san.parse().unwrap()).unwrap();
     }

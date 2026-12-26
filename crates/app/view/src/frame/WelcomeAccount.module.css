@@ -1,0 +1,32 @@
+.welcome {
+  width: min(var(--dialog-width), 90vw);
+  padding: var(--collection-gap);
+  text-align: center;
+}
+
+.welcome h2 {
+  margin: 0;
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.welcome p {
+  margin: var(--game-data-gap) 0 0;
+  color: var(--analysis-muted);
+}
+
+.welcome > :global(.mainButton) {
+  display: block;
+  width: 100%;
+  margin-top: var(--collection-gap);
+}
+
+.without {
+  margin-top: var(--game-data-gap);
+  padding: var(--game-data-gap);
+  border: 0;
+  background: none;
+  color: var(--analysis-muted);
+  font: inherit;
+  text-decoration: underline;
+}

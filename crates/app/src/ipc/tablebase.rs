@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use serde::Serialize;
-use shakmaty::{Chess, EnPassantMode, Position, fen::Fen, uci::UciMove};
 use ts_rs::TS;
 use zobrist_core::game::Move;
+use zobrist_core::rules::{ChessPosition, Coordinates};
 use zobrist_online::{TablebaseDistance, TablebaseError, TablebaseOutcome, TablebaseResult};
 
 use super::database_games::Continuation;
@@ -70,7 +70,7 @@ pub enum TablebaseAnswer {
     },
 }
 
-pub(super) fn unavailable_reason(position: &Chess) -> Option<String> {
+pub(super) fn unavailable_reason(position: &ChessPosition) -> Option<String> {
     let count = position.board().occupied().count();
     (count > MAX_PIECES).then(|| {
         format!("This lookup supports at most {MAX_PIECES} pieces ({count} on the board).")
@@ -78,15 +78,15 @@ pub(super) fn unavailable_reason(position: &Chess) -> Option<String> {
 }
 
 /// Answers none if a row is not a legal move here.
-fn evaluated(position: &Chess, result: TablebaseResult) -> Option<TablebaseAnswer> {
+fn evaluated(position: &ChessPosition, result: TablebaseResult) -> Option<TablebaseAnswer> {
     let moves = result
         .moves
         .into_iter()
         .map(|row| {
-            let legal = row.uci.parse::<UciMove>().ok()?.to_move(position).ok()?;
+            let legal = row.uci.parse::<Coordinates>().ok()?.to_move(position)?;
             Some(TablebaseMove::new(
                 row.san,
-                Continuation::from_move(Move::Legal(legal), position.turn())?,
+                Continuation::from_move(Move::Legal(legal))?,
                 row.outcome,
                 row.distance,
             ))
@@ -128,7 +128,7 @@ impl Games {
         let profile = profile.map(Path::to_owned);
         FirstStep::blocking_work(move || {
             let answer = if online {
-                let fen = Fen::from_position(&position, EnPassantMode::Legal).to_string();
+                let fen = position.fen();
                 zobrist_online::lookup_tablebase(&fen)
                     .and_then(|result| {
                         evaluated(&position, result).ok_or(TablebaseError::Unavailable)
@@ -150,6 +150,7 @@ impl Games {
 mod tests {
     use super::*;
     use crate::ipc::Request;
+    use zobrist_core::rules::{CastlingRules, WrittenPosition};
 
     #[test]
     fn only_the_clicked_revision_with_at_most_seven_pieces_can_start_a_request() {
@@ -203,9 +204,9 @@ mod tests {
     #[test]
     fn a_listed_promotion_can_be_played_and_an_illegal_move_refuses_the_answer() {
         let position = "8/P6k/8/8/8/8/8/K7 w - - 0 1"
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position::<Chess>(shakmaty::CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         let result = |uci: &str| TablebaseResult {
             outcome: TablebaseOutcome::Win,

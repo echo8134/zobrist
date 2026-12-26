@@ -129,27 +129,43 @@ accounts start:
 | `administrator` in an entry of `users` | This account may use `/api/admin/accounts` | `false` |
 | `administrators` in `workos` | List of WorkOS user IDs with the same right | nobody |
 | `signUp` | `approval` lets a new Google or email account wait for an administrator. `open` starts it at once while the server has room | `approval` |
-| `storage` | `totalBytes` for all accounts together and `accountBytes` for a new one | 10 GiB and 1 GiB |
+| `storage` | `totalBytes` for all accounts together and `accountBytes` for each plan, until an administrator changes them | 10 GiB and 1 GiB |
 | `activity` | `true` lets players agree to share [what they use](#what-players-use) | `false` |
 
 Accounts in `users` and administrators start active. Every version of an
 analysis counts towards the limit, in blocks of 4,096 bytes. An account over its
 limit can still open everything. The free disk space is not checked, so choose a
-total that the disk and its backups can hold.
+total that the disk and its backups can hold. The administration warns when the
+disk has less room than the accounts may still fill. Feedback, the log of what
+accounts use and the new collections of an update need room on top of that, so
+without a warning an update can still be too large.
 
 An administrator lists all accounts with `GET /api/admin/accounts` and decides
 with `PUT /api/admin/accounts/ID`. The body is
 `{"state":"active","storageBytes":1073741824}`, or the same with `blocked`. The
 answer is the new list. A block takes effect at the next request and deletes
-nothing. Changes need no restart.
+nothing. Without `storageBytes` the account follows its plan. Changes need no
+restart.
 
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
-changes with `{"tier":"plus"}`. It is only a label that the player sees.
+changes with `{"tier":"plus"}`. An administrator sets what the plans include, and
+the total for all accounts, on the page Accounts or with `PUT /api/admin/limits`:
+
+```json
+{"freeBytes":1073741824,"plusBytes":2147483648,"totalBytes":10737418240}
+```
+
+The server keeps the three numbers in `preview.json.analyses/limits.json`, which
+replaces `storage` in `preview.json` as a whole. Every account without a limit of
+its own changes with them at once and has `"byPlan":true` in the list. A limit
+entered for one account stays until an administrator takes it off again. The
+server refuses limits that would give all accounts together more than the total.
 
 `POST /api/admin/accounts` with `{"email":"new@example.org","storageBytes":1073741824}`
-creates an account for somebody who has not signed up yet. It is active as soon as
-they sign up with this address. Until then, `DELETE
-/api/admin/accounts/invited/new@example.org` removes it again.
+creates an account for somebody who has not signed up yet. Without `storageBytes`
+it follows the plan `free`. It is active as soon as they sign up with this
+address. Until then, `DELETE /api/admin/accounts/invited/new@example.org` removes
+it again.
 
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
@@ -158,8 +174,16 @@ of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent
 `PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
-about accounts and changes of the email settings. The entries lie in
+about accounts, changes of the email settings and looks at
+[what a player used](#what-players-use). The entries lie in
 `preview.json.analyses/log`, one file per day, and go after 90 days.
+
+`GET /api/admin/server` tells the version, the time of the last start, the memory in
+use and the free space of the disk that holds the accounts.
+
+`GET /api/admin/errors` counts what failed for players by kind, for the last 7 and the
+last 90 days. The numbers lie in `preview.json.analyses/errors.json` with full hours as
+times and name no account. Older days go at the start and every hour.
 
 To get each feedback by email too, an administrator enters an address and a key
 from [Resend](https://resend.com) under Administration, Email. A key with sending
@@ -224,6 +248,10 @@ The server answers 429 with the seconds to wait in `Retry-After` while it still
 stores another batch of the same account, and when the account has stored 1 MiB
 that day. The entries do not count towards its storage limit.
 
+An administrator reads the newest 1,000 entries of an account with
+`GET /api/admin/accounts/ID/activity?reason=support`. The reason can also be
+`error` or `abuse`. The administrators' log keeps who looked, at whom and why.
+
 The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server
 deletes days older than 90 days, the oldest days while the folder exceeds 1 GiB,
@@ -260,8 +288,12 @@ the key ID, but not the key, is part of every link. In the bucket:
 - Each version is a file named after its SHA-256 in lowercase hex. Never change one.
 
 `GET /api/collections/ID/download` answers an account that may read the collection
-with the first entry, a link in `url` and its end in `expiresAt`. `?sha256=` asks for
-another version of the list. A link works for one hour and for anyone who has it.
+with the first entry. `?sha256=` asks for one version of the list and adds a link in
+`url` and its end in `expiresAt`. A link works for one hour and for anyone who has it,
+as often as they like. So an account gets 20 links in 24 hours. Beyond that the server
+answers 429 and names the seconds to wait in `Retry-After`. The count starts again with
+the server. The server cannot see how much is downloaded, so set a limit for that at the
+storage service too.
 
 To offer a new version, upload its file first and then the list. Keep the earlier
 version for 7 days, so that a paused download can go on. To withdraw a download,
@@ -322,16 +354,21 @@ and restart the server, which joins the group only at its start.
 
 An administrator reads the hours with `GET /api/admin/engine`.
 `{"sharedSeconds":36000}` sent to `PUT /api/admin/engine` sets what all accounts
-together may use in a month (UTC). `{"seconds":3600}` sent to
-`PUT /api/admin/engine/accounts/ID` sets it for one account, and `0` takes the
-engine away within 30 seconds. Both start at 0.
+together may use in a month (UTC). Each account also has a balance, which does not
+end with the month. `{"seconds":3600,"revision":1}` sent to
+`POST /api/admin/engine/accounts/ID` adds an hour to it, and `seconds` below zero
+takes time back. `revision` is the one last read, and it rises with every change by
+an administrator. If it is another one by now, the answer is 409 and nothing changes,
+so a request that arrives twice counts once. Taking back all of it takes the engine
+away within 30 seconds. Both start at 0, and the log names every change.
 
-The server keeps the granted and the used time in `preview.json.analyses/engine.json`.
+The server keeps the balances and the used time in `preview.json.analyses/engine.json`.
 If that file is damaged, nobody has the engine, and the server neither changes
 nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
-used before it, so check the hours after every restore. A deleted account
-leaves the file with the first change or start in the next month.
+used before it, so check the balances after every restore. Read them again first
+and do not repeat a change from before it, because its `revision` could match
+again. A deleted account leaves the file with the next change or start.
 
 ## Guest layout and startup
 

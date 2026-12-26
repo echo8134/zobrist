@@ -4,9 +4,9 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process};
 
-use shakmaty::{Chess, Outcome};
-use zobrist_core::game::{Game, GameBuilder, Tag};
+use zobrist_core::game::{Game, GameBuilder, Outcome, Tag};
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::rules::ChessPosition;
 use zobrist_store::{
     Database, GameKey, PendingWrite, PgnBatch, PgnGameRow, PgnHistory, PgnState, PgnStateDetails,
     add_pgn_game, add_pgn_games, delete_pgn_game, list_pgn_games, pgn_states, prepare_pgn_restore,
@@ -167,7 +167,7 @@ fn batch_refuses_destinations_that_absorb_the_first_record() -> io::Result<()> {
 #[test]
 fn copies_the_old_bytes_and_supplies_only_missing_line_breaks() -> io::Result<()> {
     let path = target("separator");
-    let game = GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown);
+    let game = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
     let cases: &[(Option<&[u8]>, &[u8])] = &[
         (None, b"*\n\n*\n"),
         (Some(b""), b"*\n\n*\n"),
@@ -196,13 +196,13 @@ fn copies_the_old_bytes_and_supplies_only_missing_line_breaks() -> io::Result<()
 fn a_game_that_cannot_be_written_leaves_the_target_intact() -> io::Result<()> {
     let path = target("failed-write");
     fs::write(&path, b"1. e4 *")?;
-    let game = GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown);
+    let game = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
     let invalid = GameBuilder::new(
         vec![Tag {
             name: "Event".to_owned(),
             value: "two\nlines".to_owned(),
         }],
-        Chess::default(),
+        ChessPosition::default(),
     )
     .finish(Outcome::Unknown);
     let error = add_pgn_games(&path, None, |add| {
@@ -232,7 +232,7 @@ fn adding_through_a_symbolic_link_preserves_it_and_updates_its_destination() -> 
     let link = directory.join("favorite.pgn");
     let relative = std::path::Path::new("archive/mine.pgn");
     std::os::unix::fs::symlink(relative, &link)?;
-    let game = GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown);
+    let game = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
 
     fs::write(&destination, "1. e4 *")?;
     add_pgn_games(&link, None, |add| add(&game))?;
@@ -412,7 +412,7 @@ fn a_new_game_that_cannot_be_written_leaves_the_target_as_it_was() -> io::Result
             name: "Event".to_owned(),
             value: "two\nlines".to_owned(),
         }],
-        Chess::default(),
+        ChessPosition::default(),
     )
     .finish(Outcome::Unknown);
     let error = replace_pgn_game(&path, number(1)?, &invalid, None, None).unwrap_err();
@@ -769,7 +769,7 @@ fn refuses_deletion_with_read_only_history_then_retries_without_a_gap() -> io::R
     assert_eq!(
         error.to_string(),
         format!(
-            "Could not delete game 2. The current bytes could not be kept in {}. The history folder is read-only. Allow writing to this folder and try again.",
+            "Could not delete game 2. The current state of the file could not be kept in {}. The history folder is read-only. Allow writing to this folder and try again.",
             folder.display()
         )
     );

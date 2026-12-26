@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import {
   type PointerEvent,
+  use,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -33,6 +34,7 @@ import {
 } from "../board/tabs";
 import {
   AccountRevision,
+  Answered,
   type App,
   BoardIdentity,
   type Component,
@@ -40,25 +42,35 @@ import {
   LibraryRevision,
   type Notices,
   ReceivingBoards,
+  Site,
   TablebaseFilesRevision,
 } from "../component";
 import { components, type PageName } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
 import { GuidedTour } from "../controls/GuidedTour";
 import type { MenuAction } from "../controls/Menu";
+import type { WrittenBoard } from "../generated/WrittenBoard";
 import { answersOnTheirWay, ask } from "../ipc";
 import { Assistant } from "./Assistant";
-import { addStep, FeedbackSteps, noSteps, visitOf } from "./FeedbackSteps";
+import {
+  addStep,
+  FeedbackSteps,
+  noSteps,
+  type Step,
+  visitOf,
+} from "./FeedbackSteps";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type FilesRequest, type Listed, PageArea } from "./PageArea";
 import { usePaneChanges } from "./PaneChanges";
+import { placeOf, QuickFeedback } from "./QuickFeedback";
 import { sidebarOpensAtStart } from "./SidebarSettings";
 import { SplitPicker } from "./SplitPicker";
-import { copyTiles, useTiles } from "./TileLayer";
+import { copyTiles, restoreTiles, saveTiles, useTiles } from "./TileLayer";
 import { type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
 import { samplePgn, steps, welcome } from "./tourSteps";
+import { WelcomeAccount } from "./WelcomeAccount";
 
 declare global {
   interface WindowEventMap {
@@ -100,6 +112,16 @@ function newWorkspace(compare: boolean, previous?: Workspace): Workspace {
   return workspace;
 }
 
+function restoredWorkspace(tiles: string | undefined): Workspace {
+  const workspace = { compare: false };
+  const restored =
+    tiles !== undefined &&
+    restoreTiles(workspace, tiles, (tile, selection) =>
+      faceOf(tile)?.restoreSelection?.(tile, selection),
+    );
+  return restored ? workspace : newWorkspace(false);
+}
+
 function BoardWorkspace({
   tab,
   boards,
@@ -110,6 +132,7 @@ function BoardWorkspace({
   onBack,
   afterSave,
   onCompare,
+  onTilesChange,
 }: {
   tab: Tab;
   boards: Boards;
@@ -120,6 +143,7 @@ function BoardWorkspace({
   focused: boolean;
   splitAction: MenuAction;
   onCompare: () => void;
+  onTilesChange: () => void;
 }) {
   const compare = workspace.compare;
   const app = useMemo<App>(
@@ -138,6 +162,7 @@ function BoardWorkspace({
       if (!side) onCompare();
       faceOf(tile)?.startComparison?.(tile);
     },
+    onTilesChange,
   );
   return (
     <BoardIdentity value={workspace}>
@@ -245,10 +270,18 @@ export function Frame() {
     discard: () => void;
   }>();
   const [iconBarOpen, setIconBarOpen] = useState(sidebarOpensAtStart);
+  const site = use(Site);
   const [recording, setRecording] = useState(noSteps);
+  const [lastSteps, setLastSteps] = useState<readonly Step[]>([]);
+  // Absent until the first opening.
+  const [feedbackOpen, setFeedbackOpen] = useState<boolean>();
   // Absent until the first opening, so that the app reads no key before.
   const [assistantOpen, setAssistantOpen] = useState<boolean>();
-  const [tour, setTour] = useState<"For a new player" | "From the menu">();
+  const [tour, setTour] = useState<
+    "Account" | "For a new player" | "After the account" | "From the menu"
+  >();
+  const asksForAccount = use(Answered)("ZobristAccount");
+  const signsIn = useRef(false);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -257,8 +290,19 @@ export function Frame() {
   // A save or a close reads changes that React may not have drawn yet.
   const newest = useRef<Shown>({ tabs: [], page: "Home", shownTab: undefined });
   const session = useMemo(
-    () => boardSession(() => newest.current, setCheckpointProblem),
-    [],
+    () =>
+      boardSession(
+        () => newest.current,
+        setCheckpointProblem,
+        (game) => {
+          const board = workspaces.get(game);
+          return (
+            board &&
+            saveTiles(board, (tile) => faceOf(tile)?.saveSelection?.(tile))
+          );
+        },
+      ),
+    [workspaces],
   );
   const change = useCallback(
     (next: Change) => {
@@ -272,8 +316,8 @@ export function Frame() {
       }
       newest.current = apply(before, next);
       if (next.type === "RestoreBoards") {
-        for (const { game } of next.boards)
-          workspaces.set(game, newWorkspace(false));
+        for (const { game, tiles } of next.boards)
+          workspaces.set(game, restoredWorkspace(tiles));
       } else if (next.type === "closeTab") {
         workspaces.delete(next.game);
       } else if (
@@ -309,7 +353,10 @@ export function Frame() {
         if (!picker) visited.set(id, (visited.get(id) ?? new Set()).add(page));
       setShown(newest.current);
       const step = visitOf(next, before, newest.current);
-      if (step) setRecording(addStep(step));
+      if (step) {
+        setRecording(addStep(step));
+        setLastSteps((steps) => [...steps, step].slice(-5));
+      }
       session.changed(before, next);
     },
     [session, workspaces, visited],
@@ -320,6 +367,13 @@ export function Frame() {
     const heard: {
       [Notice in keyof Notices]?: (detail: Notices[Notice]) => void;
     } = {
+      zobristAccountChanged: async () => {
+        if (!signsIn.current) return;
+        const { row } = await ask({ type: "ZobristAccount", action: "State" });
+        if (row.state !== "SignedIn") return;
+        signsIn.current = false;
+        setTour("After the account");
+      },
       accountsChanged: () => updateAccounts((revision) => revision + 1),
       libraryChanged: () => updateLibrary((revision) => revision + 1),
       databaseWritten: () => updateLibrary((revision) => revision + 1),
@@ -408,6 +462,10 @@ export function Frame() {
     );
     return { tell, app, pages };
   }, [change]);
+  const drawWritten = useCallback(
+    (written: WrittenBoard) => change({ type: "drawPicture", ...written }),
+    [change],
+  );
   const hasDraft = useCallback(
     (game: number, changedOnly = false) => {
       const board = workspaces.get(game);
@@ -443,6 +501,20 @@ export function Frame() {
     close: closeBoard,
     afterSave,
   } = usePaneChanges(newest, boards, hasDraft, restoreFocus);
+  function endWelcome() {
+    setTour(undefined);
+    void ask({ type: "EndWelcome" });
+  }
+  const welcomeNewPlayer = useCallback(async () => {
+    const player = await ask({ type: "IsNewPlayer" });
+    if (!player.new) return;
+    // The website shows this frame only to a player who has signed in there.
+    const signedOut =
+      asksForAccount &&
+      (await ask({ type: "ZobristAccount", action: "State" })).row.state ===
+        "SignedOut";
+    setTour(signedOut ? "Account" : "For a new player");
+  }, [asksForAccount]);
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
     if (restoring.current !== undefined) return;
@@ -451,9 +523,7 @@ export function Frame() {
       (answer) => {
         change(answer);
         setProblem(answer.warning);
-        void ask({ type: "IsNewPlayer" }).then(
-          (player) => player.new && setTour("For a new player"),
-        );
+        void welcomeNewPlayer();
         return true;
       },
       (error: unknown) => {
@@ -462,7 +532,7 @@ export function Frame() {
         return false;
       },
     );
-  }, [change]);
+  }, [change, welcomeNewPlayer]);
 
   useLayoutEffect(() => {
     let closing: AbortController | undefined;
@@ -481,10 +551,9 @@ export function Frame() {
     };
     const openSentGames = async () => {
       while ((await restoring.current) && !document.body.inert) {
-        const { link } = await ask({ type: "TakeGameLink" });
-        if (link === null) return;
+        const { answer } = await ask({ type: "OpenSentGame" });
+        if (answer === null) return;
         setProblem(undefined);
-        const { answer } = await ask({ type: "OpenGameLink", link });
         if (answer.type === "Refused") {
           setProblem(`Could not open the game from the link. ${answer.reason}`);
           continue;
@@ -861,16 +930,28 @@ export function Frame() {
           </p>
         </dialog>
       )}
-      {tour && (
-        <Tour
-          now={() => newest.current}
-          change={change}
-          newPlayer={tour === "For a new player"}
-          onClose={() => {
+      {tour === "Account" ? (
+        <WelcomeAccount
+          onSignIn={() => {
+            // The welcome goes on once the player has signed in, or at the next start.
+            signsIn.current = true;
             setTour(undefined);
-            if (tour === "For a new player") void ask({ type: "EndWelcome" });
+            tell("connectAccount", { service: "Zobrist" });
           }}
+          onContinue={() => setTour("After the account")}
+          onLeave={endWelcome}
         />
+      ) : (
+        tour && (
+          <Tour
+            now={() => newest.current}
+            change={change}
+            newPlayer={tour === "For a new player"}
+            onClose={() =>
+              tour === "From the menu" ? setTour(undefined) : endWelcome()
+            }
+          />
+        )
       )}
       {(problem || checkpointProblem) && (
         <p role="alert" className={problemLine}>
@@ -911,6 +992,13 @@ export function Frame() {
             ? page
             : undefined
         }
+        // Only the page can stop a recording. The website brings a page that sends.
+        onFeedback={
+          recording.active || site
+            ? undefined
+            : () => setFeedbackOpen(!feedbackOpen)
+        }
+        feedbackOpen={!!feedbackOpen}
         assistantOpen={!!assistantOpen}
         onAssistant={() => setAssistantOpen(!assistantOpen)}
         onChoose={(chosen) => {
@@ -1023,6 +1111,7 @@ export function Frame() {
                         boards={boards}
                         splitAction={splitAction}
                         onCompare={() => setIconBarOpen(false)}
+                        onTilesChange={session.tilesChanged}
                       />
                     )
                   );
@@ -1102,6 +1191,23 @@ export function Frame() {
           </div>
         )}
       </div>
+      {feedbackOpen !== undefined && (
+        <QuickFeedback
+          open={feedbackOpen}
+          place={placeOf(shown)}
+          steps={lastSteps}
+          onClose={() => {
+            setFeedbackOpen(false);
+            document
+              .querySelector<HTMLElement>('nav [aria-label="Feedback"]')
+              ?.focus();
+          }}
+          onFullPage={() => {
+            setFeedbackOpen(false);
+            showPage("Feedback");
+          }}
+        />
+      )}
       {assistantOpen !== undefined && (
         <Assistant
           open={assistantOpen}
@@ -1111,10 +1217,11 @@ export function Frame() {
               name: tabName(shownBoard.picture),
             }
           }
+          onWritten={drawWritten}
           onClose={() => {
             setAssistantOpen(false);
             document
-              .querySelector<HTMLElement>('nav [aria-haspopup="dialog"]')
+              .querySelector<HTMLElement>('nav [aria-label="Assistant"]')
               ?.focus();
           }}
         />

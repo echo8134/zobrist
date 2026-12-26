@@ -1,5 +1,6 @@
 import { Database } from "lucide-react";
 import type { Component } from "../../component";
+import { CloudCopies, CloudCopyOffer } from "./CloudCopies";
 import { DatabasePane, DatabaseTools, RepertoireHints } from "./DatabasePane";
 import {
   convertPgn,
@@ -19,6 +20,16 @@ import {
 } from "./positionSearch";
 import { TrainingToday } from "./TrainingToday";
 
+function localSelection(face: object) {
+  const { comparing, selected } = positionSearch(face);
+  const compared = comparing();
+  const local = compared?.filter((path) => !explorerAt(path) && !cloudAt(path));
+  return {
+    compared: local?.length || compared?.length === 0 ? local : undefined,
+    path: selected(),
+  };
+}
+
 export const databases = {
   name: "Databases",
   beside: {
@@ -26,17 +37,24 @@ export const databases = {
     databaseTools: DatabaseTools,
     repertoireHints: RepertoireHints,
     copySelection: (source, target) => {
-      const current = positionSearch(source);
       const next = positionSearch(target);
-      const local = current
-        .comparing()
-        ?.filter((path) => !explorerAt(path) && !cloudAt(path));
       // A new board needs its own explicit permission to send a position.
-      next.compare(
-        local?.length || current.comparing()?.length === 0 ? local : undefined,
-      );
-      next.select(current.selected());
-      next.setRanges(current.ranges());
+      const { compared, path } = localSelection(source);
+      next.compare(compared);
+      next.select(path);
+      next.setRanges(positionSearch(source).ranges());
+    },
+    saveSelection: localSelection,
+    restoreSelection: (face, saved) => {
+      if (typeof saved !== "object" || saved === null) return;
+      const { compare, select } = positionSearch(face);
+      if (
+        "compared" in saved &&
+        Array.isArray(saved.compared) &&
+        saved.compared.every((path) => typeof path === "string")
+      )
+        compare(saved.compared);
+      if ("path" in saved && typeof saved.path === "string") select(saved.path);
     },
     startComparison: (target) => {
       const view = positionSearch(target);
@@ -66,9 +84,14 @@ export const databases = {
   imports: [
     { place: "Lichess", part: "Studies", view: LichessStudies },
     { place: "PGN file", part: "File", view: PgnImport },
+    {
+      place: "Zobrist databases",
+      part: "Databases",
+      view: CloudCopies,
+      offer: CloudCopyOffer,
+    },
   ],
   hears: {
-    accountsChanged: () => cloudSession.accountsChanged(),
     zobristAccountChanged: () => cloudSession.accountChanged(),
     trainRepertoire: (detail) => trainRepertoire(detail),
     convertPgn: ({ path }, app) => convertPgn(path, app),

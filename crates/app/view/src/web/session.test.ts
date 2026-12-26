@@ -131,7 +131,11 @@ function signIn(answers: Answers) {
 const ask = (request: DesktopRequest) => invoke("answer", { request });
 const restore = () => ask({ type: "RestoreBoards" });
 const checkpoint = (boards: number[], selected: number | null) =>
-  ask({ type: "CheckpointBoards", boards, selected });
+  ask({
+    type: "CheckpointBoards",
+    boards: boards.map((game) => ({ game })),
+    selected,
+  });
 
 class Field {
   blur = vi.fn();
@@ -205,9 +209,9 @@ test("the frame learns that no link waits when it asks for a sent game", async (
   const { page } = browser();
   const { keeper } = await page("one");
   signIn(await keeper.signIn(api, "ann"));
-  expect(await ask({ type: "TakeGameLink" })).toEqual({
-    type: "TakeGameLink",
-    link: null,
+  expect(await ask({ type: "OpenSentGame" })).toEqual({
+    type: "OpenSentGame",
+    answer: null,
   });
 });
 
@@ -477,6 +481,32 @@ test("a new game becomes an analysis named after its players, and the next save 
     { title: "Carlsen notes", pgn: pgn("Ann-Bob 1. e4") },
     analysis(1, "Ann-Bob"),
   );
+});
+
+test("the title of an analysis names one player too and follows the players until it is a name of its own", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  await restore();
+  const sent = async (tags: string, title?: string) => {
+    const held = title ? { ...analysis(1, "1. e4"), title } : null;
+    const text = { ...fresh(""), pgn: `${tags}\n1. e4 *\n`, held };
+    const { game } = games.open(text);
+    save.mockResolvedValueOnce(analysis(2, "1. e4"));
+    const type = title ? "SaveGame" : "SaveGameAs";
+    await ask({ type, game, path: newAnalysisPath });
+    return save.mock.lastCall?.[0].title;
+  };
+  const white = '[White "Ann"]\n';
+  const black = '[Black "Bob"]\n';
+  expect(await sent("")).toBe("New game");
+  expect(await sent(white)).toBe("Ann - Black");
+  expect(await sent(black)).toBe("White - Bob");
+  expect(await sent(white, "New game")).toBe("Ann - Black");
+  expect(await sent(white + black, "New game")).toBe("Ann - Bob");
+  expect(await sent(white + black, "Ann - Black")).toBe("Ann - Bob");
+  expect(await sent(white + black, "White - Bob")).toBe("Ann - Bob");
+  expect(await sent(white + black, "My preparation")).toBe("My preparation");
 });
 
 test("saves run in turn, each with the version of the one before", async () => {
@@ -992,4 +1022,160 @@ test("an analysis that the browser cannot read says so", async () => {
       system: "This text is not one complete PGN game.",
     },
   });
+});
+
+const pasted = `[White "Ann"]
+[Black "Bob"]
+
+1. e4 *
+
+[Event "Rook endings: Lucena"]
+
+1. d4 Ke3 *
+
+1. c4 *
+`;
+
+test("the games of a pasted text become analyses in turn, the one on the board as it is now", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  await keeper.signIn(api, "ann");
+  const { opened } = await games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text: pasted,
+  });
+  const board = opened?.game ?? 0;
+  play(games, board, "e2", "e4");
+  play(games, board, "e7", "e5");
+  const ids = [id, otherId, "0".repeat(32)];
+  save.mockImplementation(async ({ title, pgn }) => ({
+    id: ids[save.mock.calls.length - 1] ?? "",
+    title,
+    pgn,
+    version: 1,
+  }));
+  const report = vi.fn();
+  const { signal } = new AbortController();
+  expect(await keeper.savePasted(board, pasted, 0, signal, report)).toEqual({
+    refused: undefined,
+    problem:
+      'Game 2 (New game): illegal move "Ke3" at Black\'s move 1, 1 move kept',
+  });
+  expect(save.mock.calls).toEqual([
+    [{ title: "Ann - Bob", pgn: pgn("Ann-Bob 1. e4 e5") }, undefined],
+    [
+      {
+        title: "Rook endings: Lucena",
+        pgn: '[Event "Rook endings: Lucena"]\n\n1. d4 *\n',
+      },
+    ],
+    [{ title: "Pasted game 3", pgn: "1. c4 *\n" }],
+  ]);
+  expect(report.mock.calls).toMatchObject([
+    [{ saved: 1, picture: { unsaved: false } }],
+    [{ saved: 2, path: `/${otherId}/Rook endings: Lucena.pgn` }],
+    [{ saved: 3 }],
+  ]);
+  expect(games.numbers()).toEqual([board]);
+});
+
+test("saving pasted games brings an analysis on the board up to date instead of saving it twice", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const text = `${pgn("Ann-Bob 1. e4")}\n${pgn("Cid-Dan 1. d4")}`;
+  const { opened } = await games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text,
+  });
+  const board = opened?.game ?? 0;
+  const first = analysis(1, "Ann-Bob 1. e4");
+  save.mockResolvedValueOnce(first);
+  await ask({ type: "SaveGameAs", game: board, path: newAnalysisPath });
+  play(games, board, "e2", "e4");
+  play(games, board, "e7", "e5");
+  save
+    .mockResolvedValueOnce(analysis(2, "Ann-Bob 1. e4 e5"))
+    .mockResolvedValueOnce(analysis(1, "Cid-Dan 1. d4", otherId));
+  const { signal } = new AbortController();
+  await keeper.savePasted(board, text, 0, signal, vi.fn());
+  expect(save.mock.calls.slice(1)).toEqual([
+    [{ title: "Carlsen notes", pgn: pgn("Ann-Bob 1. e4 e5") }, first],
+    [{ title: "Cid - Dan", pgn: pgn("Cid-Dan 1. d4") }],
+  ]);
+  expect(keeper.unsaved()).toBe(0);
+});
+
+test("a pasted game that waits for another save is not sent after the player stops", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const { opened } = await games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text: pasted,
+  });
+  const board = opened?.game ?? 0;
+  const other = games.open(fresh("1. d4")).game;
+  const slow = later();
+  save.mockReturnValueOnce(slow.promise);
+  const running = ask({
+    type: "SaveGameAs",
+    game: other,
+    path: newAnalysisPath,
+  });
+  const stopping = new AbortController();
+  const report = vi.fn();
+  const all = keeper.savePasted(board, pasted, 0, stopping.signal, report);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  stopping.abort();
+  slow.resolve(analysis(1, "1. d4"));
+  await running;
+  expect((await all).refused).toBeUndefined();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(report).not.toHaveBeenCalled();
+});
+
+test("saving pasted games stops at a refusal, at the player's word and with the session", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  await keeper.signIn(api, "ann");
+  const { opened } = await games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text: pasted,
+  });
+  const board = opened?.game ?? 0;
+  const { signal } = new AbortController();
+  save
+    .mockResolvedValueOnce(analysis(1, "Ann-Bob 1. e4"))
+    .mockRejectedValueOnce(new ApiError(507, "Your storage is full."));
+  const report = vi.fn();
+  const refused = await keeper.savePasted(board, pasted, 0, signal, report);
+  expect(refused.refused).toMatch(
+    /^Rook endings: Lucena was not saved\. .*Your storage is full\.$/,
+  );
+  expect(report).toHaveBeenCalledTimes(1);
+
+  // Stopped while the second game is on its way.
+  const slow = later();
+  save.mockReset().mockReturnValueOnce(slow.promise);
+  const stopping = new AbortController();
+  const rest = keeper.savePasted(board, pasted, 1, stopping.signal, report);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(keeper.saving()).toBe(true);
+  stopping.abort();
+  slow.resolve(analysis(1, "1. d4", otherId));
+  expect((await rest).refused).toBeUndefined();
+  expect(report.mock.lastCall).toMatchObject([{ saved: 2 }]);
+  expect(keeper.saving()).toBe(false);
+
+  await keeper.leave(api);
+  const { refused: ended } = await keeper.savePasted(
+    board,
+    pasted,
+    2,
+    signal,
+    report,
+  );
+  expect(ended).toBe("Your session has ended.");
+  expect(save).toHaveBeenCalledTimes(1);
 });

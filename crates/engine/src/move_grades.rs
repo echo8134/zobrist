@@ -1,9 +1,8 @@
 //! How good each legal move of a position is beside the best one.
 
-use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Color, Move};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::MoveSymbol;
+use zobrist_core::rules::{ChessMove, ChessPosition, Color, Coordinates};
 
 use super::game_analysis::{Verdict, judgement};
 use super::{Line, Score};
@@ -25,17 +24,17 @@ pub enum MoveGrade {
 
 /// Grades the first move of each line. The lines begin at `position` and come in rank order.
 #[must_use]
-pub fn grade_moves(lines: &[Line], position: &Chess) -> Vec<(Move, MoveGrade)> {
+pub fn grade_moves(lines: &[Line], position: &ChessPosition) -> Vec<(ChessMove, MoveGrade)> {
     let Some(best) = lines.first() else {
         return Vec::new();
     };
-    let mut grades = Vec::<(Move, MoveGrade)>::new();
+    let mut grades = Vec::<(ChessMove, MoveGrade)>::new();
     for line in lines {
         let Some(chess_move) = line
             .moves
             .first()
-            .and_then(|text| text.parse::<UciMove>().ok())
-            .and_then(|coordinates| coordinates.to_move(position).ok())
+            .and_then(|text| text.parse::<Coordinates>().ok())
+            .and_then(|coordinates| coordinates.to_move(position))
         else {
             continue;
         };
@@ -80,9 +79,9 @@ mod tests {
                 moves: vec![(*first).to_owned()],
             })
             .collect();
-        grade_moves(&lines, &Chess::default())
+        grade_moves(&lines, &ChessPosition::default())
             .into_iter()
-            .map(|(chess_move, grade)| (chess_move.to_string(), grade))
+            .map(|(chess_move, grade)| (format!("{}{}", chess_move.from(), chess_move.to()), grade))
             .collect()
     }
 
@@ -99,13 +98,13 @@ mod tests {
                 ("a2a3", Score::Mate(-3)),
             ]),
             [
-                ("e2-e4".to_owned(), MoveGrade::Best),
-                ("d2-d4".to_owned(), MoveGrade::Best),
-                ("Ng1-f3".to_owned(), MoveGrade::Good),
-                ("b2-b4".to_owned(), MoveGrade::Dubious),
-                ("f2-f3".to_owned(), MoveGrade::Mistake),
-                ("g2-g4".to_owned(), MoveGrade::Blunder),
-                ("a2-a3".to_owned(), MoveGrade::Blunder),
+                ("e2e4".to_owned(), MoveGrade::Best),
+                ("d2d4".to_owned(), MoveGrade::Best),
+                ("g1f3".to_owned(), MoveGrade::Good),
+                ("b2b4".to_owned(), MoveGrade::Dubious),
+                ("f2f3".to_owned(), MoveGrade::Mistake),
+                ("g2g4".to_owned(), MoveGrade::Blunder),
+                ("a2a3".to_owned(), MoveGrade::Blunder),
             ]
         );
     }
@@ -135,8 +134,8 @@ mod tests {
                 ("d2d4", Score::Centipawns(-300)),
             ]),
             [
-                ("e2-e4".to_owned(), MoveGrade::Best),
-                ("d2-d4".to_owned(), MoveGrade::Good),
+                ("e2e4".to_owned(), MoveGrade::Best),
+                ("d2d4".to_owned(), MoveGrade::Good),
             ]
         );
     }

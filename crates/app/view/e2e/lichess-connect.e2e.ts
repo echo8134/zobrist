@@ -151,6 +151,21 @@ describe("connecting a Lichess account", () => {
         expect(answers.includes("RookExample")).toBe(true);
         expect(answers.includes(fixtureToken)).toBe(false);
         await capture(app, "user-lichess-connected.png");
+        // In a narrower window the button moves below the name, still inside the card.
+        await app.setWindowSize(700, 800);
+        await app.waitUntil(() =>
+          app.execute<boolean, []>("return window.innerWidth === 700"),
+        );
+        expect(
+          Number(
+            await app.execute(
+              `const button = arguments[0].getBoundingClientRect();
+               const card = arguments[0].parentElement.parentElement.getBoundingClientRect();
+               return card.bottom - button.bottom;`,
+              await app.$("button=Disconnect").getElement(),
+            ),
+          ),
+        ).toBeGreaterThan(0);
       },
       env(),
     );

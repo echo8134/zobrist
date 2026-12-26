@@ -187,6 +187,28 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* On a phone the engine shares its row with other controls. */
+.panel[data-row] header {
+  min-height: var(--icon-button-height);
+}
+
+.panel[data-row] header button {
+  width: var(--icon-button-width);
+  height: var(--icon-button-height);
+}
+
+.panel[data-row]
+  header
+  > button:not([aria-label="Stop engine"], [aria-pressed="true"]) {
+  color: var(--icon-button-color);
+}
+
+.panel[data-row] header > button svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  fill: none;
+}
+
 /* In a tile the header is the head of the tile, and the lines take the rest and scroll. */
 @container tile (min-width: 0) {
   .panel {

@@ -4,6 +4,10 @@ import { ExerciseBoard } from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
 import { IconButton } from "../../controls/IconButton";
 import { KnownForNow } from "../../controls/KnownForNow";
+import {
+  syncTrainingSoon,
+  useTrainingResults,
+} from "../../controls/trainingResults";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
 import type { ExercisePosition } from "../../generated/ExercisePosition";
 import type { Side } from "../../generated/Side";
@@ -30,6 +34,7 @@ export function RepertoireTraining({
   games,
   name,
   bothColors,
+  active,
   close,
 }: {
   path: string;
@@ -37,6 +42,7 @@ export function RepertoireTraining({
   games: number[];
   name: string;
   bothColors: boolean;
+  active: boolean;
   close: () => void;
 }) {
   const [side, play] = useState<Side | null>(null);
@@ -59,7 +65,7 @@ export function RepertoireTraining({
                 play(value === "white" || value === "black" ? value : null)
               }
             >
-              <option value="">Both colors</option>
+              <option value="">Both colours</option>
               <option value="white">White</option>
               <option value="black">Black</option>
             </select>
@@ -91,6 +97,7 @@ export function RepertoireTraining({
         side={side}
         games={games}
         daily={daily}
+        active={active}
       />
     </div>
   );
@@ -101,16 +108,21 @@ function Questions({
   side,
   games,
   daily,
+  active,
 }: {
   path: string;
   side: Side | null;
   games: number[];
   daily: Daily;
+  active: boolean;
 }) {
   const [training, setTraining] = useState<Training>();
   const [problem, report] = useState<string>();
   const [verdict, setVerdict] = useState<Verdict>();
   const [round, setRound] = useState(0);
+  const { results, hold } = useTrainingResults(active);
+  // A run through chosen games asks each position once, whatever the results are.
+  const revision = games.length > 0 ? 0 : results;
 
   const start = useCallback(() => {
     let current = true;
@@ -123,7 +135,10 @@ function Questions({
       games,
     }).then(
       ({ training }) => {
-        if (current) setTraining(training);
+        if (!current) return;
+        setTraining(training);
+        setVerdict(undefined);
+        setRound((round) => round + 1);
       },
       (cause) => {
         if (current) report(errorText(cause));
@@ -132,7 +147,7 @@ function Questions({
     return () => {
       current = false;
     };
-  }, [path, side, games, daily]);
+  }, [path, side, games, daily, revision]);
   useEffect(start, [start]);
 
   if (!training)
@@ -150,14 +165,7 @@ function Questions({
     return games.length > 0 && training.positions > 0 ? (
       <>
         <LinesDone positions={training.positions} />
-        <button
-          type="button"
-          className="actionButton"
-          onClick={() => {
-            setVerdict(undefined);
-            start();
-          }}
-        >
+        <button type="button" className="actionButton" onClick={start}>
           Start again
         </button>
       </>
@@ -178,6 +186,7 @@ function Questions({
       training={training}
       question={training.next}
       earlier={verdict}
+      onAnswer={hold}
       onNext={(next, last) => {
         setTraining(next);
         setVerdict(last);
@@ -238,6 +247,7 @@ function Question({
   training,
   question,
   earlier,
+  onAnswer,
   onNext,
 }: {
   path: string;
@@ -248,6 +258,7 @@ function Question({
   question: Question;
   /** The verdict on the move before the reply. */
   earlier: Verdict | undefined;
+  onAnswer: () => void;
   onNext: (next: Training, last?: Verdict) => void;
 }) {
   const Board = use(ExerciseBoard);
@@ -264,6 +275,7 @@ function Question({
     async (played: ExerciseMove | null) => {
       if (judging.current) return;
       judging.current = true;
+      onAnswer();
       setBusy(true);
       report(undefined);
       try {
@@ -275,6 +287,7 @@ function Question({
           missed,
         });
         setVerdict({ answer, found: played !== null });
+        syncTrainingSoon();
         if (answer.type === "Wrong" || played === null) miss(true);
         setPosition(
           answer.type === "Right"
@@ -289,7 +302,7 @@ function Question({
         setBusy(false);
       }
     },
-    [path, side, games, daily, key, missed, question],
+    [path, side, games, daily, key, missed, question, onAnswer],
   );
   const onMove = useCallback(
     (move: ExerciseMove) => void answer(move),

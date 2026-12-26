@@ -8,6 +8,7 @@ mod analysis;
 mod drawing;
 mod edit;
 mod engine_option;
+mod evaluated;
 mod picture;
 mod position;
 mod puzzle;
@@ -18,10 +19,11 @@ pub use analysis::{AnalysisLine, AnalysisState, LineStep};
 pub use drawing::{BoardShapes, ShapeEdit, ShapeEditFields};
 pub use edit::{EditableTag, MoveAction, MoveEdit, Promotion};
 pub use engine_option::{Comfortable, EngineOption};
+pub use evaluated::Evaluated;
 pub use picture::{
     CurrentPlace, EditorPicture, GameResult, LegalMove, MoveEvaluation, MoveSquares, MoveSymbol,
     NotationMove, OpeningName, PastedGame, PositionSymbol, RecordedClock, Side, Tag, comment_texts,
-    first_game, pgn_text,
+    first_game, pasted_games, pgn_text,
 };
 pub use position::{PositionDraft, PositionFields, PositionInput, square, start_position};
 pub use puzzle::{

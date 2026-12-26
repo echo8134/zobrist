@@ -336,6 +336,7 @@ describe("the Assistant", () => {
           "read_request",
           "send_request",
           "read_board",
+          "write_notes",
         ]);
         expect(JSON.stringify(provider.questions[0])).not.toContain("Ada");
         provider.lookUp([{ id: "toolu_1", name: "read_board", input: {} }]);
@@ -374,6 +375,82 @@ describe("the Assistant", () => {
         await expect(popup(app).$("p*=Can read")).toHaveText(
           "Can read: Ada - Ben",
         );
+      },
+      provider.env,
+    );
+  });
+
+  it("writes notes into the game on the board, and one Undo takes them back", async () => {
+    await visitPage(
+      work,
+      "Assistant",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await connect(app, key);
+        await expect(popup(app).$("textarea")).toBeFocused();
+        await choose(app, "Claude Late");
+        await app.$("header").$("aria/New board").click();
+        await expect(app.$("main[data-game] cg-board")).toBeDisplayed();
+        await chooseBoardTool("Edit", "Paste PGN…", app);
+        await app
+          .$("aria/PGN text")
+          .setValue(
+            '[White "Ada"]\n[Black "Ben"]\n\n1. e4 {My favourite} e5 *',
+          );
+        await app.$("aria/Open as new game").click();
+        await expect(popup(app).$("p*=Can read")).toHaveText(
+          "Can read: Ada - Ben",
+        );
+        await askWithEnter(app, "Annotate my game.");
+
+        /** Writes notes as the model does, and returns what the app answers. */
+        const writeNotes = async (notes: string) => {
+          const round = provider.questions.length;
+          const input = { text: notes };
+          provider.lookUp([
+            { id: `toolu_${round}`, name: "write_notes", input },
+          ]);
+          await app.waitUntil(() => provider.questions.length === round + 1);
+          const results = provider.questions[round]?.messages.at(-1);
+          const { content } = results as { content: { content: string }[] };
+          return content[0]?.content;
+        };
+        expect(await writeNotes("1. e4 e4 *")).toBe(
+          'Nothing changed: illegal move "e4" at Black\'s move 1.',
+        );
+        // The player moves on while the Assistant answers, and the board stays there.
+        const game = app.$("main[data-game]:not([hidden])");
+        await game.$("button=e5").click();
+        const lastMove = () =>
+          app
+            .$$("main[data-game]:not([hidden]) square.last-move")
+            .map((square) => square.getAttribute("style"));
+        await app.waitUntil(async () => (await lastMove()).length === 2);
+        const before = await lastMove();
+        expect(
+          await writeNotes("1. e4 {Takes the centre} c5 {Sharper} 2. Nf3 *"),
+        ).toBe("The notes are in the game.");
+        const holds = (words: string) =>
+          expect(game).toHaveText(expect.stringContaining(words));
+        const lacks = (words: string) =>
+          expect(game).not.toHaveText(expect.stringContaining(words));
+        await holds("Sharper");
+        await holds("Takes the centre");
+        await holds("My favourite");
+        expect(await lastMove()).toEqual(before);
+        provider.say("I added the Sicilian.");
+        provider.finish();
+        await expect(popup(app).$("button=Ask")).toBeDisplayed();
+        expect(await answers(app)).toEqual([
+          "Annotate my game.Claude LateI added the Sicilian.Wrote into the game on your board. Undo takes it back.",
+        ]);
+        await app.saveScreenshot(join(pictures, "assistant-notes.png"));
+
+        await chooseBoardTool("Edit", "Undo", app);
+        await lacks("Sharper");
+        await lacks("Takes the centre");
+        await holds("My favourite");
+        await expect(game.$("button=e5")).toBeDisplayed();
       },
       provider.env,
     );

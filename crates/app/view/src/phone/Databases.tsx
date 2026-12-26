@@ -225,6 +225,39 @@ export function Page({
   );
 }
 
+/** A row for each database. One that cannot be read cannot be chosen. */
+export function DatabaseRows({
+  databases,
+  off = false,
+  open,
+}: {
+  databases: readonly Listed[];
+  off?: boolean;
+  open: (database: DatabaseEntry) => void;
+}) {
+  return (
+    <ul className={rows}>
+      {databases.map((database) => (
+        <li key={database.path}>
+          <button
+            type="button"
+            className={row}
+            disabled={off || database.games === null}
+            onClick={() => open(database)}
+          >
+            <span>{titleOf(database.name)}</span>
+            <span className={detail}>
+              {database.games === null
+                ? "Cannot be read"
+                : counted(database.games, "game")}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The list of all databases, where a PGN file becomes a new one. */
 export function DatabaseList({
   state,
@@ -304,25 +337,7 @@ export function DatabaseList({
           </button>
         </div>
       )}
-      <ul className={rows} hidden={archive !== undefined}>
-        {databases?.map((database) => (
-          <li key={database.path}>
-            <button
-              type="button"
-              className={row}
-              disabled={database.games === null}
-              onClick={() => open(database)}
-            >
-              <span>{titleOf(database.name)}</span>
-              <span className={detail}>
-                {database.games === null
-                  ? "Cannot be read"
-                  : counted(database.games, "game")}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {!archive && <DatabaseRows databases={databases ?? []} open={open} />}
     </Page>
   );
 }

@@ -2,6 +2,7 @@
 import type { ExplorerQuery } from "./ExplorerQuery";
 import type { ExplorerTarget } from "./ExplorerTarget";
 import type { LichessAction } from "./LichessAction";
+import type { TrainingAccountAction } from "./TrainingAccountAction";
 import type { ZobristAction } from "./ZobristAction";
 
 /**
@@ -11,7 +12,11 @@ export type AccountRequest = { "type": "ZobristAccount",
 /**
  * The player's action.
  */
-action: ZobristAction, } | { "type": "LichessAccount", 
+action: ZobristAction, } | { "type": "SyncTraining" } | { "type": "TrainingAccount", 
+/**
+ * The player's action.
+ */
+action: TrainingAccountAction, } | { "type": "LichessAccount", 
 /**
  * The player's action.
  */

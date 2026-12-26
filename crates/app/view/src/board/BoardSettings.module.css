@@ -1,12 +1,12 @@
 .dialog {
-  width: min(var(--board-settings-width), 94vw);
+  width: min(var(--board-dialog-width), 94vw);
   max-height: 90vh;
   padding: var(--position-panel-padding);
 }
 
 .settings {
   container: settings / inline-size;
-  max-width: var(--board-settings-width);
+  max-width: var(--board-page-width);
 }
 
 .heading {
@@ -55,21 +55,29 @@
   height: var(--icon-button-icon-size);
 }
 
+/* The preview is as large as the window allows with the two groups below it. */
 .body {
   display: grid;
-  grid-template-columns: min(45%, var(--board-preview-width)) minmax(0, 1fr);
+  grid-template-columns:
+    min(40%, max(var(--board-preview-width), 100vh - var(--board-page-rest)))
+    minmax(0, 1fr);
   align-items: start;
   gap: var(--settings-gap);
+}
+
+.stage {
+  position: sticky;
+  top: var(--list-gap-above);
+  display: grid;
+  gap: var(--list-gap-above);
 }
 
 .preview {
   display: grid;
   grid-template: repeat(8, 1fr) / repeat(8, 1fr);
-  position: sticky;
-  top: var(--list-gap-above);
   aspect-ratio: 1;
-  width: 100%;
-  max-width: var(--board-preview-width);
+  /* The pattern of the squares needs whole pixels. */
+  width: round(down, 100%, 8px);
   overflow: hidden;
   border-radius: var(--tile-corner-radius);
 }
@@ -100,7 +108,7 @@
 .preview span::after {
   position: absolute;
   padding: 1px;
-  font: var(--coordinate-weight) 8px / 1 var(--text-font);
+  font: var(--coordinate-weight) max(8px, 0.8cqw) / 1 var(--text-font);
 }
 
 .preview [data-rank]::before {
@@ -124,21 +132,30 @@
 
 .choices {
   display: grid;
-  gap: var(--list-gap-above);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--list-gap-above) var(--settings-gap);
 }
 
-.choices fieldset {
+.body fieldset {
   min-width: 0;
   margin: 0;
-  padding: 0 0 var(--list-gap-above);
+  padding: 0;
   border: 0;
-  border-bottom: 1px solid var(--list-line-color);
 }
 
-.choices legend {
-  margin-bottom: var(--files-toolbar-gap);
+.body legend,
+.drawingGuide h3 {
+  margin: 0 0 var(--files-toolbar-gap);
   padding: 0;
+  color: var(--text-color);
+  font-size: var(--text-size);
   font-weight: var(--top-bar-name-weight);
+}
+
+/* A last group with none beside it takes the whole row too. */
+.choices .look,
+.choices > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .palettes,
@@ -300,13 +317,6 @@
   font-size: var(--analysis-subtitle-size);
 }
 
-.drawingGuide summary {
-  color: var(--text-color);
-  font-size: var(--text-size);
-  cursor: pointer;
-  width: fit-content;
-}
-
 .drawingGuide p,
 .drawingGuide ul {
   margin: var(--analysis-label-gap) 0 0;
@@ -315,7 +325,7 @@
 
 .drawingGuide ul {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
   gap: var(--analysis-label-gap);
   padding: 0;
   list-style: none;
@@ -360,14 +370,34 @@
   color: var(--refusal-color);
 }
 
+@container settings (min-width: 1200px) {
+  .body {
+    --board-sample-height: 60px;
+    --board-piece-height: 96px;
+  }
+}
+
+@container settings (max-width: 820px) {
+  .choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @container settings (max-width: 660px) {
   .body {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--list-gap-above);
   }
 
+  .stage {
+    display: contents;
+  }
+
+  .drawingGuide {
+    order: 1;
+  }
+
   .preview {
-    position: static;
     justify-self: center;
     max-width: var(--collection-width);
   }
