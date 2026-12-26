@@ -57,6 +57,7 @@
   justify-self: stretch;
   grid-template-columns: subgrid;
   align-items: center;
+  row-gap: var(--files-toolbar-gap);
   margin: 0 -24px -24px;
   padding: 16px 24px;
   border-top: 1px solid var(--list-line-color);
