@@ -167,8 +167,7 @@ export function PackageList({
       <h2>Ready-made puzzles</h2>
       <p>
         Choose puzzles by their rating on Lichess. One that you solve comes back
-        after some days, and one that you miss stays in the list. Your results
-        stay in this browser.
+        after some days, and one that you miss stays in the list.
       </p>
       <ul>
         {offered(packages, loading).map((offer) => {

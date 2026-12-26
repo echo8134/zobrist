@@ -2,7 +2,12 @@ import { expect, test, vi } from "vitest";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { Response } from "../generated/Response";
 import { answer } from "./answers";
-import { ApiError, type OfferedPuzzles } from "./api";
+import {
+  ApiError,
+  type OfferedPuzzles,
+  type TrainingNews,
+  type TrainingResult,
+} from "./api";
 import { openGames } from "./games";
 import {
   browserFiles,
@@ -78,6 +83,7 @@ async function setUp(served = [middle], denied = false) {
     write: async (sha256, bytes) => void kept.set(sha256, bytes),
     remove: async (sha256) => void kept.delete(sha256),
   };
+  const account: TrainingResult[] = [];
   const api = {
     puzzlePackages: vi.fn(async () => ({
       packages: served.map(({ offered }) => offered),
@@ -94,6 +100,21 @@ async function setUp(served = [middle], denied = false) {
         return found.file;
       },
     ),
+    syncTraining: vi.fn(
+      async (
+        _: string | null,
+        entries: TrainingResult[],
+      ): Promise<TrainingNews> => {
+        account.push(...entries);
+        return {
+          saving: true,
+          entries: [],
+          marker: "1",
+          more: false,
+          refused: [],
+        };
+      },
+    ),
   };
   const games = await openGames(vi.fn());
   const rust = await import("./rust/zobrist_browser");
@@ -101,33 +122,38 @@ async function setUp(served = [middle], denied = false) {
   const results: Record<string, string> = {
     "zobrist.training.ada.AAAAAAAAAAAAAAAA": '{"version":1,',
   };
+  const methods = {
+    getItem: (key: string) => results[key] ?? null,
+    setItem: (key: string, value: string) => {
+      results[key] = value;
+    },
+    removeItem: (key: string) => {
+      delete results[key];
+    },
+  };
   const storage = new Proxy(results, {
-    get: (kept, name) =>
-      name === "getItem"
-        ? (key: string) => kept[key] ?? null
-        : (key: string, value: string) => {
-            kept[key] = value;
-          },
+    get: (_, name) => methods[name as keyof typeof methods],
   }) as unknown as Storage;
-  vi.stubGlobal("window", {
-    get localStorage() {
+  const window = Object.defineProperty(new EventTarget(), "localStorage", {
+    get() {
       if (denied) throw new Error("The operation is insecure.");
       return storage;
     },
   });
+  vi.stubGlobal("window", window);
   const { answers, leave } = puzzleAnswers(api, "ada", rust, games, files);
   const ask = <Asked extends DesktopRequest>(request: Asked) =>
     answer({ ...games.answers, ...answers }, request) as Promise<
       Extract<Response, { type: Asked["type"] }>
     >;
-  return { ask, api, kept, results, leave };
+  return { ask, api, kept, results, account, leave };
 }
 
 const { id } = middle.offered;
 const downloaded = { type: "DownloadPuzzlePackage", downloaded: true };
 
-test("a downloaded package is solved, and the browser keeps its first try", async () => {
-  const { ask, results } = await setUp();
+test("a downloaded package is solved, and its first try reaches the account", async () => {
+  const { ask, account } = await setUp();
   const listed = {
     id,
     minRating: 1500,
@@ -165,7 +191,7 @@ test("a downloaded package is solved, and the browser keeps its first try", asyn
     missed: false,
   });
   expect(reply.answer).toMatchObject({ type: "Reply", notation: "30. Rb8+" });
-  expect(Object.keys(results)).toHaveLength(1);
+  expect(account).toEqual([]);
   const end = await ask({
     ...question,
     found: [check],
@@ -176,7 +202,8 @@ test("a downloaded package is solved, and the browser keeps its first try", asyn
     type: "Solved",
     solution: "30. Rb8+ Rd8 31. Rxd8#",
   });
-  expect(JSON.parse(Object.values(results)[1] ?? "")).toEqual({
+  await vi.waitFor(() => expect(account).toHaveLength(1));
+  expect(account[0]?.body).toEqual({
     version: 1,
     type: "puzzle",
     position: "6k1/r2r1ppp/8/8/8/8/5PPP/1R4K1 w - -",
@@ -344,4 +371,60 @@ test("without storage a package lasts until the page is closed", async () => {
   expect((await files.read("a"))?.byteLength).toBe(8);
   await files.remove("a");
   expect(await files.names()).toEqual([]);
+});
+
+test("a result without a connection reaches the account once it is back", async () => {
+  const { ask, api, account, results } = await setUp();
+  await ask({ type: "DownloadPuzzlePackage", id });
+  api.syncTraining.mockRejectedValue(new Error("Offline"));
+  await ask({
+    type: "AnswerPackagePuzzle",
+    id,
+    number: 1,
+    found: [],
+    played: null,
+    missed: false,
+  });
+  expect(Object.keys(results)).toHaveLength(2);
+  const { puzzles } = await ask({
+    type: "ListPackagePuzzles",
+    id,
+    from: 1,
+    all: false,
+  });
+  expect(puzzles.map(({ last }) => last)).toEqual(["Missed", null]);
+  api.syncTraining.mockReset();
+  api.syncTraining.mockImplementation(async (_, entries) => {
+    account.push(...entries);
+    return {
+      saving: true,
+      entries: [],
+      marker: "1",
+      more: false,
+      refused: [],
+    };
+  });
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() => expect(account).toHaveLength(1));
+  expect(Object.keys(results)).toHaveLength(1);
+});
+
+test("an answer that never comes holds up no puzzle", async () => {
+  const { ask, api } = await setUp();
+  await ask({ type: "DownloadPuzzlePackage", id });
+  api.syncTraining.mockImplementation(() => new Promise(() => {}));
+  vi.useFakeTimers();
+  try {
+    const list = ask({
+      type: "ListPackagePuzzles",
+      id,
+      from: 1,
+      all: false,
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    vi.useRealTimers();
+    expect((await list).puzzles).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
