@@ -242,6 +242,7 @@ async fn an_external_report_never_carries_the_local_reference() {
     let reports = Reports {
         server: Some(server.clone()),
         web: None,
+        clock: std::time::Instant::now,
     };
     preview.diagnose(diagnostics.path(), reports);
     let id = preview.create_analysis().await;
