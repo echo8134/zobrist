@@ -12,11 +12,11 @@ workspace = true
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
-zobrist-core = { path = "../core", version = "0.5.0" }
+zobrist-core = { path = "../core", version = "0.6.0" }
 
 [dev-dependencies]
 serde_json = "1.0.154"
 
 # A phone lets no app start another program, so there the engine is a part of the app.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-zobrist-stockfish = { path = "../stockfish", version = "0.5.0" }
+zobrist-stockfish = { path = "../stockfish", version = "0.6.0" }
