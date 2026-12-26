@@ -16,13 +16,13 @@ const KEY: &str = "re_test_key";
 
 /// Stands in for Resend. It accepts one key and records what it would send.
 #[derive(Clone, Default)]
-struct Resend {
+pub(super) struct Resend {
     sent: Arc<Mutex<Vec<Value>>>,
     unreachable: Arc<Mutex<bool>>,
 }
 
 impl Resend {
-    fn attach(&self, preview: &mut Preview) {
+    pub(super) fn attach(&self, preview: &mut Preview) {
         let path = preview.directory.path().join("config.json");
         let mut options = arguments(&path, &["--port", "8134"]);
         let resend = self.clone();
@@ -39,13 +39,13 @@ impl Resend {
         preview.app = crate::router(&options, Reports::default(), super::workos::exchange).unwrap();
     }
 
-    fn take(&self) -> Vec<Value> {
+    pub(super) fn take(&self) -> Vec<Value> {
         std::mem::take(&mut *self.sent.lock().unwrap())
     }
 }
 
 impl Preview {
-    fn with_email(resend: &Resend) -> Self {
+    pub(super) fn with_email(resend: &Resend) -> Self {
         let mut preview = Self::administered(&json!({
             "workos":{"clientId":"client_preview"}, "signUp":"open"
         }));
@@ -64,7 +64,7 @@ impl Preview {
         self.api(request, status).await
     }
 
-    async fn turn_on(&self) {
+    pub(super) async fn turn_on(&self) {
         let settings = json!({"to":"team@example.test","key":KEY});
         assert_eq!(
             self.email("PUT", &self.alice, &settings, StatusCode::OK)
@@ -85,11 +85,12 @@ impl Preview {
     }
 
     async fn feedback(&self) -> Vec<Value> {
-        self.get("/api/admin/feedback", &self.alice, StatusCode::OK)
-            .await["items"]
+        self.cases().await["cases"]
             .as_array()
             .unwrap()
-            .clone()
+            .iter()
+            .flat_map(|case| case["messages"].as_array().unwrap().clone())
+            .collect()
     }
 }
 
@@ -138,7 +139,7 @@ async fn emails_start_after_a_test_email_and_survive_a_restart() {
         [json!({
             "from":"Zobrist feedback <no-reply@example.test>",
             "to":["team@example.test"],
-            "subject":"Feedback from Bob",
+            "subject":"Case 2: feedback from Bob",
             "text":"The engine stops.\n\nBob, bob\nDesktop 0.6.0"
         })]
     );
@@ -171,7 +172,7 @@ async fn an_answer_to_the_email_goes_to_the_player() {
         [json!({
             "from":"Zobrist feedback <no-reply@example.test>",
             "to":["team@example.test"],
-            "subject":"Feedback from Alice",
+            "subject":"Case 1: feedback from Alice",
             "text":"Hello\n\nAlice, same@example.test\nWeb",
             "reply_to":"same@example.test"
         })]
@@ -193,7 +194,7 @@ async fn a_name_with_line_breaks_stays_in_one_line_of_the_subject() {
     preview.bob_sends("Hello").await;
     assert_eq!(
         resend.take()[0]["subject"],
-        format!("Feedback from BobBcc: {}", "x".repeat(92))
+        format!("Case 1: feedback from BobBcc: {}", "x".repeat(92))
     );
 }
 
@@ -292,17 +293,21 @@ async fn feedback_is_kept_and_marked_when_its_email_does_not_leave() {
     assert_eq!(kept[0]["text"], "Lost");
     assert_eq!(kept[0]["notEmailed"], true);
 
-    let mark = Request::put(format!(
-        "/api/admin/feedback/bob/{}",
+    preview.bob_sends("Another").await;
+    let path = format!(
+        "/api/admin/cases/2/messages/{}",
         kept[0]["id"].as_str().unwrap()
-    ))
-    .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
-    .header(header::CONTENT_TYPE, "application/json")
-    .body(Body::from(r#"{"done":true}"#))
-    .unwrap();
-    let marked = preview.api(mark, StatusCode::OK).await;
-    assert_eq!(marked["done"], true);
-    assert_eq!(marked["notEmailed"], true);
+    );
+    let request = Request::put(path)
+        .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+        .body(Body::empty())
+        .unwrap();
+    let moved = preview.api(request, StatusCode::OK).await;
+    let messages = moved["cases"][0]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    for message in messages {
+        assert_eq!(message["notEmailed"], true);
+    }
 }
 
 #[tokio::test]

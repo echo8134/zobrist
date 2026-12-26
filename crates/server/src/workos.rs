@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::{FormRejection, QueryRejection};
@@ -96,6 +96,8 @@ impl Browsers {
 
 struct Session {
     user: User,
+    /// Lives as long as the account that signed in, not as its ID.
+    account: Weak<()>,
     nonce: String,
     sid: String,
     expires: u64,
@@ -125,7 +127,10 @@ impl WorkOs {
     fn browsers(&self) -> Result<MutexGuard<'_, Browsers>, Failure> {
         let mut browsers = self.browsers.lock().map_err(|_| Failure::Failed)?;
         let now = now();
-        browsers.sessions.retain(|_, session| session.expires > now);
+        // A new sign-up of the same person must not revive the sessions of a deleted account.
+        browsers
+            .sessions
+            .retain(|_, session| session.expires > now && session.account.strong_count() > 0);
         Ok(browsers)
     }
 
@@ -479,11 +484,13 @@ impl WorkOs {
             .to_owned(),
             collections: self.collections.clone(),
         };
-        self.storage
+        let account = self
+            .storage
             .sign_in(&user.id, &user.name, &profile.email, signed_in)
             .map_err(|_| Failure::Failed)?;
         Ok(Session {
             user,
+            account,
             nonce: random()?,
             sid: claims.sid,
             expires: claims.exp,

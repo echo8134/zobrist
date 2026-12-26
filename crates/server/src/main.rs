@@ -4,6 +4,7 @@ mod accounts;
 mod activity;
 mod administration;
 mod analyses;
+mod cases;
 mod diagnostics;
 mod downloads;
 mod editor;
@@ -44,10 +45,12 @@ use tokio::net::TcpListener;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use accounts::{Accounts, Collection, User};
+use activity::Activity;
 use diagnostics::SaveDiagnostics;
 use downloads::Bucket;
 use engine::{SignIn, TimeLeft};
 use errors::Errors;
+use feedback::Feedback;
 use mail::Mail;
 use origin::Origin;
 use reports::Reports;
@@ -112,6 +115,9 @@ fn router(
         arguments.post.clone(),
         storage.log().clone(),
     );
+    let feedback = Feedback::open(storage.clone(), mail.clone());
+    // Entries from before the log was turned off still go in time and with their account.
+    let activity = Activity::open(storage.clone());
     let web_errors = reports.web.is_some();
     let engine = engine::Remote::open(storage.clone(), arguments.engine_socket.clone());
     let hours = engine.clone();
@@ -137,12 +143,13 @@ fn router(
         ))
         .merge(editor::routes())
         .merge(training::routes(storage.clone()))
-        .merge(feedback::routes(storage.clone(), mail.clone()))
+        .merge(feedback::routes(feedback.clone()))
+        .merge(cases::routes(feedback.clone()))
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
         .merge(engine::routes(engine.clone(), storage.clone()))
         .merge(if accounts.activity {
-            activity::routes(storage.clone())
+            activity::routes(activity.clone())
         } else {
             Router::new()
         })
@@ -156,7 +163,12 @@ fn router(
             errors.clone(),
             web_errors || reports.server.is_some(),
         ))
-        .merge(administration::routes(storage))
+        .merge(administration::routes(
+            storage,
+            activity,
+            engine.clone(),
+            feedback,
+        ))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = errors
         .watch(reports.attach(api))
