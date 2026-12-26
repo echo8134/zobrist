@@ -237,6 +237,21 @@ export async function readSession(): Promise<SessionInfo> {
   return response.json();
 }
 
+/** Runs an action at a time. Browsers run a timer of more than 24.8 days at once. */
+function at(time: number, action: () => void) {
+  const longest = 2 ** 31 - 1;
+  let timer: ReturnType<typeof setTimeout>;
+  function wait() {
+    const remaining = Math.max(0, time - Date.now());
+    timer =
+      remaining > longest
+        ? setTimeout(wait, longest)
+        : setTimeout(action, remaining);
+  }
+  wait();
+  return () => clearTimeout(timer);
+}
+
 export function client(
   auth: string | BrowserSession,
   expired: (reason: string) => void,
@@ -318,13 +333,13 @@ export function client(
     watchSession(warn: () => void) {
       if (typeof auth === "string") return () => {};
       const stop = watchSignOut();
-      const remaining = auth.expiresAt * 1000 - Date.now();
-      const warning = setTimeout(warn, Math.max(0, remaining - 60_000));
-      const expiry = setTimeout(() => expired(ended), Math.max(0, remaining));
+      const end = auth.expiresAt * 1000;
+      const stopWarning = at(end - 60_000, warn);
+      const stopExpiry = at(end, () => expired(ended));
       return () => {
         stop();
-        clearTimeout(warning);
-        clearTimeout(expiry);
+        stopWarning();
+        stopExpiry();
       };
     },
     /** Reports an account that may have lost its access since the last check. */

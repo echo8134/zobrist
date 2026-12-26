@@ -101,6 +101,35 @@ test("warns a minute before expiry and ends an idle session without another requ
   stop();
 });
 
+test("neither warns nor signs out while a session has 30 days left", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1900000000000);
+  const days = 86_400_000;
+  const warn = vi.fn();
+  const expired = vi.fn();
+  const tab = client(
+    { nonce: "first-session", expiresAt: 1900000000 + 30 * 86_400 },
+    expired,
+  );
+  const stop = tab.watchSession(warn);
+  vi.advanceTimersByTime(30 * days - 60_001);
+  expect(warn).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(warn).toHaveBeenCalledOnce();
+  expect(expired).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(60_000);
+  expect(expired).toHaveBeenCalledOnce();
+  stop();
+  const other = client(
+    { nonce: "other-session", expiresAt: 1900000000 + 60 * 86_400 },
+    expired,
+  );
+  other.watchSession(warn)();
+  vi.advanceTimersByTime(60 * days);
+  expect(warn).toHaveBeenCalledOnce();
+  expect(expired).toHaveBeenCalledOnce();
+});
+
 test.each(["code", "Google"])(
   "reports only fixed browser errors with explicit server opt-in after %s sign-in",
   async (mode) => {

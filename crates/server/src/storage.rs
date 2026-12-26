@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::log::{Event, Log};
+use crate::sessions;
 
 const RECORD: &str = "account.json";
 const INVITED: &str = "invited.json";
@@ -525,7 +526,7 @@ impl Storage {
         };
         drop(accounts);
         self.log().add(id, event)?;
-        self.write(&record)?;
+        self.write(&record.id, RECORD, &record)?;
         let mut accounts = self.accounts();
         // Another session of a known account can save meanwhile, so its own count stays.
         let used_bytes = accounts
@@ -577,13 +578,14 @@ impl Storage {
         }
     }
 
-    fn write(&self, record: &Record) -> io::Result<()> {
-        let folder = self.folder(&record.id);
+    /// Replaces a file about the account itself, which does not count as its data.
+    pub(super) fn write(&self, id: &str, file: &str, content: &impl Serialize) -> io::Result<()> {
+        let folder = self.folder(id);
         fs::create_dir_all(&folder)?;
         let mut staged = NamedTempFile::new_in(&folder)?;
-        serde_json::to_writer(&mut staged, record)?;
+        serde_json::to_writer(&mut staged, content)?;
         staged.as_file().sync_all()?;
-        staged.persist(folder.join(RECORD))?;
+        staged.persist(folder.join(file))?;
         Ok(())
     }
 
@@ -593,6 +595,10 @@ impl Storage {
             used_bytes: account.used_bytes,
             administrator: self.is_administrator(&account.record.id),
         }
+    }
+
+    pub(super) fn ids(&self) -> Vec<String> {
+        self.accounts().keys().cloned().collect()
     }
 
     /// What an account sees of itself.
@@ -674,7 +680,8 @@ impl Storage {
         // With one, it keeps what it has although more is given than the total.
         for record in &records {
             if given > limits.total && !self.folder(&record.id).join(RECORD).exists() {
-                self.write(record).map_err(|_| Refusal::Failed)?;
+                self.write(&record.id, RECORD, record)
+                    .map_err(|_| Refusal::Failed)?;
             }
         }
         self.write_shared(LIMITS, &limits)
@@ -836,7 +843,8 @@ impl Storage {
 
     /// Saves go on meanwhile, so the count of the account stays.
     fn replace(&self, record: Record) -> Result<(), Refusal> {
-        self.write(&record).map_err(|_| Refusal::Failed)?;
+        self.write(&record.id, RECORD, &record)
+            .map_err(|_| Refusal::Failed)?;
         if let Some(account) = self.accounts().get_mut(&record.id) {
             account.record = record;
         }
@@ -973,7 +981,11 @@ fn used(folder: &Path) -> io::Result<u64> {
         let file = entry.metadata()?;
         bytes = bytes.saturating_add(if file.is_dir() && entry.file_name() != FEEDBACK {
             used(&entry.path())?
-        } else if file.is_dir() || entry.file_name() == RECORD || entry.file_name() == ACTIVITY {
+        } else if file.is_dir()
+            || [RECORD, ACTIVITY, sessions::FILE]
+                .iter()
+                .any(|own| entry.file_name() == *own)
+        {
             0
         } else {
             blocks(file.len())

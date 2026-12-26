@@ -70,7 +70,6 @@ pub(super) struct Accounts {
 #[derive(Clone)]
 pub(super) struct User {
     pub(super) id: String,
-    pub(super) name: String,
     pub(super) collections: Vec<Collection>,
 }
 
@@ -132,6 +131,7 @@ impl Accounts {
         let mut ids = HashSet::new();
         let mut hashes = HashSet::new();
         let mut administrators = HashSet::new();
+        let mut names = Vec::new();
         for user in config.users {
             if !valid_id(&user.id) || !ids.insert(user.id.to_ascii_lowercase()) {
                 return Err("Invalid or duplicate user ID.".into());
@@ -145,11 +145,11 @@ impl Accounts {
             if user.administrator {
                 administrators.insert(user.id.clone());
             }
+            names.push((user.id.clone(), user.name));
             codes.push((
                 hash,
                 User {
                     id: user.id,
-                    name: user.name,
                     collections: grants(user.collections)?,
                 },
             ));
@@ -176,18 +176,18 @@ impl Accounts {
             config.sign_up,
             administrators,
         )?;
-        for (_, user) in &codes {
-            storage.grant(&user.id, &user.name)?;
+        for (id, name) in names {
+            storage.grant(&id, &name)?;
         }
         let workos = workos
             .map(|settings| {
-                let workos = WorkOs::new(
+                WorkOs::new(
                     settings.client_id,
                     grants(settings.collections)?,
                     origin,
                     storage.clone(),
-                );
-                workos.map(Arc::new).ok_or("Cannot create a sign-in key.")
+                )
+                .map(Arc::new)
             })
             .transpose()?;
         Ok(Self {

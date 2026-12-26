@@ -16,6 +16,7 @@ mod origin;
 mod puzzles;
 mod references;
 mod reports;
+mod sessions;
 mod status;
 mod storage;
 mod training;

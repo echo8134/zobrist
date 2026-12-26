@@ -1,7 +1,5 @@
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
@@ -22,6 +20,7 @@ use url::Url;
 use crate::accounts::{Collection, User};
 use crate::https_agent;
 use crate::origin::{Origin, single};
+use crate::sessions::{Holder, Sessions, now};
 use crate::storage::{SignUpMethod, SignedUp, Storage};
 
 const LOCAL_COOKIE: &str = "zobrist_session";
@@ -31,7 +30,6 @@ pub(super) const NONCE: &str = "x-zobrist-session";
 
 const ATTEMPT_SECONDS: u64 = 600;
 const USED_ATTEMPT_LIMIT: usize = 1024;
-const ACCOUNT_SESSION_LIMIT: usize = 4;
 // Every account keeps its name in memory, and WorkOS states no limit.
 const NAME_CHARS: usize = 200;
 
@@ -41,15 +39,9 @@ pub(super) struct WorkOs {
     origin: Origin,
     storage: Storage,
     attempts: Hmac<Sha256>,
-    browsers: Mutex<Browsers>,
-    opened: AtomicU64,
-}
-
-#[derive(Default)]
-struct Browsers {
     /// The states of the attempts that came back last, so that each works once.
-    used_attempts: VecDeque<String>,
-    sessions: HashMap<String, Session>,
+    used_attempts: Mutex<VecDeque<String>>,
+    sessions: Sessions,
 }
 
 #[derive(Clone, Copy)]
@@ -76,48 +68,41 @@ impl Method {
     }
 }
 
-struct Session {
-    user: User,
-    nonce: String,
-    sid: String,
-    expires: u64,
-    opened: u64,
-}
-
 impl WorkOs {
     pub(super) fn new(
         client_id: String,
         collections: Vec<Collection>,
         origin: Origin,
         storage: Storage,
-    ) -> Option<Self> {
+    ) -> Result<Self, String> {
         let mut key = [0; 32];
-        getrandom::fill(&mut key).ok()?;
-        Some(Self {
+        getrandom::fill(&mut key).map_err(|_| "Cannot create a sign-in key.")?;
+        Ok(Self {
+            attempts: Hmac::new_from_slice(&key).map_err(|_| "Cannot create a sign-in key.")?,
+            sessions: Sessions::open(client_id.clone(), storage.clone())
+                .map_err(|error| format!("Cannot read the sessions: {error}"))?,
             client_id,
             collections,
             origin,
             storage,
-            attempts: Hmac::new_from_slice(&key).ok()?,
-            browsers: Mutex::default(),
-            opened: AtomicU64::new(0),
+            used_attempts: Mutex::default(),
         })
-    }
-
-    fn browsers(&self) -> Result<MutexGuard<'_, Browsers>, Failure> {
-        let mut browsers = self.browsers.lock().map_err(|_| Failure::Failed)?;
-        let now = now();
-        browsers.sessions.retain(|_, session| session.expires > now);
-        Ok(browsers)
     }
 
     pub(super) fn identify(&self, headers: &HeaderMap) -> Option<User> {
         if !self.origin.matches_host(headers) {
             return None;
         }
-        let browsers = self.browsers().ok()?;
-        let session = browsers.sessions.get(self.cookie(headers)?)?;
-        (single(headers, NONCE)? == session.nonce).then(|| session.user.clone())
+        let (token, holder) = self.session(headers)?;
+        (single(headers, NONCE)? == nonce(token)).then(|| User {
+            id: holder.account,
+            collections: self.collections.clone(),
+        })
+    }
+
+    fn session<'headers>(&self, headers: &'headers HeaderMap) -> Option<(&'headers str, Holder)> {
+        let token = self.cookie(headers)?;
+        Some((token, self.sessions.find(token)?))
     }
 
     fn cookie_name(&self) -> &'static str {
@@ -165,27 +150,22 @@ impl WorkOs {
             return Err(Failure::Failed);
         }
         let state = self.attempt_secret("state", attempt);
-        let mut browsers = self.browsers()?;
-        if browsers.used_attempts.contains(&state) {
+        let mut used = self.used_attempts.lock().map_err(|_| Failure::Failed)?;
+        if used.contains(&state) {
             return Err(Failure::Failed);
         }
-        if browsers.used_attempts.len() >= USED_ATTEMPT_LIMIT {
-            browsers.used_attempts.pop_front();
+        if used.len() >= USED_ATTEMPT_LIMIT {
+            used.pop_front();
         }
-        browsers.used_attempts.push_back(state.clone());
+        used.push_back(state.clone());
         Ok((method, state))
-    }
-
-    fn next_opened(&self) -> u64 {
-        self.opened.fetch_add(1, Ordering::Relaxed)
     }
 }
 
-pub(super) fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+/// The page sends this value with each request, so a tab left open from an earlier session
+/// cannot act for the current one. It reveals nothing about the token in the cookie.
+fn nonce(token: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(format!("nonce.{token}")))
 }
 
 fn random() -> Result<String, Failure> {
@@ -198,6 +178,8 @@ pub(super) enum Failure {
     Cancelled,
     Denied,
     Failed,
+    /// The session goes on.
+    SignOut,
 }
 
 impl IntoResponse for Failure {
@@ -206,6 +188,7 @@ impl IntoResponse for Failure {
             Self::Cancelled => "/?login=cancelled",
             Self::Denied => "/?login=denied",
             Self::Failed => "/?login=failed",
+            Self::SignOut => "/?login=sign-out-failed",
         })
         .into_response()
     }
@@ -254,19 +237,13 @@ pub(super) fn routes(
     )
 }
 
-async fn session(
-    State(workos): State<Arc<WorkOs>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, Failure> {
-    let browsers = workos.browsers()?;
-    let active = workos
-        .cookie(&headers)
-        .and_then(|id| browsers.sessions.get(id));
-    Ok(Json(json!({
+async fn session(State(workos): State<Arc<WorkOs>>, headers: HeaderMap) -> Json<Value> {
+    let session = workos.session(&headers);
+    Json(json!({
         "google": true,
-        "nonce": active.map(|session| &session.nonce),
-        "expiresAt": active.map(|session| session.expires),
-    })))
+        "nonce": session.as_ref().map(|(token, _)| nonce(token)),
+        "expiresAt": session.as_ref().map(|(_, holder)| holder.expires),
+    }))
 }
 
 impl WorkOs {
@@ -287,15 +264,13 @@ async fn start(
     Extension(method): Extension<Method>,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    if let Some(previous) = workos.cookie(&headers)
-        && workos.browsers()?.sessions.contains_key(previous)
-    {
+    if workos.session(&headers).is_some() {
         return Err(Failure::Failed);
     }
     let attempt = format!(
         "{}.{}.{}",
         random()?,
-        now() + ATTEMPT_SECONDS,
+        now().as_secs() + ATTEMPT_SECONDS,
         method.provider()
     );
     let state = workos.attempt_secret("state", &attempt);
@@ -332,7 +307,7 @@ async fn callback(
     query: Result<Query<Callback>, QueryRejection>,
 ) -> Result<Response, Failure> {
     let attempt = workos.cookie(&headers).ok_or(Failure::Failed)?;
-    let (method, state) = workos.use_attempt(attempt, now())?;
+    let (method, state) = workos.use_attempt(attempt, now().as_secs())?;
     let Query(query) = query.map_err(|_| Failure::Failed)?;
     if !constant_time_eq(query.state.as_bytes(), state.as_bytes()) {
         return Err(Failure::Failed);
@@ -350,31 +325,12 @@ async fn callback(
         "code_verifier":workos.attempt_secret("verifier", attempt),
     });
     let service = workos.clone();
-    let session =
-        spawn_blocking(move || service.session_from_exchange(method, &exchange(&request)?))
-            .await
-            .map_err(|_| Failure::Failed)??;
-    let lifetime = session.expires.saturating_sub(now());
-    let id = random()?;
-    let mut browsers = workos.browsers()?;
-    if lifetime == 0 {
-        return Err(Failure::Failed);
-    }
-    // The number of accounts limits the sessions of all of them together.
-    let own = browsers
-        .sessions
-        .iter()
-        .filter(|(_, open)| open.user.id == session.user.id);
-    if own.clone().count() >= ACCOUNT_SESSION_LIMIT {
-        let oldest = own
-            .min_by_key(|(_, open)| open.opened)
-            .map(|(id, _)| id.clone());
-        if let Some(oldest) = oldest {
-            browsers.sessions.remove(&oldest);
-        }
-    }
-    browsers.sessions.insert(id.clone(), session);
-    Ok(workos.redirect("/", &id, lifetime))
+    let token = spawn_blocking(move || service.sign_in(method, &exchange(&request)?))
+        .await
+        .map_err(|_| Failure::Failed)??;
+    let holder = workos.sessions.find(&token).ok_or(Failure::Failed)?;
+    let lifetime = holder.expires.saturating_sub(now().as_secs());
+    Ok(workos.redirect("/", &token, lifetime))
 }
 
 pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
@@ -424,7 +380,8 @@ struct Claims {
 }
 
 impl WorkOs {
-    fn session_from_exchange(&self, method: Method, bytes: &[u8]) -> Result<Session, Failure> {
+    /// Starts a session for whoever `WorkOS` identified and returns its token.
+    fn sign_in(&self, method: Method, bytes: &[u8]) -> Result<String, Failure> {
         let response: AuthenticationResponse =
             serde_json::from_slice(bytes).map_err(|_| Failure::Failed)?;
         let mut parts = response.access_token.split('.');
@@ -449,12 +406,12 @@ impl WorkOs {
             || claims.sub != profile.id
             || !provider_id(&claims.sub, "user_")
             || !provider_id(&claims.sid, "session_")
-            || claims.exp <= now()
+            || claims.exp <= now().as_secs()
         {
             return Err(Failure::Denied);
         }
         let signed_in = SignedUp {
-            time: now(),
+            time: now().as_secs(),
             method: if response.authentication_method.as_deref() == Some("GoogleOAuth") {
                 SignUpMethod::Google
             } else {
@@ -467,28 +424,19 @@ impl WorkOs {
             profile.last_name.unwrap_or_default()
         );
         let name = name.trim();
-        let user = User {
-            id: account_id(&self.client_id, &profile.id),
-            name: if name.is_empty() {
-                &profile.email
-            } else {
-                name
-            }
-            .chars()
-            .take(NAME_CHARS)
-            .collect(),
-            collections: self.collections.clone(),
-        };
+        let name: String = if name.is_empty() {
+            &profile.email
+        } else {
+            name
+        }
+        .chars()
+        .take(NAME_CHARS)
+        .collect();
+        let account = account_id(&self.client_id, &profile.id);
         self.storage
-            .sign_in(&user.id, &user.name, &profile.email, signed_in)
-            .map_err(|_| Failure::Failed)?;
-        Ok(Session {
-            user,
-            nonce: random()?,
-            sid: claims.sid,
-            expires: claims.exp,
-            opened: self.next_opened(),
-        })
+            .sign_in(&account, &name, &profile.email, signed_in)
+            .and_then(|()| self.sessions.start(&account, claims.sid))
+            .map_err(|_| Failure::Failed)
     }
 }
 
@@ -515,20 +463,22 @@ async fn logout(
     form: Result<Form<Logout>, FormRejection>,
 ) -> Result<Response, Failure> {
     let Form(form) = form.map_err(|_| Failure::Failed)?;
-    let id = workos.cookie(&headers).ok_or(Failure::Failed)?;
-    let mut browsers = workos.browsers()?;
-    let session = browsers.sessions.get(id).ok_or(Failure::Failed)?;
-    if session.nonce != form.nonce {
+    let (token, holder) = workos.session(&headers).ok_or(Failure::Failed)?;
+    if nonce(token) != form.nonce {
         return Err(Failure::Failed);
     }
     let mut url = Url::parse("https://api.workos.com/user_management/sessions/logout")
         .map_err(|_| Failure::Failed)?;
     url.query_pairs_mut()
-        .append_pair("session_id", &session.sid);
+        .append_pair("session_id", &holder.provider_id);
     if let Origin::Https(origin) = &workos.origin {
         url.query_pairs_mut()
             .append_pair("return_to", origin.as_str());
     }
-    browsers.sessions.remove(id);
+    let (service, token) = (workos.clone(), token.to_owned());
+    spawn_blocking(move || service.sessions.end(&token))
+        .await
+        .map_err(|_| Failure::SignOut)?
+        .map_err(|_| Failure::SignOut)?;
     Ok(workos.redirect(url.as_str(), "", 0))
 }

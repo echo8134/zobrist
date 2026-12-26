@@ -121,8 +121,16 @@ the saved analyses, `training.jsonl` with the training results that the player's
 devices share and, once the account signed in through WorkOS or an
 administrator changed it, `account.json` with its ID, name, email address, state
 and storage limit. Email addresses are personal data, so treat the folder and
-its backups accordingly. These optional members of `preview.json` decide how
-accounts start:
+its backups accordingly.
+
+`sessions.json` beside it keeps up to ten sessions of the account, so a restart
+signs nobody out. A session lasts 30 days, or one day while the account is an
+administrator. The file holds only the hash of each session's token and signs
+nobody in. To sign an account out everywhere, stop the server and delete the
+file. A restored backup brings back sessions that ended after it was taken, so
+delete these files after a restore.
+
+These optional members of `preview.json` decide how accounts start:
 
 | Member | Meaning | Default |
 | --- | --- | --- |

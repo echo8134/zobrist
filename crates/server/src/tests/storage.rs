@@ -333,9 +333,9 @@ async fn an_administrator_from_the_configuration_needs_no_approval() {
     preview.configure(&json!({
         "workos":{"clientId":"client_preview","administrators":["user_One"]}
     }));
-    preview
-        .api(browser.get("/api/me"), StatusCode::UNAUTHORIZED)
-        .await;
+    // The record changes with the next sign-in.
+    let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(profile["state"], "blocked");
     let browser = preview.login("One").await;
     let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
     assert_eq!(profile["state"], "active");
