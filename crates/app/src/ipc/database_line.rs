@@ -4,9 +4,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Position};
 use ts_rs::TS;
 use zobrist_core::game::Move;
+use zobrist_core::rules::{ChessMove, ChessPosition};
 use zobrist_store::ReferenceCount;
 
 use super::database_collection::{database_error, numbered_move, open_database};
@@ -94,16 +94,21 @@ impl DatabaseLineQuery {
     }
 }
 
-fn check_line(path: &Path, mut position: Chess, moves: &[Move]) -> io::Result<DatabaseLineAnswer> {
+fn check_line(
+    path: &Path,
+    mut position: ChessPosition,
+    moves: &[Move],
+) -> io::Result<DatabaseLineAnswer> {
     let mut line = Vec::with_capacity(moves.len());
     for played in moves {
         let Move::Legal(legal) = *played else {
             return Ok(DatabaseLineAnswer::Refused {
-                reason: "A line with a null move cannot be checked for novelties.".to_owned(),
+                reason: "This line passes a turn, so it cannot be checked for novelties."
+                    .to_owned(),
             });
         };
         line.push((position.clone(), legal));
-        position.play_unchecked(legal);
+        position.play(legal);
     }
     let Some((selected, earlier)) = line.split_last() else {
         return Ok(DatabaseLineAnswer::Refused {
@@ -117,7 +122,7 @@ fn check_line(path: &Path, mut position: Chess, moves: &[Move]) -> io::Result<Da
         return Err(io::Error::other("The reference check was incomplete."));
     };
     let describe =
-        |(position, played): &(Chess, shakmaty::Move), count: ReferenceCount| ReferenceMove {
+        |(position, played): &(ChessPosition, ChessMove), count: ReferenceCount| ReferenceMove {
             notation: numbered_move(position, *played),
             evidence: if count.played > 0 {
                 Evidence::Played {

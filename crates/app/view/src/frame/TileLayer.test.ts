@@ -2,7 +2,7 @@ import { createElement, type EffectCallback, use, useRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StartFaceTasks } from "../component";
-import { copyTiles, useTiles } from "./TileLayer";
+import { copyTiles, restoreTiles, saveTiles, useTiles } from "./TileLayer";
 
 // Server rendering has no ResizeObserver. Supply the measured page and commit the layout.
 vi.mock("react", async (original) => {
@@ -36,6 +36,7 @@ function Engine() {
 }
 
 const startComparison = vi.fn();
+const changed = vi.fn();
 
 function newBoard() {
   const identity = {};
@@ -45,7 +46,13 @@ function newBoard() {
 
 function render(identity: object, compare: boolean, ...actions: string[]) {
   function Board() {
-    const tiles = useTiles(vi.fn(), identity, compare, startComparison);
+    const tiles = useTiles(
+      vi.fn(),
+      identity,
+      compare,
+      startComparison,
+      changed,
+    );
     const step = useRef(0);
     const action = actions[step.current++];
     if (action === "Extra engine") tiles.analysis.add?.();
@@ -137,6 +144,48 @@ test("a new board inherits the engine tile without starting another search", () 
   expect(render(board, false, "Engine")).toContain("Start requested");
   copyTiles(board, copy, vi.fn());
   expect(render(copy, false)).toContain("Idle engine");
+});
+
+test("the tiles of a board come back from their text with what each showed and an idle engine", () => {
+  const board = {};
+  render(board, false, "Engine", "Add database", "Notation");
+  const saved = saveTiles(board, ({ name }) => ({ chosen: name }));
+  const restored = {};
+  const select = vi.fn();
+  expect(restoreTiles(restored, saved ?? "", select)).toBe(true);
+  expect(select.mock.calls).toEqual([
+    [{ name: "Board", kind: "Board" }, { chosen: "Board" }],
+    [{ name: "Engine", kind: "Engine" }, { chosen: "Engine" }],
+    [{ name: "Database", kind: "Database" }, { chosen: "Database" }],
+  ]);
+  const drawn = render(restored, false);
+  expect(drawn).toContain("Idle engine");
+  expect(drawn).toContain('aria-label="Database"');
+  expect(drawn).not.toContain('aria-label="Notation"');
+  expect(saveTiles(restored, ({ name }) => ({ chosen: name }))).toBe(saved);
+});
+
+test("a board with its first tiles has no text, and a text that cannot be read changes nothing", () => {
+  const board = {};
+  render(board, false);
+  expect(saveTiles(board, vi.fn())).toBeUndefined();
+  const select = vi.fn();
+  for (const damaged of ["", "null", "{", '{"tiles":[]}'])
+    expect(restoreTiles(board, damaged, select)).toBe(false);
+  expect(select).not.toHaveBeenCalled();
+  expect(render(board, false)).toContain('aria-label="Notation"');
+});
+
+test("only a change of the tiles asks to keep them", () => {
+  const board = {};
+  changed.mockClear();
+  render(board, false);
+  render(board, false);
+  expect(changed).not.toHaveBeenCalled();
+  render(board, false, "Comments");
+  expect(changed).toHaveBeenCalledOnce();
+  render(board, false);
+  expect(changed).toHaveBeenCalledOnce();
 });
 
 test("a saved layout takes precedence over the last game without rearranging open boards", () => {

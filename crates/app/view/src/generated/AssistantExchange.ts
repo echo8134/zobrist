@@ -12,4 +12,8 @@ model: string,
 /**
  * What the model looked up for this answer, in the words of the window.
  */
-lookups: Array<string>, answer: string, state: AnswerState, };
+lookups: Array<string>, 
+/**
+ * Whether the model wrote into the game on the board.
+ */
+wrote: boolean, answer: string, state: AnswerState, };

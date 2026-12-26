@@ -16,11 +16,18 @@ const pages = [
   page("My games", [
     { place: "Lichess", part: "Your games", view: () => <p>From and To</p> },
   ]),
-  page("Engines", []),
+  page("Engines", [
+    {
+      place: "Zobrist databases",
+      part: "Databases",
+      view: () => <p>A copy</p>,
+      offer: () => null,
+    },
+  ]),
 ];
-const show = (chosen: ImportChoice) =>
+const show = (chosen: ImportChoice, listed = pages) =>
   renderToStaticMarkup(
-    <ImportPage active pages={pages} chosen={chosen} choose={vi.fn()} />,
+    <ImportPage active pages={listed} chosen={chosen} choose={vi.fn()} />,
   );
 
 test("the Import page shows one part of one place and offers the others beside it", () => {
@@ -38,4 +45,20 @@ test("a place with one part has nothing to switch", () => {
   const markup = show({ place: "PGN file", part: "File" });
   expect(markup).toContain("<div><p>Choose a file</p></div>");
   expect(markup).not.toContain("aria-pressed");
+});
+
+test("a chosen place that has not told its offer yet starts no other", () => {
+  const markup = show({ place: "Zobrist databases", part: "Databases" });
+  expect(markup).not.toContain("<span>Zobrist databases");
+  expect(markup).toContain("<div><p>A copy</p></div>");
+  expect(markup).not.toContain("A study");
+});
+
+test("a place that nothing offers is not listed and gives way to the first one", () => {
+  const markup = show(
+    { place: "Zobrist databases", part: "Databases" },
+    pages.slice(0, 2),
+  );
+  expect(markup).not.toContain("Zobrist databases");
+  expect(markup).toContain("<div><p>A study</p></div>");
 });

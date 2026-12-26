@@ -1,21 +1,19 @@
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { cleanupWdioSession, startWdioSession } from "@wdio/tauri-service";
 import { accountServer, browserAddress, sessionToken } from "./account-server";
 import { expectMove, play, showBoardTile } from "./board";
-import { freePort, makeProfile, withDesktopApp } from "./desktop-session";
+import { code, withCloudApp } from "./cloud-app";
+import { withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { nativeKey } from "./native-key";
 import { nativeClick, resizeUnderPointer } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { listed, tile, title } from "./tiles";
 
-const code = "synthetic-preview-code-0123456789abcdef";
 const start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const afterE5 = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2";
 const afterNf3 =
@@ -127,53 +125,6 @@ async function withSyntheticCloud(
   } finally {
     server.close();
     server.closeAllConnections();
-  }
-}
-
-/** The app takes the code from its standard input, which the driver leaves empty. */
-async function withCloudApp(
-  work: string,
-  origin: string,
-  visit: (app: WebdriverIO.Browser) => Promise<void>,
-) {
-  const codeFile = join(work, "code");
-  writeFileSync(codeFile, `${code}\n`);
-  const launcher = join(work, "launch");
-  writeFileSync(
-    launcher,
-    '#!/bin/sh\nexec "$ZOBRIST_TEST_APP" "$@" <"$ZOBRIST_TEST_CODE_FILE"\n',
-    { mode: 0o755 },
-  );
-  const data = join(work, "data");
-  makeProfile(data);
-  const session = await startWdioSession(
-    {
-      browserName: "tauri",
-      "tauri:options": { application: launcher },
-      "wdio:tauriServiceOptions": { appArgs: [] },
-    },
-    {
-      driverProvider: "embedded",
-      embeddedPort: await freePort(),
-      env: {
-        ZOBRIST_TEST_APP: fileURLToPath(
-          new URL("../../../../target/debug/zobrist-app", import.meta.url),
-        ),
-        ZOBRIST_TEST_CODE_FILE: codeFile,
-        ZOBRIST_CLOUD_ORIGIN: origin,
-        ZOBRIST_TEST_BROWSER_DIR: work,
-        ZOBRIST_TEST_PROFILE_ROOT: data,
-        XDG_DATA_HOME: data,
-        XDG_CACHE_HOME: join(work, "cache"),
-      },
-    },
-  );
-  session.options.connectionRetryCount = 0;
-  try {
-    await session.switchToWindow("main");
-    await visit(session);
-  } finally {
-    await cleanupWdioSession(session);
   }
 }
 
@@ -734,6 +685,69 @@ describe("the Cloud panel of a board", () => {
           ),
         ).toBeDisabled();
       });
+    } finally {
+      cloud.server.close();
+      cloud.server.closeAllConnections();
+    }
+  }).timeout(60000);
+
+  it("asks for the second step of a sign-in and then goes on with the click on Cloud", async () => {
+    let origin = "";
+    const account = accountServer(() => origin, "code");
+    const cloud = syntheticCloud(
+      accountCollections,
+      Promise.resolve(),
+      account,
+    );
+    cloud.server.listen(0, "127.0.0.1");
+    await once(cloud.server, "listening");
+    const address = cloud.server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing test port");
+    origin = `http://127.0.0.1:${address.port}`;
+    try {
+      await withDesktopApp(
+        join(work, "data"),
+        async (app) => {
+          await app.setWindowSize(1280, 800);
+          await app.$("header").$("aria/New board").click();
+          await cloudButton(app).click();
+          await nativeClick(app, panel(app).$("button=Sign in"));
+          const { searchParams } = await browserAddress(app, work, () =>
+            app.$("button=Sign in with Google").click(),
+          );
+          account.expectChallenge(searchParams.get("code_challenge") ?? "");
+          await app.$("header [data-board-tab]").click();
+          await fetch(
+            `${searchParams.get("redirect_uri")}?state=${searchParams.get("state")}&code=fixture`,
+          );
+          await expect(panel(app).$('[role="status"] span')).toHaveText(
+            "Finish your sign-in to use the Cloud databases.",
+          );
+          await nativeClick(app, panel(app).$("button=Continue"));
+          const form = app.$('form[aria-label="Second step"]');
+          await form.$("input").setValue("000000");
+          await form.$("button=Continue").click();
+          await expect(
+            app.$('section[aria-labelledby="zobrist-account"] [role="alert"]'),
+          ).toHaveText("This code is not right. Try again.");
+          await expect(form.$("input")).toHaveValue("");
+          await form.$("input").setValue("123456");
+          await form.$("button=Continue").click();
+          await expect(
+            app.$('section[aria-labelledby="zobrist-account"] [role="status"]'),
+          ).toHaveText("Signed in as Alice");
+          await app.$("header [data-board-tab]").click();
+          await expect(
+            panel(app).$('button[aria-label="Play Nf3"]'),
+          ).toBeDisplayed();
+          await cloud.expectPositions(app, [`archive ${start}`]);
+        },
+        {
+          ZOBRIST_TEST_ACCOUNT_PORT: String(address.port),
+          ZOBRIST_TEST_BROWSER_DIR: work,
+        },
+      );
     } finally {
       cloud.server.close();
       cloud.server.closeAllConnections();

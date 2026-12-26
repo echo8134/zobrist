@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { Response as Answer } from "../generated/Response";
+import type { ReviewAction } from "../generated/ReviewAction";
 import { answer } from "./answers";
 import { engineAnswers } from "./engineAnswers";
 import { openGames } from "./games";
@@ -29,6 +30,7 @@ class FakeStockfish {
   sent: string[] = [];
   ended = false;
   onmessage?: (event: { data: unknown }) => void;
+  onerror?: (() => void) | null;
   constructor() {
     workers.push(this);
   }
@@ -305,6 +307,186 @@ test("saved settings outlast the session and reach the next start", async () => 
   const { analysis } = await setUp();
   await analysis("Start");
   expect((await searching(1)).sent).toContain("setoption name Hash value 64");
+});
+
+/** Black throws away three pawns with 1... e5, and White gives them back with 2. a3. */
+const blunders = "1. e4 e5 2. a3 *";
+const played = "1. e4 e5 2. a3 *\n";
+const marked =
+  "1. e4 {[%eval 0.00]} 1... e5 $4 {[%eval 3.00]} (1... c5 {[%eval 0.00]} 2. Nf3) 2. a3 $4 {[%eval 0.00]} (2. Nf3 {[%eval 3.00]} 2... Nc6) *";
+
+/** Answers a search with its only line and its end. */
+function think(worker: FakeStockfish | undefined) {
+  const position = worker?.sent.at(-2);
+  const lost = position === "position startpos moves e2e4 e7e5";
+  worker?.say(
+    `info depth 5 score cp ${lost ? "300 pv g1f3 b8c6" : "0 pv c7c5 g1f3"}`,
+    "bestmove e2e4",
+  );
+}
+
+async function setUpReview(pgn = blunders) {
+  const { ask, game, games, engine } = await setUp(pgn, []);
+  const review = async (action: ReviewAction) =>
+    (await ask({ type: "ReviewGame", game, action })).review;
+  const status = () => review({ type: "Status" });
+  const start = () => review({ type: "Start", thinking_time: 1000 });
+  /** Waits for the search of this position, counted from 0. */
+  const reach = (done: number, worker = 0) =>
+    vi.waitFor(async () => {
+      expect(await status()).toMatchObject({ type: "Running", done });
+      const searches = workers[worker]?.sent.filter(
+        (command) => command === "go movetime 1000",
+      );
+      expect(searches).toHaveLength(done + 1);
+      return workers[worker];
+    });
+  const run = async (from = 0) => {
+    for (let done = from; done < 4; done += 1) think(await reach(done));
+    return vi.waitFor(async () => {
+      const answer = await status();
+      expect(answer.type).not.toBe("Running");
+      return answer;
+    });
+  };
+  const text = () => games.text(game)?.pgn.replaceAll("\n", " ").trim();
+  return { ask, game, games, engine, review, status, start, reach, run, text };
+}
+
+test("an analysis of the game marks its mistakes in one undo step", async () => {
+  const { ask, game, start, status, reach, run, text } = await setUpReview();
+  expect(await status()).toEqual({ type: "Idle" });
+  expect(await start()).toEqual({
+    type: "Running",
+    done: 0,
+    positions: 4,
+    seconds_left: 4,
+  });
+  think(await reach(0));
+  await reach(1);
+  expect(await status()).toMatchObject({ done: 1, seconds_left: 3 });
+  expect(await run(1)).toMatchObject({
+    type: "Added",
+    evaluated: {
+      white_loss: 150,
+      black_loss: 300,
+      mistakes: {
+        white: { blunders: 1, mistakes: 0, dubious: 0 },
+        black: { blunders: 1, mistakes: 0, dubious: 0 },
+      },
+    },
+    picture: { canUndo: true, unsaved: true },
+  });
+  expect(text()).toBe(marked);
+  expect(workers).toMatchObject([{ ended: true }]);
+  // Only the first look after the end has the result.
+  expect(await status()).toEqual({ type: "Idle" });
+
+  await ask({ type: "Undo", game });
+  expect(text()).toBe(played.trim());
+});
+
+test("what the player adds during the analysis stays", async () => {
+  const { ask, game, start, reach, run, text } = await setUpReview();
+  await start();
+  await reach(0);
+  await ask({ type: "GoTo", game, place: [0, 0, 0] });
+  await ask({ type: "SetComment", game, text: "Slow." });
+  await ask({
+    type: "PlayMove",
+    game,
+    from: "d7",
+    to: "d5",
+    promotion: null,
+  });
+  expect((await run()).type).toBe("Added");
+  expect(text()).toBe(
+    marked
+      .replace("2. a3 $4 {", "2. a3 $4 {Slow.} {")
+      .replace("Nc6) *", "Nc6) 2... d5 *"),
+  );
+});
+
+test("a game whose moves changed keeps them", async () => {
+  const { ask, game, start, reach, run, text } = await setUpReview();
+  await start();
+  await reach(0);
+  await ask({ type: "GoTo", game, place: [0] });
+  await ask({ type: "DeleteRest", game });
+  expect(await run()).toEqual({
+    type: "Failed",
+    message:
+      "The moves changed while the engine worked. Analyse the game again.",
+  });
+  expect(text()).toBe("1. e4 *");
+});
+
+test("Stop, a new start, a closed game and the end of the session end the engine", async () => {
+  const { ask, game, engine, review, start, reach } = await setUpReview();
+  await start();
+  await reach(0);
+  expect(await review({ type: "Stop" })).toEqual({ type: "Idle" });
+  expect(workers).toMatchObject([{ ended: true }]);
+
+  await start();
+  await reach(0, 1);
+  await start();
+  await reach(0, 2);
+  expect(workers).toMatchObject([
+    { ended: true },
+    { ended: true },
+    { ended: false },
+  ]);
+  engine.stop();
+  expect(workers[2]).toMatchObject({ ended: true });
+
+  await start();
+  const worker = await reach(0, 3);
+  await ask({ type: "CloseGame", game });
+  worker?.say("info depth 5");
+  await vi.waitFor(() => expect(workers[3]).toMatchObject({ ended: true }));
+  expect(await start()).toEqual({ type: "Idle" });
+});
+
+test("an error of the engine after its last answer keeps the result", async () => {
+  const { start, status, reach, text } = await setUpReview();
+  await start();
+  for (let done = 0; done < 4; done += 1) think(await reach(done));
+  await vi.waitFor(() => expect(workers).toMatchObject([{ ended: true }]));
+  workers[0]?.onerror?.();
+  expect((await status()).type).toBe("Added");
+  expect(text()).toBe(marked);
+});
+
+test("a new analysis lets go of the finished one of a closed game", async () => {
+  const { ask, game, games, review, start, reach } = await setUpReview();
+  await start();
+  for (let done = 0; done < 4; done += 1) think(await reach(done));
+  await vi.waitFor(() => expect(workers).toMatchObject([{ ended: true }]));
+  await ask({ type: "CloseGame", game });
+  const { BrowserReview } = await import("./rust/zobrist_browser");
+  const free = vi.spyOn(BrowserReview.prototype, "free");
+  const other = games.openCopy({ pgn: blunders, place: [] });
+  await ask({
+    type: "ReviewGame",
+    game: other.game,
+    action: { type: "Start", thinking_time: 1000 },
+  });
+  expect(free).toHaveBeenCalledTimes(1);
+  expect(await review({ type: "Status" })).toEqual({ type: "Idle" });
+});
+
+test("the player reads why an analysis failed, once", async () => {
+  const { start, status, reach } = await setUpReview();
+  await start();
+  (await reach(0))?.say("bestmove e2e4");
+  await vi.waitFor(async () =>
+    expect(await status()).toEqual({
+      type: "Failed",
+      message: "The engine gave no evaluation for “position startpos”.",
+    }),
+  );
+  expect(await status()).toEqual({ type: "Idle" });
 });
 
 test("settings that another tab of the browser saved count here too", async () => {

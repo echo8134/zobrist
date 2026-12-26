@@ -1,10 +1,13 @@
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 use std::{fs, thread};
 
-use axum::http::StatusCode;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
+use tower::ServiceExt;
 
 use super::{Preview, router};
 use crate::downloads::Bucket;
@@ -76,6 +79,10 @@ fn two_versions() -> String {
     json!([version("b", "2027-01-01"), version("a", "2026-12-01")]).to_string()
 }
 
+fn named(digit: &str) -> String {
+    format!("{URI}?sha256={}", digit.repeat(64))
+}
+
 #[test]
 fn links_have_the_signature_that_amazons_own_library_computes() {
     let directory = tempfile::tempdir().unwrap();
@@ -105,10 +112,10 @@ fn links_have_the_signature_that_amazons_own_library_computes() {
 }
 
 #[tokio::test]
-async fn a_download_describes_the_newest_file_and_links_to_it_for_one_hour() {
+async fn a_named_version_has_a_link_for_one_hour() {
     let service = Service::new("200 OK", two_versions());
     let preview = Preview::downloads(&settings(&service.endpoint));
-    let mut answer = preview.get(URI, &preview.bob, StatusCode::OK).await;
+    let mut answer = preview.get(&named("b"), &preview.bob, StatusCode::OK).await;
 
     let asked = service.requests.recv().unwrap();
     assert!(
@@ -134,11 +141,70 @@ async fn a_download_describes_the_newest_file_and_links_to_it_for_one_hour() {
 }
 
 #[tokio::test]
+async fn without_a_name_the_newest_version_is_described_and_has_no_link() {
+    let service = Service::new("200 OK", two_versions());
+    let preview = Preview::downloads(&settings(&service.endpoint));
+    let answer = preview.get(URI, &preview.bob, StatusCode::OK).await;
+    assert_eq!(answer, version("b", "2027-01-01"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_account_gets_twenty_links_in_any_24_hours() {
+    let service = Service::new("200 OK", two_versions());
+    let preview = Preview::downloads(&settings(&service.endpoint));
+    let refused = async |expected: &str| {
+        let request = Request::get(named("b"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", preview.bob))
+            .body(Body::empty())
+            .unwrap();
+        let response = preview.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[header::RETRY_AFTER], expected);
+        let body = to_bytes(response.into_body(), 1000).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"You started or continued downloads 20 times within 24 hours. Try again later."})
+        );
+    };
+
+    preview.get(&named("b"), &preview.bob, StatusCode::OK).await;
+    tokio::time::advance(Duration::from_hours(1)).await;
+    for _ in 0..19 {
+        preview.get(&named("a"), &preview.bob, StatusCode::OK).await;
+    }
+    refused("82800").await;
+    preview.get(URI, &preview.bob, StatusCode::OK).await;
+    let other = named("b").replace("archive", "club");
+    preview.get(&other, &preview.alice, StatusCode::OK).await;
+
+    tokio::time::advance(Duration::from_hours(23)).await;
+    preview.get(&named("b"), &preview.bob, StatusCode::OK).await;
+    refused("3600").await;
+}
+
+#[tokio::test]
+async fn a_request_that_gives_no_link_does_not_count() {
+    let service = Service::new("200 OK", two_versions());
+    let preview = Preview::downloads(&settings(&service.endpoint));
+    let broken = Service::new("500 Internal Server Error", String::new());
+    let without = Preview::downloads(&settings(&broken.endpoint));
+    for _ in 0..21 {
+        preview.get(URI, &preview.bob, StatusCode::OK).await;
+        preview
+            .get(&named("c"), &preview.bob, StatusCode::NOT_FOUND)
+            .await;
+        without
+            .get(&named("b"), &without.bob, StatusCode::BAD_GATEWAY)
+            .await;
+    }
+    preview.get(&named("b"), &preview.bob, StatusCode::OK).await;
+}
+
+#[tokio::test]
 async fn an_earlier_version_is_there_as_long_as_the_list_names_it() {
     let service = Service::new("200 OK", two_versions());
     let preview = Preview::downloads(&settings(&service.endpoint));
-    let earlier = format!("{URI}?sha256={}", "a".repeat(64));
-    let answer = preview.get(&earlier, &preview.bob, StatusCode::OK).await;
+    let answer = preview.get(&named("a"), &preview.bob, StatusCode::OK).await;
     assert_eq!(answer["sha256"], "a".repeat(64));
     assert_eq!(answer["date"], "2026-12-01");
     let file = format!("{}/offline-games/{}?", service.endpoint, "a".repeat(64));

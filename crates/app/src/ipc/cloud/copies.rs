@@ -112,12 +112,12 @@ impl CloudFile {
     }
 }
 
-/// A file with the link to it.
+/// A file, with the link to it if the request named its hash.
 #[derive(Deserialize)]
 struct Described {
     #[serde(flatten)]
     file: CloudFile,
-    url: Url,
+    url: Option<Url>,
 }
 
 /// A collection that the player can download.
@@ -306,10 +306,14 @@ const fn explain(refusal: CloudRefusal) -> &'static str {
         CloudRefusal::Unavailable | CloudRefusal::SignedOut | CloudRefusal::Expired => {
             "Sign in to Zobrist to go on with the download."
         }
+        CloudRefusal::SecondStep => "Finish your sign-in to go on with the download.",
         CloudRefusal::Waiting => "Your Zobrist account is waiting for approval.",
         CloudRefusal::Blocked => "Your Zobrist account is blocked.",
         CloudRefusal::Offline => LOST,
         CloudRefusal::CollectionMissing => "Zobrist Cloud no longer offers this database.",
+        CloudRefusal::TooManyDownloads => {
+            "You started or continued too many downloads within 24 hours. Continue later."
+        }
         CloudRefusal::GameMissing
         | CloudRefusal::PageMissing
         | CloudRefusal::Mismatch
@@ -381,8 +385,8 @@ fn check_room(room: Option<(u64, bool)>, bytes: u64, missing: u64) -> io::Result
     Ok(())
 }
 
-fn check_readable(file: &CloudFile) -> io::Result<()> {
-    if file.format_version > FORMAT_VERSION {
+fn check_readable(format_version: u32) -> io::Result<()> {
+    if format_version > FORMAT_VERSION {
         return Err(io::Error::other(
             "This database needs a newer version of Zobrist. Update the app first.",
         ));
@@ -464,7 +468,7 @@ fn wait(attempt: u32, task: &PendingWrite) -> io::Result<()> {
 }
 
 impl CloudState {
-    /// Asks for the newest version of a collection's file, or for the one with this hash.
+    /// Asks for the newest version of a collection's file, or for a link to the one with this hash.
     fn describe(&self, collection: &str, digest: Option<&str>) -> Result<Described, CloudRefusal> {
         let access = self.access()?;
         let epoch = self.desk().epoch;
@@ -477,10 +481,12 @@ impl CloudState {
                 .ok()
                 .filter(|described| {
                     // Only a server on this machine may give a link without encryption.
-                    let safe = described.url.scheme() == "https"
-                        || (described.url.scheme() == "http"
-                            && access.origin.scheme() == "http"
-                            && described.url.host() == access.origin.host());
+                    let safe = described.url.as_ref().is_none_or(|url| {
+                        url.scheme() == "https"
+                            || (url.scheme() == "http"
+                                && access.origin.scheme() == "http"
+                                && url.host() == access.origin.host())
+                    });
                     safe && described.file.plain()
                         && digest.is_none_or(|digest| digest == described.file.sha256)
                 })
@@ -491,6 +497,7 @@ impl CloudState {
                 CloudConnection::Connected { .. } => CloudRefusal::Failed,
             }),
             (404, _) => Err(CloudRefusal::CollectionMissing),
+            (429, _) => Err(CloudRefusal::TooManyDownloads),
             (502..=504, _) => Err(CloudRefusal::Offline),
             _ => Err(CloudRefusal::Failed),
         }
@@ -505,7 +512,7 @@ impl CloudState {
         for collection in collections {
             match self.describe(&collection.id, None) {
                 Ok(Described { file, .. }) => offers.push(CloudOffer {
-                    readable: check_readable(&file).is_ok(),
+                    readable: check_readable(file.format_version).is_ok(),
                     collection: collection.id,
                     name: collection.name,
                     file,
@@ -542,7 +549,7 @@ impl CloudState {
             }
         }
         let Described { file, .. } = self.describe(collection, None).map_err(refused)?;
-        check_readable(&file)?;
+        check_readable(file.format_version)?;
         check_room(room(folder(&path)?), file.bytes, file.bytes)?;
         let name = self.desk().session.as_ref().and_then(|session| {
             let listed = session
@@ -653,7 +660,7 @@ impl CloudState {
                 return Ok(Some(copy));
             }
             let Described { file, .. } = self.describe(collection, None).map_err(refused)?;
-            check_readable(&file)?;
+            check_readable(file.format_version)?;
             part.set_len(0)?;
             self.copies.say(
                 collection,
@@ -699,7 +706,7 @@ impl CloudState {
                 Some(link) => Ok(link),
                 None => self
                     .describe(collection, Some(&file.sha256))
-                    .map(|described| described.url),
+                    .and_then(|described| described.url.ok_or(CloudRefusal::Failed)),
             };
             let before = length;
             match found {
@@ -791,7 +798,7 @@ impl CloudState {
         match Database::open(path) {
             // The app converts an earlier version when it first opens the database.
             Ok(_) => Ok(()),
-            Err(OpenError::Version { found, expected }) if found < expected => Ok(()),
+            Err(OpenError::Version { found, .. }) => check_readable(found),
             Err(error) => Err(io::Error::other(format!(
                 "Zobrist cannot open the downloaded database: {error}."
             ))),

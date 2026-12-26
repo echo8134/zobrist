@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  CloudDownload,
   FileText,
   type LucideIcon,
   UserRoundCheck,
@@ -14,17 +15,23 @@ import type { Listed } from "./PageArea";
 
 const { page, places: placeList, content, switcher, folder, refusal } = styles;
 
-const places: { name: ImportPlace; detail: string; icon: LucideIcon }[] = [
+const places: {
+  name: ImportPlace;
+  /** Without one the place is listed only while a component offers it. */
+  detail?: string;
+  icon: LucideIcon;
+}[] = [
   { name: "Lichess", detail: "Studies and your games", icon: BookOpen },
   { name: "Chess.com", detail: "Your games", icon: UserRoundCheck },
   { name: "PGN file", detail: "Also .zip and .zst", icon: FileText },
+  { name: "Zobrist databases", icon: CloudDownload },
 ];
 
 /** Every way to bring games in, by the place that they come from. */
 export function ImportPage({
   pages,
   active,
-  chosen,
+  chosen: wanted,
   choose,
 }: {
   pages: readonly Listed[];
@@ -35,6 +42,32 @@ export function ImportPage({
   const parts = pages.flatMap(({ component, app }) =>
     (component.imports ?? []).map((offered) => ({ ...offered, app })),
   );
+  const [offers, setOffers] = useState<{
+    [Place in ImportPlace]?: string | undefined;
+  }>({});
+  // One function for each place, so that an offer can stand in an effect of its component.
+  const [tell] = useState(
+    () =>
+      new Map(
+        places.map(({ name }) => [
+          name,
+          (detail: string | undefined) =>
+            setOffers((others) => ({ ...others, [name]: detail })),
+        ]),
+      ),
+  );
+  const listed = places.flatMap(({ name, detail = offers[name], icon }) =>
+    detail === undefined ? [] : [{ name, detail, icon }],
+  );
+  // An offer is told after the first look at the page, which must not start another place.
+  const untold =
+    !(wanted.place in offers) &&
+    parts.some(({ place, offer }) => offer && place === wanted.place);
+  // A place that is no longer offered gives way to the first one.
+  const chosen: ImportChoice =
+    untold || listed.some(({ name }) => name === wanted.place)
+      ? wanted
+      : { place: "Lichess", part: "Studies" };
   const partsOf = (place: ImportPlace) =>
     parts.filter((offered) => offered.place === place);
   const beside = partsOf(chosen.place);
@@ -44,8 +77,15 @@ export function ImportPage({
   if (!visited.includes(keyOf(chosen))) setVisited([...visited, keyOf(chosen)]);
   return (
     <div className={page}>
+      {parts.map(({ offer: Offer, ...offered }) => {
+        const say = tell.get(offered.place);
+        return (
+          Offer &&
+          say && <Offer key={keyOf(offered)} active={active} tell={say} />
+        );
+      })}
       <ul className={placeList} aria-label="Import from">
-        {places.map(({ name, detail, icon: Icon }) => (
+        {listed.map(({ name, detail, icon: Icon }) => (
           <li key={name}>
             <button
               type="button"

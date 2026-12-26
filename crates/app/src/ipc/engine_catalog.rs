@@ -135,8 +135,7 @@ const PROJECTS: [CatalogEngine; 12] = [
     CatalogEngine::Stormphrax,
     CatalogEngine::Berserk,
 ];
-const INCOMPATIBLE: &str =
-    "No reviewed package for this computer. Use Add engine… to link a compatible UCI program.";
+const INCOMPATIBLE: &str = "Zobrist has no checked version of this engine for this computer. Use Add engine… to add a UCI program yourself.";
 const CORRUPT: &str = "Engine files did not match the reviewed release. Check the files and retry.";
 const NETWORK: &str = "Could not download the official release. Check your connection and retry.";
 

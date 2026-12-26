@@ -7,12 +7,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Color, Position as _, Role};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::comment::{Evaluation, MoveReadings};
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, Move};
+use zobrist_core::rules::{ChessMove, ChessPosition, Color, Coordinates, Piece};
 use zobrist_engine::{Comparison, GameAnalyser, Score, Standing, numbered_moves};
 
 use crate::ipc::database_collection::numbered_move;
@@ -241,7 +241,7 @@ impl GuessEngine {
         };
         let evaluation = comparison.evaluation.map(shown);
         if comparison.standing == Standing::Worse {
-            let coordinates = guess.to_uci(before.castles().mode());
+            let coordinates = Coordinates::of(guess, before.castling_rules());
             let moves: Vec<_> = std::iter::once(coordinates)
                 .chain(comparison.reply)
                 .map(|coordinates| coordinates.to_string())
@@ -267,8 +267,8 @@ impl GuessEngine {
         &self,
         directory: &Path,
         editor: &GameEditor,
-        guess: shakmaty::Move,
-        expected: shakmaty::Move,
+        guess: ChessMove,
+        expected: ChessMove,
     ) -> io::Result<Option<Comparison>> {
         let mut slot = self.lock();
         let mut analyser = if let Some(running) = slot.take() {
@@ -309,7 +309,7 @@ impl Line {
 
     /// Goes one move on and answers the position before it with the move. A null move, with
     /// which an annotator passes, is nothing to guess.
-    fn advance(&mut self) -> Option<(Chess, Option<shakmaty::Move>)> {
+    fn advance(&mut self) -> Option<(ChessPosition, Option<ChessMove>)> {
         let before = self.editor.position().clone();
         if !self.editor.forward() {
             return None;
@@ -322,7 +322,7 @@ impl Line {
     }
 
     /// The move that the question at this place asks for.
-    fn expected(&mut self) -> io::Result<shakmaty::Move> {
+    fn expected(&mut self) -> io::Result<ChessMove> {
         let place = self.editor.place().clone();
         let (_, played) = self.advance().ok_or_else(gone)?;
         self.editor.go_to(place).map_err(|_| gone())?;
@@ -331,17 +331,17 @@ impl Line {
 
     fn hint(mut self) -> io::Result<GuessAnswer> {
         let expected = self.expected()?;
-        let piece = match expected.role() {
-            Role::Pawn => "pawn",
-            Role::Knight => "knight",
-            Role::Bishop => "bishop",
-            Role::Rook => "rook",
-            Role::Queen => "queen",
-            Role::King => "king",
+        let piece = match expected.piece() {
+            Piece::Pawn => "pawn",
+            Piece::Knight => "knight",
+            Piece::Bishop => "bishop",
+            Piece::Rook => "rook",
+            Piece::Queen => "queen",
+            Piece::King => "king",
         };
         Ok(GuessAnswer::Hint {
             piece: piece.to_owned(),
-            square: expected.from().ok_or_else(gone)?.to_string(),
+            square: expected.from().to_string(),
         })
     }
 
@@ -356,7 +356,7 @@ impl Line {
             comment: MoveReadings::default().read_comment(&text),
             position: ExercisePosition::new(
                 self.editor.position(),
-                MoveSquares::from_move(played, before.turn()),
+                Some(MoveSquares::from_move(played)),
             ),
             next: Box::new(self.next()),
         })
@@ -393,13 +393,13 @@ impl Line {
                 .map(|(before, played)| numbered_move(before, *played)),
             position: ExercisePosition::new(
                 &position,
-                last.and_then(|(before, played)| MoveSquares::from_move(played, before.turn())),
+                last.map(|(_, played)| MoveSquares::from_move(played)),
             ),
         }
     }
 
     /// The move that led to this place, with the position before it.
-    fn arrival(&mut self) -> Option<(Chess, shakmaty::Move)> {
+    fn arrival(&mut self) -> Option<(ChessPosition, ChessMove)> {
         let place = self.editor.place().clone();
         let played = self.editor.moves_to_place().last().copied();
         if !self.editor.back() {

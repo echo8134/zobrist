@@ -7,8 +7,13 @@ import { text } from "node:stream/consumers";
 export const sessionToken = "synthetic-session-token-0123456789abcdefghi";
 
 /** The sign-in of the server for one account, without WorkOS behind it. */
-export function accountServer(origin: () => string) {
+export function accountServer(
+  origin: () => string,
+  /** What a sign-in lacks until the code 123456 finishes it. */
+  secondStep?: "code" | "setUp",
+) {
   const requests: string[] = [];
+  let lacking: typeof secondStep;
   let challenge = "";
   let open = false;
   return {
@@ -19,9 +24,29 @@ export function accountServer(origin: () => string) {
       challenge = next;
     },
     isOpen: () => open,
+    /** The player finishes the second step on the website. */
+    finish() {
+      lacking = undefined;
+    },
     /** Answers a request for the sign-in, and leaves every other one alone. */
     async handle(request: IncomingMessage, response: ServerResponse) {
-      if (!request.url?.startsWith("/auth/desktop")) return false;
+      const bearer = request.headers.authorization;
+      const known = open && bearer === `Bearer ${sessionToken}`;
+      if (request.url === "/api/me" && known && lacking) {
+        response.end(
+          JSON.stringify({
+            id: "workos:0a1b",
+            collections: [],
+            secondStep: lacking,
+          }),
+        );
+        return true;
+      }
+      if (
+        !request.url?.startsWith("/auth/desktop") &&
+        request.url !== "/api/second-step"
+      )
+        return false;
       const wanted = `${request.method} ${request.url}`;
       requests.push(wanted);
       if (wanted === "GET /auth/desktop") {
@@ -42,6 +67,7 @@ export function accountServer(origin: () => string) {
         if (!accepted) response.writeHead(403).end();
         else {
           open = true;
+          lacking = secondStep;
           response.end(
             JSON.stringify({
               token: sessionToken,
@@ -51,11 +77,12 @@ export function accountServer(origin: () => string) {
             }),
           );
         }
-      } else if (
-        wanted === "POST /auth/desktop/logout" &&
-        request.headers.authorization === `Bearer ${sessionToken}` &&
-        open
-      ) {
+      } else if (wanted === "POST /api/second-step" && known) {
+        if (JSON.parse(body).code === "123456") {
+          lacking = undefined;
+          response.writeHead(204).end();
+        } else response.writeHead(422).end();
+      } else if (wanted === "POST /auth/desktop/logout" && known) {
         open = false;
         response.writeHead(204).end();
       } else response.writeHead(401).end();

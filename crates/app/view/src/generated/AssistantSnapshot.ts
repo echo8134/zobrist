@@ -2,6 +2,7 @@
 import type { AssistantConnection } from "./AssistantConnection";
 import type { AssistantExchange } from "./AssistantExchange";
 import type { ChosenModel } from "./ChosenModel";
+import type { WrittenBoard } from "./WrittenBoard";
 
 /**
  * Everything the window of the Assistant shows.
@@ -18,4 +19,8 @@ exchanges: Array<AssistantExchange>,
 /**
  * What went wrong when the app read its keys and settings.
  */
-notice: string | null, };
+notice: string | null, 
+/**
+ * A board that the Assistant has written into since the last snapshot.
+ */
+written: WrittenBoard | null, };

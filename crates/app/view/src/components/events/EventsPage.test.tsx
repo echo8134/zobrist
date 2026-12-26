@@ -3,13 +3,13 @@ import { expect, test, vi } from "vitest";
 import { type PageApp, PreviewBoard } from "../../component";
 import type { BroadcastGame } from "../../generated/BroadcastGame";
 import {
+  byRating,
   followBroadcast,
-  highestRated,
   moreBroadcasts,
   searchBroadcasts,
-  selectBroadcast,
 } from "./broadcasts";
-import { EventsPage, RoundBoards } from "./EventsPage";
+import { EventsPage } from "./EventsPage";
+import { RoundBoards } from "./RoundBoards";
 
 const memorial = {
   id: "memorial",
@@ -63,24 +63,6 @@ const recent = [
     games: [match],
   },
 ];
-
-test("live and past week show one tournament at a time", () => {
-  const events = [past, memorial, masters];
-  expect(selectBroadcast(events, "Live")).toEqual({
-    live: true,
-    tabs: [memorial, masters],
-    event: memorial,
-  });
-  expect(selectBroadcast(events, { eventId: "masters" }).event?.name).toBe(
-    "Masters",
-  );
-  expect(selectBroadcast(events, "Past week")).toEqual({
-    live: false,
-    tabs: [past],
-    event: past,
-  });
-  expect(selectBroadcast([past], "Live").event).toBeUndefined();
-});
 
 test("search keeps original game indices and groups openings and players across tournaments", () => {
   const results = searchBroadcasts([memorial, masters, past], recent, "french");
@@ -163,13 +145,14 @@ test("boards show players above and below each position and offer a book link on
   expect(markup.match(/aria-label="Save game to database…"/g)).toHaveLength(2);
 });
 
-test("the first row holds Live, Past week and the search, and no title of its own", () => {
+test("the first row holds the name of the page, the search and Refresh", () => {
   const page = renderToStaticMarkup(<EventsPage app={{} as PageApp} />);
-  const row = page.slice(0, page.indexOf("<section"));
-  expect(
-    [...row.matchAll(/aria-label="([^"]+)"/g)].map(([, name]) => name),
-  ).toEqual(["Live", "Past week", "Event, player or opening"]);
-  expect(row.replace(/<[^>]+>/g, "")).toBe("LivePast week");
+  const row = page.slice(
+    page.indexOf('role="toolbar"'),
+    page.indexOf("Loading broadcasts"),
+  );
+  expect(row).toContain('aria-label="Event, player or opening"');
+  expect(row.replace(/^[^>]*>|<[^>]+>/g, "")).toBe("EventsRefresh");
 });
 
 test("search beyond the last ten rounds reaches new tournaments without fetching evicted games again", () => {
@@ -205,9 +188,9 @@ test("the highest rated running game leads, and a finished or unrated one does n
   const top = rated("Top", "2780", "2701");
   const half = rated("Half", "2830", "");
   const over = { ...rated("Over", "2850", "2840"), result: "1-0" };
-  expect(highestRated([club, half, over, top])).toBe(top);
-  expect(highestRated([over])).toBeUndefined();
-  expect(highestRated([rated("New", "", "")])?.white).toBe("New");
+  expect(byRating([club, half, over, top])[0]).toBe(top);
+  expect(byRating([over])).toEqual([]);
+  expect(byRating([rated("New", "", "")])[0]?.white).toBe("New");
 });
 
 test("a game between people leads over a higher rated engine game", () => {
@@ -219,8 +202,8 @@ test("a game between people leads over a higher rated engine game", () => {
     engine: true,
   };
   const weaker = { ...engines, whiteElo: "3100" };
-  expect(highestRated([engines, people])).toBe(people);
-  expect(highestRated([people, engines])).toBe(people);
-  expect(highestRated([weaker, engines])).toBe(engines);
-  expect(highestRated([engines, { ...people, result: "1-0" }])).toBe(engines);
+  expect(byRating([engines, people])[0]).toBe(people);
+  expect(byRating([people, engines])[0]).toBe(people);
+  expect(byRating([weaker, engines])[0]).toBe(engines);
+  expect(byRating([engines, { ...people, result: "1-0" }])[0]).toBe(engines);
 });

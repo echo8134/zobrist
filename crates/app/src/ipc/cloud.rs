@@ -12,8 +12,6 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::san::SanPlus;
-use shakmaty::{Chess, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
 use ureq::AsSendBody;
 use ureq::http::Request;
@@ -22,10 +20,11 @@ use url::{Host, Url};
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, Move};
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::rules::{ChessPosition, WrittenMove};
 
 use super::database_games::Continuation;
 use super::explorer::{ExplorerCounts, ExplorerMove};
-use super::workos::ZobristAccount;
+use super::workos::{Details, SecondStep, ZobristAccount};
 use super::{GamePicture, GameSource, Games, OpenGame, Response, SharedGames};
 
 /// How long a prepared game waits for the view to accept it, counted from the request.
@@ -57,6 +56,8 @@ pub struct CloudAccess {
     origin: Url,
     code: String,
     agent: ureq::Agent,
+    /// What the sign-in still lacked when this access was given.
+    second_step: Option<SecondStep>,
 }
 
 impl fmt::Debug for CloudAccess {
@@ -135,15 +136,26 @@ impl CloudAccess {
             return None;
         }
         let code = String::from_utf8(line.to_vec()).ok()?;
-        Some(Self::new(origin.clone(), code, agent(&origin)))
+        Some(Self::new(origin.clone(), code, agent(&origin), None))
     }
 
-    pub(super) fn new(origin: Url, code: String, agent: ureq::Agent) -> Self {
+    pub(super) fn new(
+        origin: Url,
+        code: String,
+        agent: ureq::Agent,
+        second_step: Option<SecondStep>,
+    ) -> Self {
         Self {
             origin,
             code,
             agent,
+            second_step,
         }
+    }
+
+    /// Whether the sign-in is the same and has not moved on in between.
+    fn is_same(&self, other: &Self) -> bool {
+        self.code == other.code && self.second_step == other.second_step
     }
 
     fn address(&self, segments: &[&str]) -> Url {
@@ -345,6 +357,8 @@ pub enum CloudRefusal {
     Unavailable,
     /// The player can sign in first.
     SignedOut,
+    /// The player has signed in, and the account asks for one more step.
+    SecondStep,
     /// An administrator has not approved the account yet.
     Waiting,
     /// An administrator has blocked the account.
@@ -355,6 +369,8 @@ pub enum CloudRefusal {
     Expired,
     /// The collection is hidden, gone or not listed by this session.
     CollectionMissing,
+    /// The account got as many download links as it may have for now.
+    TooManyDownloads,
     /// The collection no longer has this game.
     GameMissing,
     /// The page lies beyond the last page of matches.
@@ -474,6 +490,8 @@ struct Account {
     state: Standing,
     /// The end of the session in seconds since 1970, from a server that moves it with each visit.
     expires_at: Option<u64>,
+    #[serde(flatten)]
+    details: Details,
     collections: Vec<CloudCollection>,
 }
 
@@ -561,7 +579,7 @@ struct BoardRevision {
 
 impl BoardRevision {
     /// The position on the board, unless the board has closed or moved on.
-    fn position(self, games: &Games) -> Option<Chess> {
+    fn position(self, games: &Games) -> Option<ChessPosition> {
         games
             .open_games
             .get(&self.game)
@@ -576,7 +594,7 @@ struct Ticket {
     epoch: u64,
     collection: String,
     board: BoardRevision,
-    position: Chess,
+    position: ChessPosition,
     /// Absent while the game is still being fetched and checked.
     open: Option<OpenGame>,
 }
@@ -587,9 +605,9 @@ impl Ticket {
     }
 }
 
-/// A connection on its way, shared by those who ask with the same secret.
+/// A connection on its way, shared by those who ask with the same access.
 struct Connecting {
-    code: String,
+    access: CloudAccess,
     answer: OnceLock<CloudConnection>,
 }
 
@@ -727,7 +745,7 @@ impl CloudState {
             || self
                 .account
                 .cloud_access()
-                .is_ok_and(|current| current.code == access.code)
+                .is_ok_and(|current| current.is_same(access))
     }
 
     /// Stops listing a collection that answered 404, until the next connection, and drops the
@@ -752,10 +770,10 @@ impl CloudState {
             let mut desk = self.desk();
             desk.connecting
                 .upgrade()
-                .filter(|connecting| connecting.code == access.code)
+                .filter(|connecting| connecting.access.is_same(&access))
                 .unwrap_or_else(|| {
                     let connecting = Arc::new(Connecting {
-                        code: access.code.clone(),
+                        access: access.clone(),
                         answer: OnceLock::new(),
                     });
                     desk.connecting = Arc::downgrade(&connecting);
@@ -793,7 +811,8 @@ impl CloudState {
         // Only connects that were already waiting share this answer. Later ones ask again, and
         // the desk stays locked until the session is settled, so they cannot overtake this one.
         let mut desk = self.desk();
-        // The account can change on the way. A newer sign-in has a connection of its own then.
+        // The account can change on the way. A newer sign-in has a connection of its own then,
+        // and so has one that has finished its second step.
         if !self.is_current(access) {
             return Err(CloudRefusal::Expired);
         }
@@ -808,10 +827,14 @@ impl CloudState {
         if desk.epoch != epoch {
             return Err(CloudRefusal::Expired);
         }
-        let refusal = match account.state {
-            Standing::Active => None,
-            Standing::Waiting => Some(CloudRefusal::Waiting),
-            Standing::Blocked => Some(CloudRefusal::Blocked),
+        if self.preview.is_none() {
+            self.account.settle(&access.code, account.details);
+        }
+        let refusal = match (account.state, account.details.second_step) {
+            (Standing::Blocked, _) => Some(CloudRefusal::Blocked),
+            (_, Some(_)) => Some(CloudRefusal::SecondStep),
+            (Standing::Waiting, None) => Some(CloudRefusal::Waiting),
+            (Standing::Active, None) => None,
         };
         if let Some(refusal) = refusal {
             desk.expire(epoch);
@@ -856,7 +879,7 @@ impl CloudState {
         let scan = Scan {
             epoch,
             collection: query.collection.clone(),
-            fen: Fen::from_position(&position, EnPassantMode::Always).to_string(),
+            fen: position.written().to_string(),
             page: query.page,
         };
         let shared = {
@@ -901,7 +924,7 @@ impl CloudState {
         &self,
         scan: &Scan,
         board: BoardRevision,
-        position: &Chess,
+        position: &ChessPosition,
         games: &SharedGames,
     ) -> Result<(), CloudRefusal> {
         self.desk().granted(&scan.collection, Some(scan.epoch))?;
@@ -1075,7 +1098,11 @@ impl CloudState {
 }
 
 /// One page for the view, or nothing when a move row is not a distinct legal move.
-fn shown(matches: &Matches, position: &Chess, page: NonZeroU32) -> Option<CloudSearchAnswer> {
+fn shown(
+    matches: &Matches,
+    position: &ChessPosition,
+    page: NonZeroU32,
+) -> Option<CloudSearchAnswer> {
     let mut moves = Vec::new();
     for row in &matches.moves {
         if row.san == NULL_MOVE {
@@ -1083,12 +1110,11 @@ fn shown(matches: &Matches, position: &Chess, page: NonZeroU32) -> Option<CloudS
         }
         let legal = row
             .san
-            .parse::<SanPlus>()
+            .parse::<WrittenMove>()
             .ok()?
-            .san
             .to_move(position)
             .ok()?;
-        let play = Continuation::from_move(Move::Legal(legal), position.turn())?;
+        let play = Continuation::from_move(Move::Legal(legal))?;
         if moves.iter().any(|entry: &ExplorerMove| entry.play == play) {
             return None;
         }
@@ -1136,7 +1162,7 @@ fn first_game(body: &[u8]) -> Option<Game> {
 
 /// Whether the main line stands at `position` after `ply` half-moves. Positions are equal by
 /// placement, turn, castling rights and legal en passant, so move counters may differ.
-fn reaches(game: &Game, ply: usize, position: &Chess) -> bool {
+fn reaches(game: &Game, ply: usize, position: &ChessPosition) -> bool {
     match ply.checked_sub(1) {
         None => game.start_position() == position,
         Some(last) => game

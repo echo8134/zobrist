@@ -6,7 +6,7 @@ import { ThemeSettings } from "../frame/Theme";
 import { Page } from "./Databases";
 import styles from "./Phone.module.css";
 
-const { account, flush } = styles;
+const { framePage, flush } = styles;
 
 /** The pages that the frame of the desktop lists in its icon bar, and Settings, in one page. */
 export function AccountPage({
@@ -19,7 +19,7 @@ export function AccountPage({
   const { User, Feedback, Administration } = pages;
   return (
     <Page title="Account" back={back}>
-      <div className={account}>
+      <div className={framePage}>
         <SettingsCategories
           controls={{
             User: <div className={flush}>{User}</div>,

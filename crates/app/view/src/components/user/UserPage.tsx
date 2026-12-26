@@ -1,5 +1,6 @@
-import { ChessKnight, Globe, Mail, Monitor, User } from "lucide-react";
+import { Check, ChessKnight, Globe, Mail, Monitor, User } from "lucide-react";
 import {
+  type ReactNode,
   useContext,
   useEffect,
   useId,
@@ -8,7 +9,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AccountRevision } from "../../component";
-import { Entry } from "../../controls/Cards";
 import cardStyles from "../../controls/Cards.module.css";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
@@ -23,8 +23,24 @@ import {
 import { TrainingInAccount } from "./TrainingInAccount";
 import styles from "./UserPage.module.css";
 
-const { content, title, card, name, description, refusal, action } = cardStyles;
-const { methods, google: googleArtwork, badge } = styles;
+const { title, card, piece, words, name, description, refusal, action } =
+  cardStyles;
+const {
+  page,
+  profile,
+  portrait,
+  about,
+  state: stateLine,
+  accounts,
+  group,
+  account: accountCard,
+  foot,
+  connected,
+  methods,
+  google: googleArtwork,
+  step,
+  codeField,
+} = styles;
 
 // On returning to User, the first read must follow the player's last action.
 const lichessAccount = {
@@ -154,111 +170,204 @@ function AppleLogo() {
   );
 }
 
+/** One card of an account, with its state and what the player can do about it at its foot. */
+function AccountCard({
+  icon,
+  label,
+  children,
+  end,
+}: {
+  icon: ReactNode;
+  label: string;
+  children: ReactNode;
+  end: ReactNode;
+}) {
+  return (
+    <div className={`${card} ${accountCard}`}>
+      <p>
+        <span className={piece}>{icon}</span>
+        <span className={name}>{label}</span>
+      </p>
+      <div>{children}</div>
+      <div className={foot}>{end}</div>
+    </div>
+  );
+}
+
 function ZobristProfile({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
     zobristAccount,
     active,
     onAccountChange,
   );
-  const google = useId();
-  const others = useId();
+  const offered = useId();
+  const apple = useId();
   const signedOut = account
     ? account.state === "SignedOut" || account.state === "Disabled"
     : error !== "";
-  const message = error || (account?.state === "SignedOut" && account.message);
+  const unfinished =
+    account?.state === "CodeNeeded" || account?.state === "SetUpNeeded";
+  const message =
+    error ||
+    ((account?.state === "SignedOut" || unfinished) && account.message);
+  const [code, setCode] = useState("");
+  const initial =
+    account?.state === "SignedIn"
+      ? [...account.name][0]?.toUpperCase()
+      : undefined;
   return (
-    <section aria-labelledby="zobrist-account">
-      <h2 className={title} id="zobrist-account">
-        Zobrist account
-      </h2>
-      <div className={card}>
-        <Entry
-          icon={<User aria-hidden="true" />}
-          end={
-            signedOut ? (
-              <fieldset
-                className={methods}
-                aria-label="Sign in or create an account"
-              >
-                {/* The artwork in the stylesheet shows these same words. */}
-                <button
-                  type="button"
-                  className={googleArtwork}
-                  disabled={busy || account?.state !== "SignedOut"}
-                  aria-describedby={google}
-                  onClick={() => void change("SignIn")}
-                >
-                  Sign in with Google
-                </button>
-                <button type="button" disabled aria-describedby={others}>
-                  <AppleLogo />
-                  Sign in with Apple
-                </button>
-                <button type="button" disabled aria-describedby={others}>
-                  <Mail aria-hidden="true" />
-                  Sign in with email
-                </button>
-              </fieldset>
-            ) : account?.state === "Waiting" ||
-              account?.state === "SigningOut" ? (
+    <section className={`${card} ${profile}`} aria-labelledby="zobrist-account">
+      <span
+        className={portrait}
+        data-signed-in={initial !== undefined}
+        aria-hidden="true"
+      >
+        {initial ?? <User />}
+      </span>
+      <div className={`${words} ${about}`}>
+        <h2 id="zobrist-account">Zobrist account</h2>
+        <p className={stateLine} role="status">
+          {account?.state === "SignedIn" ? (
+            <>
+              Signed in as <bdi>{account.name}</bdi>
+            </>
+          ) : account?.state === "Waiting" ? (
+            "Waiting for your sign-in in the browser"
+          ) : account?.state === "Finishing" ? (
+            "Finishing sign-in…"
+          ) : account?.state === "SigningOut" ? (
+            "Signed out here. Waiting for WorkOS…"
+          ) : unfinished ? (
+            "One more step to sign in"
+          ) : (
+            account && "Signed out"
+          )}
+        </p>
+        {account?.state === "SignedIn" && account.tier && (
+          <p>Plan: {account.tier === "free" ? "Free" : "Plus"}</p>
+        )}
+        {account?.state === "CodeNeeded" && (
+          <form
+            className={step}
+            aria-label="Second step"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void change({ EnterCode: { code } });
+              setCode("");
+            }}
+          >
+            <label className={codeField}>
+              Code from your authenticator app, or a recovery code
+              <input
+                autoComplete="one-time-code"
+                maxLength={64}
+                spellCheck={false}
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+              />
+            </label>
+            <button
+              type="submit"
+              className={action}
+              disabled={busy || !code.trim()}
+            >
+              Continue
+            </button>
+          </form>
+        )}
+        {account?.state === "SetUpNeeded" && (
+          <>
+            <p className={description}>
+              This account needs a second step to sign in. Set it up on the
+              website and come back.
+            </p>
+            <div className={step}>
               <button
                 type="button"
                 className={action}
                 disabled={busy}
-                onClick={() => void change("Cancel")}
+                onClick={() => void change("OpenWebsite")}
               >
-                {account.state === "Waiting" ? "Cancel" : "Stop waiting"}
+                Open zobrist.app
               </button>
-            ) : (
-              account?.state === "SignedIn" && (
-                <button
-                  type="button"
-                  className={action}
-                  disabled={busy}
-                  onClick={() => void change("SignOut")}
-                >
-                  Sign out
-                </button>
-              )
-            )
-          }
-        >
-          <p className={name} role="status">
-            {account?.state === "SignedIn" ? (
-              <>
-                Signed in as <bdi>{account.name}</bdi>
-              </>
-            ) : account?.state === "Waiting" ? (
-              "Waiting for Google in your browser"
-            ) : account?.state === "Finishing" ? (
-              "Finishing sign-in…"
-            ) : account?.state === "SigningOut" ? (
-              "Signed out here. Waiting for WorkOS…"
-            ) : (
-              account && "Signed out"
-            )}
-          </p>
-          <p className={description}>
-            {signedOut && (
-              <>
-                <span id={google}>
-                  {account?.state === "Disabled"
-                    ? "Google is unavailable because sign-in is not set up in this copy of Zobrist."
-                    : "Use Google to sign in or create an account."}
-                </span>{" "}
-                <span id={others}>Apple and email are unavailable.</span>{" "}
-              </>
-            )}
-            Closed beta access is granted separately.
-          </p>
-          {message && (
-            <p role="alert" className={refusal}>
-              {message}
-            </p>
+              <button
+                type="button"
+                className={action}
+                disabled={busy}
+                onClick={() => void change("Check")}
+              >
+                Check again
+              </button>
+            </div>
+          </>
+        )}
+        <p className={description}>
+          {signedOut && (
+            <>
+              <span id={offered}>
+                {account?.state === "Disabled"
+                  ? "Google and email are unavailable because sign-in is not set up in this copy of Zobrist."
+                  : "Use Google or email to sign in or create an account."}
+              </span>{" "}
+              <span id={apple}>Apple is unavailable.</span>{" "}
+            </>
           )}
-        </Entry>
-        {account?.state === "SignedIn" && <TrainingInAccount active={active} />}
+          Closed beta access is granted separately.
+        </p>
+        {message && (
+          <p role="alert" className={refusal}>
+            {message}
+          </p>
+        )}
       </div>
+      {signedOut ? (
+        <fieldset className={methods} aria-label="Sign in or create an account">
+          {/* The artwork in the stylesheet shows these same words. */}
+          <button
+            type="button"
+            className={googleArtwork}
+            disabled={busy || account?.state !== "SignedOut"}
+            aria-describedby={offered}
+            onClick={() => void change({ SignIn: "Google" })}
+          >
+            Sign in with Google
+          </button>
+          <button type="button" disabled aria-describedby={apple}>
+            <AppleLogo />
+            Sign in with Apple
+          </button>
+          <button
+            type="button"
+            disabled={busy || account?.state !== "SignedOut"}
+            aria-describedby={offered}
+            onClick={() => void change({ SignIn: "Email" })}
+          >
+            <Mail aria-hidden="true" />
+            Sign in with email
+          </button>
+        </fieldset>
+      ) : account?.state === "Waiting" || account?.state === "SigningOut" ? (
+        <button
+          type="button"
+          className={action}
+          disabled={busy}
+          onClick={() => void change("Cancel")}
+        >
+          {account.state === "Waiting" ? "Cancel" : "Stop waiting"}
+        </button>
+      ) : (
+        (account?.state === "SignedIn" || unfinished) && (
+          <button
+            type="button"
+            className={action}
+            disabled={busy}
+            onClick={() => void change("SignOut")}
+          >
+            Sign out
+          </button>
+        )
+      )}
+      {account?.state === "SignedIn" && <TrainingInAccount active={active} />}
     </section>
   );
 }
@@ -282,93 +391,102 @@ export function UserPage({
   );
   const message = error || (account?.state === "Refused" && account.message);
   return (
-    <div className={content}>
+    <div className={page}>
       <ZobristProfile active={active} onAccountChange={onZobristChange} />
-      <section aria-labelledby="chess-accounts">
-        <h2 className={title} id="chess-accounts">
-          Connected accounts
-        </h2>
-        <div className={card}>
-          <Entry
-            icon={<ChessKnight aria-hidden="true" />}
-            end={
-              account?.state === "Connected" ? (
-                <button
-                  type="button"
-                  className={action}
-                  disabled={busy || transferring}
-                  onClick={() => void change("Disconnect")}
-                >
-                  Disconnect
-                </button>
-              ) : account?.state === "Waiting" ? (
-                <button
-                  type="button"
-                  className={action}
-                  disabled={busy}
-                  onClick={() => void change("Cancel")}
-                >
-                  Cancel
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={action}
-                  disabled={busy || !account}
-                  onClick={() => void change("Connect")}
-                >
-                  Connect
-                </button>
-              )
-            }
-          >
-            <p>
-              <span className={name}>Lichess</span>
-            </p>
-            {account?.state === "Connected" && (
-              <p>Connected as {account.name}</p>
-            )}
-            {account?.state === "Waiting" && (
-              <p>Waiting for Lichess in your browser</p>
-            )}
-            {account && (
+      <div className={accounts}>
+        <section className={group} aria-labelledby="chess-accounts">
+          <h2 className={title} id="chess-accounts">
+            Connected accounts
+          </h2>
+          <div>
+            <AccountCard
+              icon={<ChessKnight aria-hidden="true" />}
+              label="Lichess"
+              end={
+                account?.state === "Connected" ? (
+                  <>
+                    <p className={connected}>
+                      <Check aria-hidden="true" />
+                      Connected as {account.name}
+                    </p>
+                    <button
+                      type="button"
+                      className={action}
+                      disabled={busy || transferring}
+                      onClick={() => void change("Disconnect")}
+                    >
+                      Disconnect
+                    </button>
+                  </>
+                ) : account?.state === "Waiting" ? (
+                  <>
+                    <p>Waiting for Lichess in your browser</p>
+                    <button
+                      type="button"
+                      className={action}
+                      disabled={busy}
+                      onClick={() => void change("Cancel")}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p>{account && "Not connected"}</p>
+                    <button
+                      type="button"
+                      className={action}
+                      disabled={busy || !account}
+                      onClick={() => void change("Connect")}
+                    >
+                      Connect
+                    </button>
+                  </>
+                )
+              }
+            >
+              {account && (
+                <p className={description}>
+                  {account.state === "Connected"
+                    ? "Import your studies in Files. In My games, import your public games or download them as a PGN."
+                    : "Connecting lets Zobrist read your public and private studies. Import them in Files and your public games in My games."}
+                </p>
+              )}
+              {message && (
+                <p role="alert" className={refusal}>
+                  {message}
+                </p>
+              )}
+            </AccountCard>
+            <AccountCard
+              icon={<Globe aria-hidden="true" />}
+              label="Chess.com"
+              end={<small>Under construction</small>}
+            >
               <p className={description}>
-                {account.state === "Connected"
-                  ? "Import your studies in Files. In My games, import your public games or download them as a PGN."
-                  : "Connecting lets Zobrist read your public and private studies. Import them in Files and your public games in My games."}
+                You cannot connect a Chess.com account yet. Import public games
+                in My games. Zobrist is not affiliated with Chess.com.
               </p>
-            )}
-            {message && (
-              <p role="alert" className={refusal}>
-                {message}
+            </AccountCard>
+          </div>
+        </section>
+        <section className={group} aria-labelledby="this-device">
+          <h2 className={title} id="this-device">
+            On this device
+          </h2>
+          <div>
+            <AccountCard
+              icon={<Monitor aria-hidden="true" />}
+              label="Local profile"
+              end={<small>No account needed</small>}
+            >
+              <p className={description}>
+                Your databases and settings are stored on this device.
               </p>
-            )}
-          </Entry>
-          <Entry icon={<Globe aria-hidden="true" />}>
-            <p>
-              <span className={name}>Chess.com</span>{" "}
-              <small className={badge}>Under construction</small>
-            </p>
-            <p className={description}>
-              You cannot connect a Chess.com account yet. Import public games in
-              My games. Zobrist is not affiliated with Chess.com.
-            </p>
-          </Entry>
-        </div>
-      </section>
-      <section aria-labelledby="this-device">
-        <h2 className={title} id="this-device">
-          On this device
-        </h2>
-        <div className={card}>
-          <Entry icon={<Monitor aria-hidden="true" />}>
-            <p className={name}>Local profile</p>
-            <p className={description}>
-              Your databases and settings are stored on this device.
-            </p>
-          </Entry>
-        </div>
-      </section>
+            </AccountCard>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

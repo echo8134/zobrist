@@ -4,7 +4,7 @@ This page takes one game from opening it to saving your own notes. If you have n
 
 ## 1. Get a game on the board
 
-The first time, Zobrist welcomes you and offers a guided tour. Click **Start the tour** or **Skip**. The tour stays in the Application menu under Help.
+The first time, Zobrist welcomes you. **Sign in** opens your Zobrist account, and **Continue without an account** goes on without one. Everything in this guide works either way. Then Zobrist offers a guided tour. Click **Start the tour** or **Skip**. The tour stays in the Application menu under Help.
 
 Behind the welcome is the page **Files**. Its menu **Open** lists the ways to bring in a game. The icons on the left lead to the other pages. Point at one to see its name.
 

@@ -39,6 +39,7 @@ test("the web app offers the tiles that work there and no comparison of database
     "Board",
     "Notation",
     "Engine",
+    "Evaluation graph",
     "Database",
     "Comments",
   ]);

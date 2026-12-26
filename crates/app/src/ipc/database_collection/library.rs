@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shakmaty::Color;
 use ts_rs::TS;
 use zobrist_core::game::Game;
+use zobrist_core::rules::Color;
 use zobrist_store::{
     AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, append_database_game,
     compose_collection, import_pgn_export_for_task, read_pgn_game,
@@ -579,7 +579,7 @@ fn add_online_games(
             entry.register(directory, &mut registered).map_err(|error| {
                 let path = collection.display();
                 io::Error::new(error.kind(), format!(
-                    "The games were saved at {path}. Retry the import to complete registration. {error}"
+                    "The games were saved at {path}. Import them again to show the file in Files. {error}"
                 ))
             })?;
             entry.registering = false;
@@ -778,9 +778,7 @@ pub(super) fn save(
             || search.name.len() > 256
             || !names.insert(search.name.to_lowercase())
         {
-            return Err(io::Error::other(
-                "Give each saved search a different, nonempty name.",
-            ));
+            return Err(io::Error::other("Give each saved search its own name."));
         }
     }
     let _lock = lock_collection(directory, "databases.lock")?;

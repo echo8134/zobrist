@@ -155,9 +155,9 @@ pub(super) fn forget(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shakmaty::{Chess, Outcome};
     use std::{env, fs, process};
-    use zobrist_core::game::GameBuilder;
+    use zobrist_core::game::{GameBuilder, Outcome};
+    use zobrist_core::rules::ChessPosition;
     use zobrist_store::DatabaseWriter;
 
     #[test]
@@ -205,7 +205,7 @@ mod tests {
         let result = with_position_source(&path, |database| {
             Database::compare_position_by_source(
                 &[database],
-                &shakmaty::Chess::new(),
+                &ChessPosition::default(),
                 None,
                 None,
                 std::num::NonZeroUsize::MIN,
@@ -229,7 +229,7 @@ mod tests {
         let root = env::temp_dir().join(format!("zobrist-grown-cache-{}", process::id()));
         fs::create_dir(&root)?;
         let path = root.join("games.zobrist");
-        let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+        let game = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
         let mut writer = DatabaseWriter::create(&path)?;
         writer.push(&game)?;
         writer.finish()?;

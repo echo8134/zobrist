@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove};
 use ts_rs::TS;
 use zobrist_core::game::{Game, Move};
+use zobrist_core::rules::{ChessPosition, Coordinates};
 use zobrist_online::{
     ExplorerFilters, ExplorerGameId, ExplorerResult, ExplorerSource, ExplorerStats, FetchError,
 };
@@ -96,7 +96,7 @@ impl<'de> Deserialize<'de> for SelectedId {
     }
 }
 
-struct FrozenPosition(Chess);
+struct FrozenPosition(ChessPosition);
 
 impl<'de> Deserialize<'de> for FrozenPosition {
     fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
@@ -208,7 +208,7 @@ impl ExplorerBoard {
         }
     }
 
-    fn position(&self, games: &Games) -> Option<Chess> {
+    fn position(&self, games: &Games) -> Option<ChessPosition> {
         games
             .open_games
             .get(&self.game)
@@ -221,7 +221,7 @@ impl ExplorerBoard {
         games: &SharedGames,
         directory: &Path,
         frozen: Option<FrozenPosition>,
-    ) -> Result<(Chess, Option<String>), &'static str> {
+    ) -> Result<(ChessPosition, Option<String>), &'static str> {
         let position = match frozen {
             Some(FrozenPosition(position)) => position,
             None => self.position(&games.games.blocking_lock()).ok_or(CHANGED)?,
@@ -296,7 +296,7 @@ impl ExplorerQuery {
             Ok((_, None)) => return ExplorerAnswer::SignInNeeded { expired: false },
             Err(reason) => return refused(reason),
         };
-        let fen = Fen::from_position(&position, EnPassantMode::Legal).to_string();
+        let fen = position.fen();
         let result = fetch(self.filters, &fen, &token);
         if self.board.position(&games.games.blocking_lock()).is_none() {
             return refused(CHANGED);
@@ -313,16 +313,16 @@ impl ExplorerQuery {
     }
 }
 
-fn continuations(position: &Chess, result: ExplorerResult) -> Option<ExplorerAnswer> {
+fn continuations(position: &ChessPosition, result: ExplorerResult) -> Option<ExplorerAnswer> {
     let mut moves = Vec::new();
     for row in result.moves {
-        let legal = row.uci.parse::<UciMove>().ok()?.to_move(position).ok()?;
-        let play = Continuation::from_move(Move::Legal(legal), position.turn())?;
+        let legal = row.uci.parse::<Coordinates>().ok()?.to_move(position)?;
+        let play = Continuation::from_move(Move::Legal(legal))?;
         if moves.iter().any(|entry: &ExplorerMove| entry.play == play) {
             return None;
         }
         moves.push(ExplorerMove {
-            san: SanPlus::from_move(position.clone(), legal).to_string(),
+            san: position.notation(legal),
             play,
             counts: row.stats.into(),
         });
@@ -331,10 +331,10 @@ fn continuations(position: &Chess, result: ExplorerResult) -> Option<ExplorerAns
         .games
         .into_iter()
         .filter_map(|row| {
-            let legal = row.uci.parse::<UciMove>().ok()?.to_move(position).ok()?;
+            let legal = row.uci.parse::<Coordinates>().ok()?.to_move(position)?;
             Some(ExplorerExample {
                 id: row.id,
-                san: SanPlus::from_move(position.clone(), legal).to_string(),
+                san: position.notation(legal),
                 white: row.white,
                 black: row.black,
                 result: row.result.to_owned(),
@@ -357,6 +357,7 @@ mod tests {
     use crate::ipc::{AccountRequest, DesktopRequest, Request, Response};
     use serde_json::json;
     use std::{fs, io};
+    use zobrist_core::rules::{CastlingRules, WrittenPosition};
 
     fn fixture(uci: &str) -> ExplorerResult {
         ExplorerResult {
@@ -620,7 +621,8 @@ mod tests {
         let mut games = crate::ipc::Games::default();
         let opened = games.open_pgn("1. e4 e5 *").0.unwrap();
         let result =
-            serde_json::to_value(continuations(&Chess::default(), fixture("d2d4"))).unwrap();
+            serde_json::to_value(continuations(&ChessPosition::default(), fixture("d2d4")))
+                .unwrap();
         let mut click = result["moves"][0]["play"].clone();
         click["type"] = json!("PlayMove");
         click["game"] = json!(opened.game);
@@ -649,9 +651,9 @@ mod tests {
     #[test]
     fn explorer_uses_board_coordinates_for_castles_and_underpromotions() {
         let position = "4k3/P7/8/8/8/8/8/4K2R w K - 0 1"
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(shakmaty::CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         for (uci, san, play) in [
             (
@@ -673,7 +675,7 @@ mod tests {
 
     #[test]
     fn explorer_rejects_illegal_and_duplicate_moves() {
-        let position = Chess::default();
+        let position = ChessPosition::default();
         assert_eq!(continuations(&position, fixture("e2e5")), None);
         let mut reply = fixture("e2e4");
         reply.moves.extend(fixture("e2e4").moves);

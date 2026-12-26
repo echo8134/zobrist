@@ -3,14 +3,14 @@
 use std::io;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, Role, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::comment::{Evaluation, MoveReadings};
 use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
-use zobrist_core::game::{self, AnnotationSymbol, Game, MainLine, Move};
+use zobrist_core::game::{self, AnnotationSymbol, Game, MainLine, Move, Outcome};
 use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_core::puzzle;
+use zobrist_core::rules::{ChessMove, ChessPosition, Color, Piece};
 
 use crate::drawing::BoardShapes;
 
@@ -31,13 +31,9 @@ pub enum GameResult {
 impl From<GameResult> for Outcome {
     fn from(result: GameResult) -> Self {
         match result {
-            GameResult::WhiteWin => Self::Known(KnownOutcome::Decisive {
-                winner: Color::White,
-            }),
-            GameResult::BlackWin => Self::Known(KnownOutcome::Decisive {
-                winner: Color::Black,
-            }),
-            GameResult::Draw => Self::Known(KnownOutcome::Draw),
+            GameResult::WhiteWin => Self::WhiteWin,
+            GameResult::BlackWin => Self::BlackWin,
+            GameResult::Draw => Self::Draw,
             GameResult::Unknown => Self::Unknown,
         }
     }
@@ -46,13 +42,9 @@ impl From<GameResult> for Outcome {
 impl From<Outcome> for GameResult {
     fn from(result: Outcome) -> Self {
         match result {
-            Outcome::Known(KnownOutcome::Decisive {
-                winner: Color::White,
-            }) => Self::WhiteWin,
-            Outcome::Known(KnownOutcome::Decisive {
-                winner: Color::Black,
-            }) => Self::BlackWin,
-            Outcome::Known(KnownOutcome::Draw) => Self::Draw,
+            Outcome::WhiteWin => Self::WhiteWin,
+            Outcome::BlackWin => Self::BlackWin,
+            Outcome::Draw => Self::Draw,
             Outcome::Unknown => Self::Unknown,
         }
     }
@@ -117,29 +109,37 @@ pub struct PastedGame {
     pub further: usize,
 }
 
+/// Reads the games of a text that the player pasted. A game that ends in damaged text comes with
+/// the sentence that tells what was kept.
+pub fn pasted_games(text: &str, mut take: impl FnMut(Game, Option<String>)) -> io::Result<()> {
+    pgn::read_games(text.as_bytes(), |entry| {
+        if let Entry::Game { game, problem, .. } = entry {
+            let problem = problem.map(|problem| {
+                let moves = game.counts().main_line_moves;
+                let noun = if moves == 1 { "move" } else { "moves" };
+                format!("{}, {moves} {noun} kept", problem.reason)
+            });
+            take(*game, problem);
+        }
+    })
+}
+
 /// Reads the first game of a text that the player pasted and counts the games after it.
 #[must_use]
 pub fn first_game(text: &str) -> Option<PastedGame> {
     let mut first = None;
     let mut further = 0;
-    pgn::read_games(text.as_bytes(), |entry| {
-        if let Entry::Game { game, problem, .. } = entry {
-            if first.is_none() {
-                first = Some((game, problem));
-            } else {
-                further += 1;
-            }
+    pasted_games(text, |game, problem| {
+        if first.is_none() {
+            first = Some((game, problem));
+        } else {
+            further += 1;
         }
     })
     .ok()?;
     let (game, problem) = first?;
-    let problem = problem.map(|problem| {
-        let moves = game.counts().main_line_moves;
-        let noun = if moves == 1 { "move" } else { "moves" };
-        format!("{}, {moves} {noun} kept", problem.reason)
-    });
     Some(PastedGame {
-        game: *game,
+        game,
         problem,
         further,
     })
@@ -283,13 +283,13 @@ pub struct MoveSquares {
 }
 
 impl MoveSquares {
-    /// Reads the squares of a move of this side. A null move has none.
+    /// Reads the squares of a move.
     #[must_use]
-    pub fn from_move(chess_move: shakmaty::Move, turn: Color) -> Option<Self> {
-        Some(Self {
-            from: chess_move.from()?.to_string(),
-            to: board_target(chess_move, turn).to_string(),
-        })
+    pub fn from_move(chess_move: ChessMove) -> Self {
+        Self {
+            from: chess_move.from().to_string(),
+            to: board_target(chess_move).to_string(),
+        }
     }
 }
 
@@ -306,7 +306,7 @@ pub struct LegalMove {
 impl LegalMove {
     /// Every legal move once for each pair of squares.
     #[must_use]
-    pub fn all(position: &Chess) -> Vec<Self> {
+    pub fn all(position: &ChessPosition) -> Vec<Self> {
         position
             .legal_moves()
             .into_iter()
@@ -314,13 +314,11 @@ impl LegalMove {
             .filter(|chess_move| {
                 chess_move
                     .promotion()
-                    .is_none_or(|role| role == Role::Queen)
+                    .is_none_or(|piece| piece == Piece::Queen)
             })
-            .filter_map(|chess_move| {
-                Some(Self {
-                    squares: MoveSquares::from_move(chess_move, position.turn())?,
-                    promotion: chess_move.is_promotion(),
-                })
+            .map(|chess_move| Self {
+                squares: MoveSquares::from_move(chess_move),
+                promotion: chess_move.promotion().is_some(),
             })
             .collect()
     }
@@ -389,12 +387,12 @@ impl MoveEvaluation {
     }
 
     /// A game cannot record the value of a checkmate. The last move of an evaluated game shows it.
-    fn of_checkmate(position: &Chess) -> Option<Self> {
-        let winner = !position.turn();
+    fn of_checkmate(position: &ChessPosition) -> Option<Self> {
+        let winner = position.turn().other();
         position.is_checkmate().then(|| {
             Self::new(
                 "Checkmate".to_owned(),
-                Evaluation::Mate(winner.fold_wb(1, -1)),
+                Evaluation::Mate(winner.choose(1, -1)),
             )
         })
     }
@@ -444,7 +442,7 @@ impl NotationMove {
         let node = placed.step().node();
         let is_current = &place == current_place;
         if is_current && let Move::Legal(chess_move) = node.played() {
-            current.last_move = MoveSquares::from_move(chess_move, before.turn());
+            current.last_move = Some(MoveSquares::from_move(chess_move));
         }
         let mut symbols = Vec::new();
         let mut move_symbol = None;
@@ -502,7 +500,7 @@ impl NotationMove {
             evaluation,
             number: before.fullmoves().get(),
             side: before.turn().into(),
-            text: placed.step().notation().to_string(),
+            text: placed.step().notation(),
             comments_before,
             comments_after,
             symbols,
@@ -528,9 +526,9 @@ impl From<&GameEditor> for EditorPicture {
             edit_revision: editor.edit_revision(),
             tags: editor.game().tags().iter().map(Tag::from).collect(),
             result: editor.game().result().into(),
-            fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
+            fen: position.fen(),
             turn: position.turn().into(),
-            in_check: position.is_check(),
+            in_check: position.in_check(),
             legal_moves: LegalMove::all(position),
             opening: editor.opening().map(OpeningName::from),
             current,

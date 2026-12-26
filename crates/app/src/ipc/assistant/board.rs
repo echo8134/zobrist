@@ -1,12 +1,15 @@
 //! The game on the player's board, for the Assistant.
 //!
-//! This leaves the computer. It names no file, no database and no folder.
+//! What `BoardOnScreen` holds leaves the computer. It names no file, no database and no folder.
 
 use serde::Serialize;
-use shakmaty::{EnPassantMode, fen::Fen};
+use ts_rs::TS;
+use zobrist_core::editor::AddNotesError;
+use zobrist_core::game::Outcome;
+use zobrist_core::pgn::{self, Entry};
 
 use crate::ipc::analysis::EngineLines;
-use crate::ipc::{SharedGames, pgn_text};
+use crate::ipc::{GamePicture, SharedGames, pgn_text};
 
 /// About 15,000 tokens. The player pays for each question that reads the game.
 const MAX_PGN_BYTES: usize = 60_000;
@@ -47,7 +50,7 @@ impl BoardOnScreen {
                     .branch_off(Vec::new())
                     .ok()
                     .and_then(|line| pgn_text(&line).ok()),
-                position_as_fen: Fen::from_position(&position, EnPassantMode::Legal).to_string(),
+                position_as_fen: position.fen(),
                 opening: editor
                     .opening()
                     .map(|opening| format!("{} {}", opening.code, opening.name)),
@@ -61,6 +64,65 @@ impl BoardOnScreen {
             engine_lines: analysis.running_lines(revision, &position),
             ..board
         })
+    }
+}
+
+/// A board that the Assistant has written into, for the view to draw.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+pub struct WrittenBoard {
+    pub(super) game: usize,
+    pub(super) picture: Box<GamePicture>,
+}
+
+/// Adds moves and comments to an open game, as one step for Undo. Nothing that the game has is
+/// lost. A refusal is a sentence for the model.
+pub(in crate::ipc) fn write_notes(
+    games: &SharedGames,
+    game: usize,
+    notes: &str,
+) -> Result<WrittenBoard, String> {
+    let mut read = Vec::new();
+    pgn::read_games(notes.as_bytes(), |entry| {
+        if let Entry::Game { game, problem, .. } = entry {
+            read.push((*game, problem));
+        }
+    })
+    .map_err(|error| format!("Nothing changed. {error}"))?;
+    let [(notes, problem)] = read.as_slice() else {
+        return Err("Nothing changed. Send exactly one game as PGN.".to_owned());
+    };
+    if let Some(problem) = problem {
+        return Err(format!("Nothing changed: {}.", problem.reason));
+    }
+    let mut games = games.games.blocking_lock();
+    let open = games
+        .open_games
+        .get_mut(&game)
+        .ok_or("Nothing changed. The player has closed the game.")?;
+    // The next move of the main line belongs to the player or the engine.
+    if open.analysis.has_opponent() && open.editor.game().result() == Outcome::Unknown {
+        return Err(
+            "Nothing changed. The player is playing this game against an engine. Notes can go into \
+             it once it is over."
+                .to_owned(),
+        );
+    }
+    match open.edit(|editor| editor.add_notes(notes)) {
+        Ok(true) => Ok(WrittenBoard {
+            game,
+            picture: Box::new(open.picture()),
+        }),
+        Ok(false) => Err("Nothing changed. The game has all of this already.".to_owned()),
+        Err(AddNotesError::AnotherStart) => Err(
+            "Nothing changed. Begin at the start of the game, with the same FEN tag if it has one."
+                .to_owned(),
+        ),
+        Err(AddNotesError::NullMove) => {
+            Err("Nothing changed. The moves must not pass a turn.".to_owned())
+        }
+        Err(AddNotesError::TooDeep) => {
+            Err("Nothing changed. The variations are nested too deeply.".to_owned())
+        }
     }
 }
 
@@ -109,5 +171,62 @@ mod tests {
         let board = json!(BoardOnScreen::read(&games, game));
         assert_eq!(board.get("game_as_pgn"), None);
         assert_eq!(board["moves_to_the_position"], "*\n");
+    }
+
+    fn text_of(games: &SharedGames, game: usize) -> String {
+        json!(BoardOnScreen::read(games, game))["game_as_pgn"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn notes_go_into_the_game_and_one_undo_takes_them_back() {
+        let games = SharedGames::default();
+        let before = "1. e4 {Best} 1... e5 *\n";
+        let game = open(&games, before);
+        let written = write_notes(&games, game, "1. e4 {Takes the centre} c5 {Sharper} *").unwrap();
+        assert_eq!(written.game, game);
+        assert!(json!(written)["picture"]["canUndo"].as_bool().unwrap());
+        assert_eq!(
+            text_of(&games, game),
+            "1. e4 {Best} {Takes the centre} 1... e5 (1... c5 {Sharper}) *\n"
+        );
+        let undo = json!({"type": "Undo", "game": game});
+        block_on(games.answer(serde_json::from_value(undo).unwrap())).unwrap();
+        assert_eq!(text_of(&games, game), before);
+    }
+
+    #[test]
+    fn refused_notes_change_nothing_and_say_why() {
+        let games = SharedGames::default();
+        let game = open(&games, "1. e4 e5 *");
+        for (notes, reason) in [
+            (
+                "1. e4 e4 *",
+                "Nothing changed: illegal move \"e4\" at Black's move 1.",
+            ),
+            (
+                "1. e4 *\n\n1. d4 *",
+                "Nothing changed. Send exactly one game as PGN.",
+            ),
+            ("", "Nothing changed. Send exactly one game as PGN."),
+            (
+                "1. e4 e5 *",
+                "Nothing changed. The game has all of this already.",
+            ),
+            (
+                "[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n\n1. e4 *",
+                "Nothing changed. Begin at the start of the game, with the same FEN tag if it has \
+                 one.",
+            ),
+        ] {
+            assert_eq!(write_notes(&games, game, notes).unwrap_err(), reason);
+        }
+        assert_eq!(
+            write_notes(&games, game + 1, "1. e4 *").unwrap_err(),
+            "Nothing changed. The player has closed the game."
+        );
+        assert_eq!(text_of(&games, game), "1. e4 e5 *\n");
     }
 }

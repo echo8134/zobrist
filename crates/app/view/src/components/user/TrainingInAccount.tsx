@@ -1,7 +1,6 @@
-import { GraduationCap } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Entry } from "../../controls/Cards";
+import { useEffect, useId, useState } from "react";
 import cardStyles from "../../controls/Cards.module.css";
+import switchStyles from "../../controls/Switch.module.css";
 import {
   trainingResultsChanged,
   useTrainingResults,
@@ -11,8 +10,9 @@ import type { TrainingAccountAction } from "../../generated/TrainingAccountActio
 import { ask, errorText } from "../../ipc";
 import styles from "./UserPage.module.css";
 
-const { action: actionButton, description, name, refusal } = cardStyles;
-const { answers, saving } = styles;
+const { action: actionButton, description, name, refusal, words } = cardStyles;
+const { toggle } = switchStyles;
+const { answers, results: resultWords, training: row } = styles;
 
 /** What the account keeps of the training. It shows nothing while the server can't tell. */
 export function TrainingInAccount({ active }: { active: boolean }) {
@@ -84,73 +84,77 @@ export function TrainingSaved({
   onAsk: (asking: boolean) => void;
   onChange: (action: TrainingAccountAction) => void;
 }) {
+  const choice = useId();
   return (
-    <Entry
-      icon={<GraduationCap aria-hidden="true" />}
-      end={
-        !asking &&
-        training !== null &&
-        training.bytes > 0 && (
-          <button
-            type="button"
-            className={actionButton}
-            disabled={busy}
-            onClick={() => onAsk(true)}
-          >
-            Delete…
-          </button>
-        )
-      }
-    >
-      <p className={name}>Training results</p>
-      <p className={description}>
-        With saving on, puzzles and opening training go on where you left off on
-        every computer you sign in on.
-      </p>
+    <div className={row}>
       {training && (
-        <label className={saving}>
-          <input
-            type="checkbox"
-            checked={training.saving}
-            disabled={busy}
-            onChange={({ currentTarget }) =>
-              onChange({ type: "Save", saving: currentTarget.checked })
-            }
-          />
-          Save training results in this account
-        </label>
+        <input
+          id={choice}
+          type="checkbox"
+          role="switch"
+          className={toggle}
+          checked={training.saving}
+          aria-checked={training.saving}
+          disabled={busy}
+          onChange={({ currentTarget }) =>
+            onChange({ type: "Save", saving: currentTarget.checked })
+          }
+        />
       )}
-      {asking && (
-        <>
-          <p role="alert">
-            This deletes your training results in the account, on this computer
-            and on your other ones. You can't undo it.
-          </p>
-          <div className={answers}>
-            <button
-              type="button"
-              className={actionButton}
-              disabled={busy}
-              onClick={() => onChange({ type: "DeleteAll" })}
-            >
-              Delete results
-            </button>
-            <button
-              type="button"
-              className={actionButton}
-              disabled={busy}
-              onClick={() => onAsk(false)}
-            >
-              Cancel
-            </button>
-          </div>
-        </>
-      )}
-      {problem && (
-        <p role="alert" className={refusal}>
-          {problem}
+      <div className={`${words} ${resultWords}`}>
+        {training ? (
+          <label className={name} htmlFor={choice}>
+            Save training results in this account
+          </label>
+        ) : (
+          <p className={name}>Training results</p>
+        )}
+        <p className={description}>
+          With saving on, puzzles and opening training go on where you left off
+          on every computer you sign in on.
         </p>
+        {asking && (
+          <>
+            <p role="alert">
+              This deletes your training results in the account, on this
+              computer and on your other ones. You can't undo it.
+            </p>
+            <div className={answers}>
+              <button
+                type="button"
+                className={actionButton}
+                disabled={busy}
+                onClick={() => onChange({ type: "DeleteAll" })}
+              >
+                Delete results
+              </button>
+              <button
+                type="button"
+                className={actionButton}
+                disabled={busy}
+                onClick={() => onAsk(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </>
+        )}
+        {problem && (
+          <p role="alert" className={refusal}>
+            {problem}
+          </p>
+        )}
+      </div>
+      {!asking && training !== null && training.bytes > 0 && (
+        <button
+          type="button"
+          className={actionButton}
+          disabled={busy}
+          onClick={() => onAsk(true)}
+        >
+          Delete…
+        </button>
       )}
-    </Entry>
+    </div>
   );
 }
