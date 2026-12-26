@@ -510,6 +510,20 @@ fn other_content_never_reaches_files() {
 }
 
 #[test]
+fn a_file_in_a_newer_format_than_described_never_reaches_files() {
+    let mut bytes = database("First");
+    // The version stands behind the eight bytes that name the format.
+    bytes[8..12].copy_from_slice(&4_u32.to_le_bytes());
+    let host = Host::serve(vec![Offered::new(bytes, "2026-12-01")], &[]);
+    let download = host.app().start().unwrap()["download"].clone();
+    assert_eq!(
+        download["message"],
+        "This database needs a newer version of Zobrist. Update the app first."
+    );
+    assert!(!host.path().exists());
+}
+
+#[test]
 fn a_version_that_is_gone_starts_over_with_the_new_one() {
     let new = database("Second");
     let host = Host::serve(

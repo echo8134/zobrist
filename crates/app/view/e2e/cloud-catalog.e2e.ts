@@ -1,21 +1,19 @@
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { cleanupWdioSession, startWdioSession } from "@wdio/tauri-service";
 import { accountServer, browserAddress, sessionToken } from "./account-server";
 import { expectMove, play, showBoardTile } from "./board";
-import { freePort, makeProfile, withDesktopApp } from "./desktop-session";
+import { code, withCloudApp } from "./cloud-app";
+import { withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { nativeKey } from "./native-key";
 import { nativeClick, resizeUnderPointer } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { listed, tile, title } from "./tiles";
 
-const code = "synthetic-preview-code-0123456789abcdef";
 const start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const afterE5 = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2";
 const afterNf3 =
@@ -127,53 +125,6 @@ async function withSyntheticCloud(
   } finally {
     server.close();
     server.closeAllConnections();
-  }
-}
-
-/** The app takes the code from its standard input, which the driver leaves empty. */
-async function withCloudApp(
-  work: string,
-  origin: string,
-  visit: (app: WebdriverIO.Browser) => Promise<void>,
-) {
-  const codeFile = join(work, "code");
-  writeFileSync(codeFile, `${code}\n`);
-  const launcher = join(work, "launch");
-  writeFileSync(
-    launcher,
-    '#!/bin/sh\nexec "$ZOBRIST_TEST_APP" "$@" <"$ZOBRIST_TEST_CODE_FILE"\n',
-    { mode: 0o755 },
-  );
-  const data = join(work, "data");
-  makeProfile(data);
-  const session = await startWdioSession(
-    {
-      browserName: "tauri",
-      "tauri:options": { application: launcher },
-      "wdio:tauriServiceOptions": { appArgs: [] },
-    },
-    {
-      driverProvider: "embedded",
-      embeddedPort: await freePort(),
-      env: {
-        ZOBRIST_TEST_APP: fileURLToPath(
-          new URL("../../../../target/debug/zobrist-app", import.meta.url),
-        ),
-        ZOBRIST_TEST_CODE_FILE: codeFile,
-        ZOBRIST_CLOUD_ORIGIN: origin,
-        ZOBRIST_TEST_BROWSER_DIR: work,
-        ZOBRIST_TEST_PROFILE_ROOT: data,
-        XDG_DATA_HOME: data,
-        XDG_CACHE_HOME: join(work, "cache"),
-      },
-    },
-  );
-  session.options.connectionRetryCount = 0;
-  try {
-    await session.switchToWindow("main");
-    await visit(session);
-  } finally {
-    await cleanupWdioSession(session);
   }
 }
 

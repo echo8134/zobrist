@@ -1,5 +1,6 @@
 import { Database } from "lucide-react";
 import type { Component } from "../../component";
+import { CloudCopies, CloudCopyOffer } from "./CloudCopies";
 import { DatabasePane, DatabaseTools, RepertoireHints } from "./DatabasePane";
 import {
   convertPgn,
@@ -83,6 +84,12 @@ export const databases = {
   imports: [
     { place: "Lichess", part: "Studies", view: LichessStudies },
     { place: "PGN file", part: "File", view: PgnImport },
+    {
+      place: "Zobrist databases",
+      part: "Databases",
+      view: CloudCopies,
+      offer: CloudCopyOffer,
+    },
   ],
   hears: {
     zobristAccountChanged: () => cloudSession.accountChanged(),
