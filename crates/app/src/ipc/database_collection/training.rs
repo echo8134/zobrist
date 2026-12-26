@@ -15,6 +15,7 @@ use zobrist_core::recall;
 use zobrist_core::rules::{ChessMove, ChessPosition, Color};
 
 use super::exercises::numbered_move;
+use super::training_account::{Entry, Opening, Results, Saved};
 use super::{database_error, library, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{ExerciseMove, ExercisePosition, MoveSquares, Response, Side};
@@ -151,8 +152,8 @@ pub(super) fn random_id() -> io::Result<String> {
 }
 
 /// How well the player knows one position.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-struct Recall {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub(super) struct Recall {
     /// Right answers in a row. After a miss there are none.
     streak: u32,
     /// In seconds since 1970.
@@ -163,6 +164,28 @@ struct Recall {
 }
 
 impl Recall {
+    /// What one more answer makes of the earlier ones. A right one before the position comes back
+    /// changes nothing.
+    fn tried(earlier: Option<Self>, right: bool, at: u64) -> Self {
+        match earlier {
+            Some(recall) if right && recall.streak > 0 && at < recall.due => recall,
+            _ => Self::after(earlier, right, at),
+        }
+    }
+
+    /// Two devices went on from different states: the one that comes back later counts.
+    fn joined(self, other: Option<Self>) -> Self {
+        let Some(other) = other else { return self };
+        let later = if other.due > self.due { other } else { self };
+        Self {
+            first: self
+                .first
+                .zip(other.first)
+                .map(|(first, other)| first.min(other)),
+            ..later
+        }
+    }
+
     /// What an answer makes of the earlier ones.
     fn after(earlier: Option<Self>, right: bool, now: u64) -> Self {
         let first = earlier.map_or(Some(now), |recall| recall.first);
@@ -173,11 +196,11 @@ impl Recall {
 }
 
 /// By position, because the same position is the same question in every file and move order.
-type Progress = BTreeMap<String, Learned>;
+pub(super) type Progress = BTreeMap<String, Learned>;
 
 /// One position in the file of the progress.
-#[derive(Debug, Deserialize, Serialize)]
-struct Learned {
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub(super) struct Learned {
     /// What the answers come to. Older versions know only this and drop the rest.
     #[serde(flatten)]
     recall: Recall,
@@ -206,6 +229,41 @@ struct Answered {
     /// In seconds since 1970.
     at: u64,
     right: bool,
+}
+
+impl Learned {
+    /// Gives an ID to what an older version saved without one.
+    fn name_start(&mut self, now: u64) -> io::Result<bool> {
+        let unnamed = self.recall.due > 0 && self.before.is_empty() && self.answers.is_empty();
+        if unnamed {
+            self.before.push(Before {
+                id: random_id()?,
+                at: now,
+                recall: self.recall,
+            });
+        }
+        Ok(unnamed)
+    }
+
+    /// Works out the state from everything that is saved, on each device in the same order.
+    fn fold(&mut self) {
+        self.before
+            .sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+        self.answers
+            .sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+        let mut before = self.before.iter().peekable();
+        let mut state: Option<Recall> = None;
+        for answer in &self.answers {
+            while let Some(start) = before.next_if(|start| start.at <= answer.at) {
+                state = Some(start.recall.joined(state));
+            }
+            state = Some(Recall::tried(state, answer.right, answer.at));
+        }
+        for start in before {
+            state = Some(start.recall.joined(state));
+        }
+        self.recall = state.unwrap_or_default();
+    }
 }
 
 /// The games that count for one side only. All others count for both.
@@ -575,40 +633,107 @@ fn read_progress(directory: &Path) -> io::Result<Progress> {
 }
 
 fn record(directory: &Path, key: String, right: bool, now: u64) -> io::Result<Progress> {
-    let _lock = lock_collection(directory, "repertoire-training.lock")?;
+    let _lock = lock_collection(directory, Progress::LOCK)?;
     let mut progress = read_progress(directory)?;
-    let earlier = progress.remove(&key);
-    let known = earlier.as_ref().map(|learned| learned.recall);
-    let (mut before, mut answers) =
-        earlier.map_or_default(|learned| (learned.before, learned.answers));
-    if let Some(recall) = known
-        && before.is_empty()
-        && answers.is_empty()
-    {
-        before.push(Before {
-            id: random_id()?,
-            at: now,
-            recall,
-        });
-    }
+    let learned = progress.entry(key).or_default();
+    learned.name_start(now)?;
     // Answers are ordered by their seconds, so two quick ones must not share one.
     let mut at = now;
-    while answers.iter().any(|earlier| earlier.at == at) {
+    while learned.answers.iter().any(|earlier| earlier.at == at) {
         at += 1;
     }
-    answers.push(Answered {
+    learned.answers.push(Answered {
         id: random_id()?,
         at,
         right,
     });
-    let learned = Learned {
-        recall: Recall::after(known, right, at),
-        before,
-        answers,
-    };
-    progress.insert(key, learned);
+    learned.fold();
     publish_collection(&directory.join(PROGRESS), &progress)?;
     Ok(progress)
+}
+
+impl Results for Progress {
+    const FILE: &str = PROGRESS;
+    const LOCK: &str = "repertoire-training.lock";
+
+    fn read(directory: &Path) -> io::Result<Self> {
+        read_progress(directory)
+    }
+
+    fn name(&mut self, now: u64) -> io::Result<bool> {
+        let mut named = false;
+        for learned in self.values_mut() {
+            named |= learned.name_start(now)?;
+        }
+        Ok(named)
+    }
+
+    fn list(&self) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        let mut starts = BTreeMap::<_, (u64, BTreeMap<_, _>)>::new();
+        for (position, learned) in self {
+            for Before { id, at, recall } in &learned.before {
+                let start = starts.entry(id).or_insert_with(|| (*at, BTreeMap::new()));
+                start.1.insert(position.clone(), *recall);
+            }
+            entries.extend(learned.answers.iter().map(|answer| {
+                Entry::new(
+                    &answer.id,
+                    Opening::Answer {
+                        position: position.clone(),
+                        at: answer.at,
+                        right: answer.right,
+                    },
+                )
+            }));
+        }
+        for (id, (at, positions)) in starts {
+            entries.push(Entry::new(id, Opening::Start { at, positions }));
+        }
+        entries
+    }
+
+    fn take(&mut self, id: &str, saved: &Saved, now: u64) -> io::Result<bool> {
+        let Saved::Opening { opening, .. } = saved else {
+            return Ok(false);
+        };
+        let mut new = false;
+        match opening {
+            Opening::Answer {
+                position,
+                at,
+                right,
+            } => {
+                let learned = self.entry(position.clone()).or_default();
+                learned.name_start(now)?;
+                if learned.answers.iter().all(|answer| answer.id != id) {
+                    learned.answers.push(Answered {
+                        id: id.to_owned(),
+                        at: *at,
+                        right: *right,
+                    });
+                    learned.fold();
+                    new = true;
+                }
+            }
+            Opening::Start { at, positions } => {
+                for (position, recall) in positions {
+                    let learned = self.entry(position.clone()).or_default();
+                    learned.name_start(now)?;
+                    if learned.before.iter().all(|before| before.id != id) {
+                        learned.before.push(Before {
+                            id: id.to_owned(),
+                            at: *at,
+                            recall: *recall,
+                        });
+                        learned.fold();
+                        new = true;
+                    }
+                }
+            }
+        }
+        Ok(new)
+    }
 }
 
 pub(super) fn now() -> io::Result<u64> {

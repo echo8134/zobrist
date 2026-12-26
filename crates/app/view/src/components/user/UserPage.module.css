@@ -50,6 +50,30 @@
   line-height: 1.3;
 }
 
+/* A second row of the card, under a line from edge to edge. */
+.profile > .training {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  grid-template-columns: subgrid;
+  align-items: center;
+  row-gap: var(--files-toolbar-gap);
+  margin: 0 -24px -24px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--list-line-color);
+}
+.training > input {
+  justify-self: center;
+}
+.training > .results {
+  grid-column: 2;
+}
+.answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--files-toolbar-gap);
+}
+
 /* Two accounts and this device share one row, so all three cards have the same width. */
 .accounts {
   --card-gap: 16px;
@@ -215,6 +239,11 @@
     gap: var(--user-row-gap);
     padding: var(--user-detail-gap);
   }
+  .profile > .training {
+    margin: 0 calc(-1 * var(--user-detail-gap))
+      calc(-1 * var(--user-detail-gap));
+    padding: var(--user-detail-gap);
+  }
   .portrait {
     align-self: start;
     width: 44px;
@@ -227,5 +256,16 @@
   .profile {
     grid-template-columns: minmax(0, 1fr);
     padding: var(--files-toolbar-gap);
+  }
+  .profile > .training {
+    margin: 0 calc(-1 * var(--files-toolbar-gap))
+      calc(-1 * var(--files-toolbar-gap));
+    padding: var(--files-toolbar-gap);
+  }
+  .training > input {
+    justify-self: start;
+  }
+  .training > .results {
+    grid-column: 1;
   }
 }

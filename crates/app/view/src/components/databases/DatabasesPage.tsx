@@ -730,6 +730,7 @@ export function DatabasesPage({
         games={training.games}
         name={displayName(trained, card)}
         bothColors={isRepertoireForBoth(card)}
+        active={active}
         close={() => train(undefined)}
       />
     );

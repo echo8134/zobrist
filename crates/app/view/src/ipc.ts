@@ -98,6 +98,7 @@ export function ask<Asked extends Request>(
     request.type === "ListExercises" ||
     request.type === "AnswerExercise" ||
     request.type === "ListPuzzles" ||
+    request.type === "SyncTraining" ||
     request.type === "TrainRepertoire" ||
     request.type === "GuessMove" ||
     request.type === "EngineStrengths" ||

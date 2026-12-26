@@ -20,6 +20,7 @@ import {
   lichessTransferPending,
   subscribeLichessTransfer,
 } from "../../ipc";
+import { TrainingInAccount } from "./TrainingInAccount";
 import styles from "./UserPage.module.css";
 
 const { title, card, piece, words, name, description, refusal, action } =
@@ -366,6 +367,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
           </button>
         )
       )}
+      {account?.state === "SignedIn" && <TrainingInAccount active={active} />}
     </section>
   );
 }
