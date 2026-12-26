@@ -26,6 +26,7 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{WebSocketStream, client_async};
 use tower::ServiceExt as _;
 
+use super::storage::ONE;
 use super::{Preview, arguments, workos};
 use crate::reports::Reports;
 
@@ -671,6 +672,41 @@ async fn time_from_a_balance_that_was_taken_back_is_not_added_to_the_next_one() 
         assert_eq!(site.left("bob").await, 600);
         assert_eq!(site.hours().await["usedSeconds"], used);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_from_before_a_deletion_is_not_added_when_the_account_comes_back() {
+    let site = Site::without_hours(Preview::administered(&json!({
+        "workos":{"clientId":"client_preview"},
+        "storage":{"totalBytes":24576,"accountBytes":8192},
+    })));
+    let preview = &site.preview;
+    site.share(7200).await;
+    let active = json!({"state":"active", "storageBytes":8192});
+    let blocked = json!({"state":"blocked", "storageBytes":8192});
+
+    let browser = preview.login("One").await;
+    preview.decide(ONE, &active, StatusCode::OK).await;
+    site.credit(ONE, 3600).await;
+    let request = browser.change(Method::POST, "/api/engine", &json!(null));
+    let ticket = preview.api(request, StatusCode::OK).await;
+    let mut player = site.redeem(ticket["ticket"].as_str().unwrap()).await;
+    assert_eq!(player.next().await.unwrap()["type"], "started");
+
+    preview.decide(ONE, &blocked, StatusCode::OK).await;
+    let deletion = Request::delete(format!("/api/admin/accounts/{ONE}"))
+        .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+        .body(Body::empty())
+        .unwrap();
+    preview.api(deletion, StatusCode::OK).await;
+    preview.login("One").await;
+    preview.decide(ONE, &active, StatusCode::OK).await;
+    site.credit(ONE, 600).await;
+
+    player.0.close(None).await.unwrap();
+    while player.next().await.is_some() {}
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(site.left(ONE).await, 600);
 }
 
 #[tokio::test(start_paused = true)]

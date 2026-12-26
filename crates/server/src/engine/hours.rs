@@ -232,6 +232,21 @@ impl Hours {
         })
     }
 
+    /// Whoever signs in again after a deletion has no time until an administrator gives some, and
+    /// an analysis that still runs gives nothing back to that.
+    pub(super) fn forget(&self, account: &str) -> Result<(), Reason> {
+        let book = self.book().ok_or(Reason::Unavailable)?;
+        if !book.accounts.contains_key(account) {
+            return Ok(());
+        }
+        self.change(|book| {
+            book.accounts.remove(account);
+            book.taken.remove(account);
+            book.revision += 1;
+            Ok(())
+        })
+    }
+
     fn log(&self, by: &str, event: Event) -> Result<(), Reason> {
         let log = self.0.storage.log();
         log.add(by, event).map_err(|_| Reason::Unavailable)

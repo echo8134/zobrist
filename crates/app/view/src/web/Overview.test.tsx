@@ -3,12 +3,13 @@ import { expect, test, vi } from "vitest";
 import { clock } from "./Accounts";
 import type {
   Account,
+  Case,
+  CasePage,
   ErrorCount,
-  Feedback,
   Register,
   ServerStatus,
 } from "./api";
-import { type FeedbackPage, OverviewCards } from "./Overview";
+import { OverviewCards } from "./Overview";
 
 const first = 1_766_584_800;
 const second = 1_766_671_200;
@@ -38,18 +39,22 @@ const register: Register = {
   accounts: [ada],
   invited: [],
 };
-const message = (id: string, time: number, done: boolean): Feedback => ({
-  id,
-  account: { id: "ada", name: "Ada" },
-  time,
-  app: "web",
-  text: "Hello",
-  done,
+const opened = (state: Case["state"], ...times: number[]): Case => ({
+  number: 1,
+  state,
+  notes: "",
+  messages: times.map((time) => ({
+    id: `${time}-0123abcd`,
+    account: { id: "ada", name: "Ada" },
+    time,
+    app: "web",
+    text: "Hello",
+  })),
 });
 
 function cards(
   accounts: Account[],
-  feedback: FeedbackPage | undefined,
+  feedback: CasePage | undefined,
   status?: ServerStatus,
   failures?: ErrorCount[],
 ) {
@@ -75,10 +80,10 @@ function cards(
 test("the overview says what waits and since when", () => {
   expect(
     cards([ada, waiting("bob", second), waiting("cleo", first)], {
-      items: [
-        message("1", first, true),
-        message("2", second, false),
-        message("3", second + 60, false),
+      cases: [
+        opened("done", first),
+        opened("waitingForPlayer", second, second + 60),
+        opened("new", second + 30),
       ],
     }),
   ).toEqual([
@@ -89,7 +94,7 @@ test("the overview says what waits and since when", () => {
     ],
     [
       "Feedback",
-      "2 open messages",
+      "2 open cases",
       `The oldest from ${clock.format(second * 1000)}`,
     ],
     ["Storage", "1 GB of 10 GB given to accounts", "512 MB used by 1 account"],
@@ -97,25 +102,25 @@ test("the overview says what waits and since when", () => {
 });
 
 test("the overview says when nothing waits", () => {
-  expect(cards([ada, { ...ada, id: "eve" }], { items: [] })).toEqual([
+  expect(cards([ada, { ...ada, id: "eve" }], { cases: [] })).toEqual([
     ["Sign-ups", "Nobody waits for your decision"],
-    ["Feedback", "No open messages"],
+    ["Feedback", "No open cases"],
     ["Storage", "1 GB of 10 GB given to accounts", "1 GB used by 2 accounts"],
   ]);
 });
 
 test("the overview names no date when one of those who wait has none", () => {
   const [signUps] = cards([waiting("bob", second), waiting("old")], {
-    items: [],
+    cases: [],
   });
   expect(signUps).toEqual(["Sign-ups", "2 people wait for your decision"]);
 });
 
 test("the overview says when the server could not read all feedback", () => {
   const warning = "Some feedback is hidden because its file is damaged.";
-  expect(cards([ada], { items: [], warning })[1]).toEqual([
+  expect(cards([ada], { cases: [], warning })[1]).toEqual([
     "Feedback",
-    "No open messages",
+    "No open cases",
     warning,
   ]);
 });

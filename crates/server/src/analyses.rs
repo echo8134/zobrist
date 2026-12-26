@@ -474,6 +474,7 @@ fn publish(
     };
     let content =
         serde_json::to_vec(&analysis).map_err(|error| storage(Step::WriteVersion)(error.into()))?;
+    let _saving = accounts.saving();
     let reservation = accounts.reserve(owner, content.len() as u64).ok_or(FULL)?;
     if version == 1 {
         fs::create_dir_all(&directory).map_err(storage(Step::CreateDirectory))?;

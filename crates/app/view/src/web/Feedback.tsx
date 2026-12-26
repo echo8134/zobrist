@@ -4,21 +4,23 @@ const LIMIT = 10_000;
 
 export type Draft = {
   text: string;
+  anonymous?: boolean;
   state?: "sending" | "sent";
   error?: string;
 };
 
 export async function send(
   api: Client,
-  text: string,
+  { text, anonymous = false }: Draft,
   setDraft: (draft: Draft) => void,
 ) {
-  setDraft({ text, state: "sending" });
+  setDraft({ text, anonymous, state: "sending" });
   try {
-    await api.sendFeedback(text);
-    setDraft({ text: "", state: "sent" });
+    await api.sendFeedback(text, anonymous);
+    // The choice stays, so that a second message never carries a name by surprise.
+    setDraft({ text: "", anonymous, state: "sent" });
   } catch (error) {
-    setDraft({ text, error: message(error) });
+    setDraft({ text, anonymous, error: message(error) });
   }
 }
 
@@ -28,13 +30,14 @@ export async function send(
  */
 export function FeedbackForm({
   api,
-  draft: { text, state, error },
+  draft,
   setDraft,
 }: {
   api: Client;
   draft: Draft;
   setDraft: (draft: Draft) => void;
 }) {
+  const { text, anonymous = false, state, error } = draft;
   // The server counts characters too, not the two units that JavaScript needs for some of them.
   const length = [...text.trim()].length;
   const tooLong = length > LIMIT;
@@ -44,7 +47,7 @@ export function FeedbackForm({
       className="feedback"
       onSubmit={(event) => {
         event.preventDefault();
-        void send(api, text, setDraft);
+        void send(api, draft, setDraft);
       }}
     >
       <label>
@@ -54,12 +57,27 @@ export function FeedbackForm({
           autoComplete="off"
           value={text}
           readOnly={state === "sending"}
-          onChange={(event) => setDraft({ text: event.target.value })}
+          onChange={(event) =>
+            setDraft({ text: event.target.value, anonymous })
+          }
         />
       </label>
+      <label className="choice">
+        <input
+          type="checkbox"
+          checked={anonymous}
+          disabled={state === "sending"}
+          onChange={(event) =>
+            setDraft({ text, anonymous: event.target.checked })
+          }
+        />
+        Send without my name
+      </label>
       <p>
-        The name and email address of your account are sent with it. Leave out
-        passwords and access codes.
+        {anonymous
+          ? "Your account is not stored with it, so nobody can answer you. It arrives on the next day, because the time could show who you are. So can what you write."
+          : "The name and email address of your account are sent with it."}{" "}
+        Leave out passwords and access codes.
       </p>
       {tooLong && (
         <p role="alert">
@@ -68,7 +86,13 @@ export function FeedbackForm({
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {state === "sent" && <p role="status">Thank you. Your feedback is in.</p>}
+      {state === "sent" && (
+        <p role="status">
+          {anonymous
+            ? "Thank you. Your feedback arrives on the next day."
+            : "Thank you. Your feedback is in."}
+        </p>
+      )}
       <button
         type="submit"
         className="primary"
