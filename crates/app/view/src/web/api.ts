@@ -196,6 +196,8 @@ export class ApiError extends Error {
   readonly reference?: string;
   /** The seconds that the server wants to pass before the same request comes again. */
   retryAfter?: number;
+  /** The session is too old for this request, and a new sign-in would do. */
+  signInAgain = false;
 
   constructor(
     readonly status: number,
@@ -280,12 +282,15 @@ export function client(
       expired(ended);
       throw new ApiError(401, ended);
     }
-    if (response.status === 403 && path !== "me") refused?.();
     if (!response.ok) {
-      const { error, reference } = await response.json();
+      const { error, reference, code } = await response.json();
+      const checksAccess = path === "me" && !options?.method;
+      const signInAgain = code === "signInAgain";
+      if (response.status === 403 && !checksAccess && !signInAgain) refused?.();
       const problem = new ApiError(response.status, error, reference);
       const wait = Number(response.headers.get("Retry-After"));
       if (wait > 0) problem.retryAfter = wait;
+      problem.signInAgain = signInAgain;
       throw problem;
     }
     return response;
@@ -312,6 +317,9 @@ export function client(
       }
       return user;
     },
+    /** Resolves to the address that ends the session at the sign-in service, if there is one. */
+    deleteAccount: () =>
+      request<{ signOut: string | null }>("me", { method: "DELETE" }),
     notifySignOut() {
       tabs?.postMessage("sign-out");
     },

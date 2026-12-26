@@ -1,4 +1,4 @@
-import { Monitor, ShieldCheck, User as UserIcon } from "lucide-react";
+import { Monitor, ShieldCheck, Trash2, User as UserIcon } from "lucide-react";
 import {
   type ComponentProps,
   Fragment,
@@ -45,19 +45,29 @@ export function sitePages({
   api,
   account,
   signingOut,
+  askToDelete,
   feedback,
   privacy,
 }: {
   api: Client;
   account: User;
   signingOut: SigningOut;
+  /** Nothing for an account that the server does not let go. */
+  askToDelete: (() => void) | undefined;
   feedback: ReactNode;
   /** Nothing without a log of what players use. */
   privacy: ReactNode;
 }): Pages {
   return {
     pages: {
-      User: <UserPage api={api} user={account} signingOut={signingOut} />,
+      User: (
+        <UserPage
+          api={api}
+          user={account}
+          signingOut={signingOut}
+          askToDelete={askToDelete}
+        />
+      ),
       // The class brings the controls of the website, which these two are made of.
       Feedback: <div className="page">{feedback}</div>,
       Administration: account.administrator ? (
@@ -105,10 +115,12 @@ export function UserPage({
   api,
   user,
   signingOut: { start, busy, notice },
+  askToDelete,
 }: {
   api: Client;
   user: User;
   signingOut: SigningOut;
+  askToDelete: (() => void) | undefined;
 }) {
   return (
     <div className={content}>
@@ -145,6 +157,26 @@ export function UserPage({
               </p>
             )}
           </Entry>
+          {askToDelete && (
+            <Entry
+              icon={<Trash2 aria-hidden="true" />}
+              end={
+                <button
+                  type="button"
+                  className={action}
+                  disabled={busy}
+                  onClick={askToDelete}
+                >
+                  Delete account
+                </button>
+              }
+            >
+              <p className={name}>Leave Zobrist</p>
+              <p className={description}>
+                Deletes your account and everything that you saved in it.
+              </p>
+            </Entry>
+          )}
         </div>
       </section>
       <section aria-labelledby="this-browser">

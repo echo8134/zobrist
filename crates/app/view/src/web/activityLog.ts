@@ -252,6 +252,13 @@ export function activityLog(api: Client, account: string) {
       timer = undefined;
       sending = send(true);
     },
+    /** The account is deleted, and nothing about it may stay in the browser. */
+    forgetAccount() {
+      changes += 1;
+      clearTimeout(again);
+      stop();
+      keep(undefined);
+    },
     close() {
       changes += 1;
       clearTimeout(again);

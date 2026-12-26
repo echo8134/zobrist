@@ -170,6 +170,7 @@ function siteOf(administrator: boolean) {
     api: client({ nonce: "abc", expiresAt: 0 }, vi.fn()),
     account: { ...account, administrator },
     signingOut: { start: vi.fn(), busy: false, notice: "" },
+    askToDelete: undefined,
     feedback: "",
     privacy: false,
   });
