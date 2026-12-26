@@ -7,9 +7,9 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Position as _};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
+use zobrist_core::rules::{ChessMove, ChessPosition};
 use zobrist_engine::{Engine, LineCount, MoveGrade, Position as EnginePosition, grade_moves};
 
 use crate::ipc::engines::{has_default, program_to_start, this_computer};
@@ -107,7 +107,7 @@ struct Run {
 struct Shown {
     revision: usize,
     search: EnginePosition,
-    position: Chess,
+    position: ChessPosition,
 }
 
 impl LiveQuery {
@@ -194,7 +194,7 @@ impl LiveSlot {
                 let grades = grade_moves(&snapshot.lines, &shown.position);
                 LiveAnalysis::Graded {
                     revision,
-                    moves: GradedMove::all(grades, &shown.position),
+                    moves: GradedMove::all(grades),
                     finished: snapshot.finished,
                 }
             }
@@ -243,12 +243,11 @@ impl Run {
 
 impl GradedMove {
     /// Four promotions share their squares, and the best of them counts.
-    fn all(grades: Vec<(shakmaty::Move, MoveGrade)>, position: &Chess) -> Vec<Self> {
+    fn all(grades: Vec<(ChessMove, MoveGrade)>) -> Vec<Self> {
         let mut moves = Vec::<Self>::new();
         for (chess_move, grade) in grades {
-            if let Some(squares) = MoveSquares::from_move(chess_move, position.turn())
-                && moves.iter().all(|graded| graded.squares != squares)
-            {
+            let squares = MoveSquares::from_move(chess_move);
+            if moves.iter().all(|graded| graded.squares != squares) {
                 moves.push(Self {
                     squares,
                     grade: grade.into(),

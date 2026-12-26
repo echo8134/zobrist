@@ -99,6 +99,42 @@ function defaultLayout() {
   }
 }
 
+/**
+ * The tiles of a board and what each shows, as a text for the next start of the app. A board
+ * that kept its first tiles has none, so it follows the default layout again.
+ */
+export function saveTiles(
+  board: object,
+  selectionOf: (tile: Tile) => unknown,
+): string | undefined {
+  const workspace = workspaces.get(board);
+  if (!workspace) return;
+  const selections = Object.fromEntries(
+    workspace.tiles.map((tile) => [tile.name, selectionOf(tile)]),
+  );
+  return JSON.stringify({ ...workspace, selections });
+}
+
+/** Whether the board got the saved tiles. A text that cannot be read changes nothing. */
+export function restoreTiles(
+  board: object,
+  saved: string,
+  select: (tile: Tile, selection: unknown) => void,
+): boolean {
+  let stored: { selections?: Record<string, unknown> };
+  try {
+    stored = JSON.parse(saved);
+  } catch {
+    return false;
+  }
+  const workspace = readTiling(stored);
+  if (!workspace) return false;
+  for (const tile of workspace.tiles)
+    select(tile, stored.selections?.[tile.name]);
+  workspaces.set(board, workspace);
+  return true;
+}
+
 /** Capture the preference when the tab opens, even if it stays in the background. */
 export function copyTiles(
   from: object | undefined,
@@ -130,6 +166,7 @@ export function useTiles(
   identity: object,
   compare: boolean,
   startComparison: (tile: Tile) => void,
+  onChange: () => void,
 ): Tiles {
   const saved = useSyncExternalStore(
     subscribeLayout,
@@ -224,9 +261,19 @@ export function useTiles(
       setWorkspace(opening);
     } else if (workspace) {
       defaults.delete(identity);
+      if (workspaces.get(identity) === workspace) return;
       workspaces.set(identity, workspace);
+      onChange();
     } else defaults.set(identity, initial);
-  }, [workspace, identity, initial, opening, copySelection, startComparison]);
+  }, [
+    workspace,
+    identity,
+    initial,
+    opening,
+    copySelection,
+    startComparison,
+    onChange,
+  ]);
 
   useEffect(() => {
     if (!opened) return;

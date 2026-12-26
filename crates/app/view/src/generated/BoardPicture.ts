@@ -4,4 +4,8 @@ import type { GamePicture } from "./GamePicture";
 /**
  * A restored game and the picture at its saved place.
  */
-export type BoardPicture = { game: number, picture: GamePicture, };
+export type BoardPicture = { game: number, picture: GamePicture, 
+/**
+ * The saved tiles of the board. Only the first answer after a start names them.
+ */
+tiles?: string, };

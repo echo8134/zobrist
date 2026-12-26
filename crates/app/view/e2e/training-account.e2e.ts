@@ -192,6 +192,10 @@ describe("training results in the Zobrist account", () => {
       main(app).$("p=You solved this one last time.");
     const known = (app: WebdriverIO.Browser) =>
       main(app).$("p*=You know the only puzzle for now.");
+    const saving = (app: WebdriverIO.Browser) =>
+      account(app).$("label=Save training results in this account");
+    const savingSwitch = (app: WebdriverIO.Browser) =>
+      account(app).$('input[role="switch"]');
     const remove = (app: WebdriverIO.Browser) =>
       account(app).$("button=Delete…");
     try {
@@ -203,7 +207,7 @@ describe("training results in the Zobrist account", () => {
         expect(server.entries).toEqual([]);
         await signIn(app, "one");
         await app.waitUntil(() => server.refused() > 1);
-        await expect(account(app).$("p=Training results")).not.toBeDisplayed();
+        await expect(saving(app)).not.toBeDisplayed();
         await expect(app.$('[role="alert"]')).not.toExist();
 
         server.update();
@@ -225,15 +229,14 @@ describe("training results in the Zobrist account", () => {
         await expect(known(app)).toBeDisplayed();
 
         await app.$("nav").$("aria/User").click();
-        await expect(account(app).$("p=Training results")).toBeDisplayed();
-        const saving = account(app).$("label*=Save training results");
-        await expect(saving.$("input")).toBeChecked();
+        await expect(saving(app)).toBeDisplayed();
+        await expect(savingSwitch(app)).toBeChecked();
         await expect(remove(app)).toBeDisplayed();
         await app.saveScreenshot(join(pictures, "training-account.png"));
-        await saving.click();
-        await expect(saving.$("input")).not.toBeChecked();
-        await saving.click();
-        await expect(saving.$("input")).toBeChecked();
+        await saving(app).click();
+        await expect(savingSwitch(app)).not.toBeChecked();
+        await saving(app).click();
+        await expect(savingSwitch(app)).toBeChecked();
         await remove(app).click();
         await account(app).$("button=Delete results").click();
         await expect(remove(app)).not.toBeDisplayed();

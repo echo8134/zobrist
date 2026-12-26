@@ -81,6 +81,12 @@ while read -r crate dep; do
       fail "$crate may not depend on $dep. Use the game store for persistence" ;;
     reqwest)
       [ "$crate" = "zobrist-online" ] || fail "only zobrist-online may depend on $dep. Put requests to outside sites in crates/online" ;;
+    shakmaty | shakmaty-* | pgn-reader)
+      case "$crate $dep" in
+        "zobrist-core shakmaty" | "zobrist-core pgn-reader") ;;
+        "zobrist-app shakmaty" | "zobrist-app shakmaty-syzygy") ;;
+        *) fail "$crate may not depend on $dep. Use the rules of chess in zobrist_core::rules" ;;
+      esac ;;
     tauri | tauri-*)
       [ "$crate" = "$owner_of_tauri" ] || fail "only $owner_of_tauri may depend on $dep, not $crate" ;;
   esac

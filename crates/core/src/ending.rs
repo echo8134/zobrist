@@ -1,8 +1,8 @@
 //! The end of a game under the rules, without a word of the players.
 
-use shakmaty::{Chess, Color, KnownOutcome, Position as _};
+use crate::rules::{ChessPosition, Color};
 
-use crate::game::{Move, play_null};
+use crate::game::{Move, Outcome};
 
 /// Why no more moves are played.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,23 +26,23 @@ impl Ending {
     /// The end that these moves from `start` lead to. A repetition and fifty moves end the game
     /// at once, because no player has to claim them.
     #[must_use]
-    pub fn after(start: &Chess, moves: &[Move]) -> Option<Self> {
+    pub fn after(start: &ChessPosition, moves: &[Move]) -> Option<Self> {
         let mut earlier = Vec::with_capacity(moves.len());
         let mut position = start.clone();
         for played in moves {
             earlier.push(position.clone());
             match *played {
-                Move::Legal(chess_move) => position.play_unchecked(chess_move),
+                Move::Legal(chess_move) => position.play(chess_move),
                 // After a passed turn the positions before it no longer count.
                 Move::Null => {
-                    position = play_null(&position).unwrap_or(position);
+                    position = position.passed().unwrap_or(position);
                     earlier.clear();
                 }
             }
         }
         if position.is_checkmate() {
             Some(Self::Checkmate {
-                winner: !position.turn(),
+                winner: position.turn().other(),
             })
         } else if position.is_stalemate() {
             Some(Self::Stalemate)
@@ -59,11 +59,11 @@ impl Ending {
 
     /// The result to write into the game.
     #[must_use]
-    pub fn outcome(self) -> KnownOutcome {
+    pub fn outcome(self) -> Outcome {
         match self {
-            Self::Checkmate { winner } => KnownOutcome::Decisive { winner },
+            Self::Checkmate { winner } => winner.choose(Outcome::WhiteWin, Outcome::BlackWin),
             Self::Stalemate | Self::InsufficientMaterial | Self::Repetition | Self::FiftyMoves => {
-                KnownOutcome::Draw
+                Outcome::Draw
             }
         }
     }
@@ -71,22 +71,26 @@ impl Ending {
 
 #[cfg(test)]
 mod tests {
-    use shakmaty::{CastlingMode, fen::Fen, uci::UciMove};
+    use crate::rules::{CastlingRules, ChessPosition, Color, Coordinates, WrittenPosition};
 
     use super::*;
 
     fn ending(fen: &str, line: &str) -> Option<Ending> {
-        let start: Chess = fen
-            .parse::<Fen>()
+        let start: ChessPosition = fen
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         let mut position = start.clone();
         let moves: Vec<_> = line
             .split_whitespace()
             .map(|text| {
-                let chess_move = text.parse::<UciMove>().unwrap().to_move(&position).unwrap();
-                position.play_unchecked(chess_move);
+                let chess_move = text
+                    .parse::<Coordinates>()
+                    .unwrap()
+                    .to_move(&position)
+                    .unwrap();
+                position.play(chess_move);
                 Move::Legal(chess_move)
             })
             .collect();
@@ -105,15 +109,10 @@ mod tests {
                 winner: Color::Black
             })
         );
-        assert_eq!(
-            mate.map(Ending::outcome),
-            Some(KnownOutcome::Decisive {
-                winner: Color::Black
-            })
-        );
+        assert_eq!(mate.map(Ending::outcome), Some(Outcome::BlackWin));
         let stalemate = ending("7k/8/5KQ1/8/8/8/8/8 w - - 0 1", "g6f7");
         assert_eq!(stalemate, Some(Ending::Stalemate));
-        assert_eq!(stalemate.map(Ending::outcome), Some(KnownOutcome::Draw));
+        assert_eq!(stalemate.map(Ending::outcome), Some(Outcome::Draw));
         assert_eq!(
             ending("7k/8/8/8/8/8/1p6/K7 w - - 0 1", "a1b2"),
             Some(Ending::InsufficientMaterial)

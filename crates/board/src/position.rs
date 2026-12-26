@@ -1,8 +1,8 @@
 //! The position that a player sets up, and the squares and positions in a request.
 
 use serde::{Deserialize, Serialize};
-use shakmaty::Color;
 use ts_rs::TS;
+use zobrist_core::rules::Color;
 
 use crate::picture::Side;
 
@@ -88,23 +88,22 @@ impl PositionInput {
 /// Reads the position to start from. Text that is no legal position reads as none.
 pub mod start_position {
     use serde::{Deserialize, Deserializer};
-    use shakmaty::{CastlingMode, Chess, fen::Fen};
+    use zobrist_core::rules::{CastlingRules, ChessPosition, WrittenPosition};
 
     /// Reads the text of the request.
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<Option<Chess>, D::Error> {
+    ) -> Result<Option<ChessPosition>, D::Error> {
         let text = String::deserialize(deserializer)?;
-        Ok(Fen::from_ascii(text.as_bytes())
-            .ok()
-            .and_then(|fen| fen.into_position(CastlingMode::Standard).ok()))
+        let written = text.parse::<WrittenPosition>().ok();
+        Ok(written.and_then(|written| written.check(CastlingRules::Standard, &[]).ok()))
     }
 }
 
 /// Reads a square by its name.
 pub mod square {
     use serde::{Deserialize, Deserializer, de};
-    use shakmaty::Square;
+    use zobrist_core::rules::Square;
 
     /// Reads the text of the request.
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Square, D::Error> {

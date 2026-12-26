@@ -1,6 +1,6 @@
 //! The board session kept in the desktop app's local data directory.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -31,18 +31,27 @@ pub enum SessionRequest {
     OpenSentGame,
     /// Keep the settled boards for the next start.
     CheckpointBoards {
-        /// Open game numbers in tab order.
-        boards: Vec<usize>,
+        /// The open boards in tab order.
+        boards: Vec<BoardTab>,
         /// The selected open game, when a board is shown.
         selected: Option<usize>,
     },
     /// Save the boards before closing the window.
     QuitWithBoards {
-        /// Open game numbers in tab order.
-        boards: Vec<usize>,
+        /// The open boards in tab order.
+        boards: Vec<BoardTab>,
         /// The selected open game, when a board is shown.
         selected: Option<usize>,
     },
+}
+
+/// An open board as the window shows it.
+#[derive(Deserialize, TS)]
+pub struct BoardTab {
+    game: usize,
+    /// The tiles of the board, as a text that only the view reads.
+    #[ts(optional)]
+    tiles: Option<String>,
 }
 
 /// How many games can wait. Each one opens a board, so more than these are left out.
@@ -113,6 +122,10 @@ impl SentGame {
 pub struct BoardPicture {
     game: usize,
     picture: GamePicture,
+    /// The saved tiles of the board. Only the first answer after a start names them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    tiles: Option<String>,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -133,10 +146,12 @@ struct SavedBoard {
     original: Option<Box<OriginalGame>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     database: Option<DatabaseSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tiles: Option<String>,
 }
 
-impl From<&OpenGame> for SavedBoard {
-    fn from(open: &OpenGame) -> Self {
+impl SavedBoard {
+    fn new(open: &OpenGame, tiles: Option<String>) -> Self {
         let (origin, original) = match &open.file {
             GameSource::Copy(original, _) => (GameSource::New, Some(original.clone())),
             GameSource::Listed(_) | GameSource::Deleted | GameSource::New => {
@@ -149,6 +164,7 @@ impl From<&OpenGame> for SavedBoard {
             origin,
             original,
             database: open.file.database().cloned(),
+            tiles,
         }
     }
 }
@@ -198,7 +214,11 @@ impl SharedGames {
             SessionRequest::RestoreBoards => {
                 let mut file = self.one_save.lock().await;
                 if let Some(&selected) = self.restored_selection.get() {
-                    return Ok(self.games.lock().await.board_pictures(selected, None));
+                    return Ok(self.games.lock().await.board_pictures(
+                        selected,
+                        None,
+                        BTreeMap::new(),
+                    ));
                 }
                 let restored = spawn_blocking(move || ReopenedBoards::read(&directory))
                     .await
@@ -206,23 +226,30 @@ impl SharedGames {
                 *file = restored.file;
                 let mut games = self.games.lock().await;
                 let mut selected_game = None;
+                let mut tiles = BTreeMap::new();
                 // A game opened or closed while the session was loading belongs to this run.
                 if games.next_number == 1 {
-                    for (index, open) in restored.boards {
+                    for ReopenedBoard {
+                        index,
+                        open,
+                        tiles: saved,
+                    } in restored.boards
+                    {
                         let game = games.insert(open);
+                        tiles.extend(saved.map(|saved| (game, saved)));
                         if restored.selected == Some(index) {
                             selected_game = Some(game);
                         }
                     }
                 }
                 self.restored_selection.get_or_init(|| selected_game);
-                Ok(games.board_pictures(selected_game, restored.warning))
+                Ok(games.board_pictures(selected_game, restored.warning, tiles))
             }
             SessionRequest::CheckpointBoards { boards, selected }
             | SessionRequest::QuitWithBoards { boards, selected } => {
                 // A board snapshot needs the origin installed by any preceding Save.
                 let mut file = self.one_save.lock().await;
-                let snapshot = self.games.lock().await.snapshot(&boards, selected)?;
+                let snapshot = self.games.lock().await.snapshot(boards, selected)?;
                 let response = if quitting {
                     Response::QuitWithBoards
                 } else {
@@ -258,7 +285,12 @@ impl SharedGames {
 }
 
 impl Games {
-    fn board_pictures(&self, selected: Option<usize>, warning: Option<String>) -> Response {
+    fn board_pictures(
+        &self,
+        selected: Option<usize>,
+        warning: Option<String>,
+        mut tiles: BTreeMap<usize, String>,
+    ) -> Response {
         Response::RestoreBoards {
             boards: self
                 .open_games
@@ -266,6 +298,7 @@ impl Games {
                 .map(|(&game, open)| BoardPicture {
                     game,
                     picture: open.picture(),
+                    tiles: tiles.remove(&game),
                 })
                 .collect(),
             selected: selected.filter(|game| self.open_games.contains_key(game)),
@@ -273,12 +306,12 @@ impl Games {
         }
     }
 
-    fn snapshot(&self, boards: &[usize], selected: Option<usize>) -> io::Result<BoardSession> {
+    fn snapshot(&self, boards: Vec<BoardTab>, selected: Option<usize>) -> io::Result<BoardSession> {
         let selected = selected
             .map(|game| {
                 boards
                     .iter()
-                    .position(|&number| number == game)
+                    .position(|board| board.game == game)
                     .ok_or_else(|| {
                         io::Error::new(ErrorKind::InvalidInput, "The selected board is not open.")
                     })
@@ -292,11 +325,11 @@ impl Games {
         }
         let mut seen = HashSet::new();
         let boards = boards
-            .iter()
-            .map(|game| {
+            .into_iter()
+            .map(|BoardTab { game, tiles }| {
                 let open = self
                     .open_games
-                    .get(game)
+                    .get(&game)
                     .filter(|_| seen.insert(game))
                     .ok_or_else(|| {
                         io::Error::new(
@@ -304,7 +337,7 @@ impl Games {
                             "The tab list must name each open board once.",
                         )
                     })?;
-                Ok(SavedBoard::from(open))
+                Ok(SavedBoard::new(open, tiles))
             })
             .collect::<io::Result<_>>()?;
         Ok(BoardSession { boards, selected })
@@ -318,9 +351,16 @@ struct SessionRecord {
     selected: Value,
 }
 
+struct ReopenedBoard {
+    /// The place of the board in the saved session.
+    index: usize,
+    open: OpenGame,
+    tiles: Option<String>,
+}
+
 #[derive(Default)]
 struct ReopenedBoards {
-    boards: Vec<(usize, OpenGame)>,
+    boards: Vec<ReopenedBoard>,
     selected: Option<usize>,
     warning: Option<String>,
     file: SessionFile,
@@ -347,12 +387,12 @@ impl ReopenedBoards {
             boards: restored
                 .boards
                 .iter()
-                .map(|(_, open)| SavedBoard::from(open))
+                .map(|board| SavedBoard::new(&board.open, board.tiles.clone()))
                 .collect(),
             selected: restored
                 .boards
                 .iter()
-                .position(|(index, _)| Some(*index) == restored.selected),
+                .position(|board| Some(board.index) == restored.selected),
         };
         if let Some(problem) = problem {
             let mut location = if let Ok(backup) = preserve_original(&path) {
@@ -408,7 +448,11 @@ impl ReopenedBoards {
                 };
                 let mut editor = GameEditor::new(board.game);
                 editor.go_to(Place(board.place)).ok()?;
-                Some((index, OpenGame::new(editor, source)))
+                Some(ReopenedBoard {
+                    index,
+                    open: OpenGame::new(editor, source),
+                    tiles: board.tiles,
+                })
             })
             .collect();
         match count - self.boards.len() {

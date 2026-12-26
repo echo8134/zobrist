@@ -31,6 +31,7 @@ import type { Side } from "../../generated/Side";
 import type { TagEdit } from "../../generated/TagEdit";
 import { ask, errorText } from "../../ipc";
 import { ChessBaseImport, type Choice } from "./ChessBaseImport";
+import { resumeDownload } from "./CloudCopies";
 import { DatabaseBar, DatabaseGames, pageSize } from "./DatabaseGames";
 import page from "./DatabasesPage.module.css";
 import { activeFilters } from "./FilterGames";
@@ -453,6 +454,9 @@ export function DatabasesPage({
   useEffect(() => {
     if (active && entries) tell("libraryChanged", undefined);
   }, [active, entries, tell]);
+  useEffect(() => {
+    if (active) void resumeDownload(app);
+  }, [active, app]);
   const busy = activity !== "Ready";
   const [chessBase, setChessBase] = useState<Choice>();
   const [archive, setArchive] = useState<Archive | null>(null);

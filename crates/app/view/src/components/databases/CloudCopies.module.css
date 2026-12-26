@@ -1,0 +1,49 @@
+.list {
+  margin-bottom: var(--list-gap-above);
+}
+.list p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.head {
+  composes: head from "./Imports.module.css";
+}
+.entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--list-gap-above);
+  padding: 12px 14px;
+  border: 1px solid var(--list-line-color);
+  border-radius: 10px;
+  background: var(--top-bar-background-color);
+}
+.entry > :is(p, progress, .actions) {
+  flex: 1 1 100%;
+}
+.fileName {
+  composes: fileName from "./Imports.module.css";
+}
+.fileName h3 {
+  margin: 0;
+  font-size: var(--text-size);
+  font-weight: var(--top-bar-name-weight);
+}
+.entry bdi {
+  color: var(--file-line-color);
+}
+.entry progress {
+  height: 8px;
+  accent-color: var(--analysis-accent);
+}
+.actions,
+.again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+}
+.again {
+  margin-top: var(--list-gap-above);
+}

@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Color, EnPassantMode, Position, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, Move, move_number};
+use zobrist_core::rules::{ChessPosition, Color};
 use zobrist_online::FetchError;
 use zobrist_store::{AddedGames, GameKey, PgnBatch};
 
@@ -361,7 +361,7 @@ const EVENT_GAME: GameKey = GameKey(&[("GameURL", |address| Some(address.into())
 
 const FIRST_REPERTOIRE_PLY: usize = 10;
 
-fn known_positions(directory: &Path, games: &[Game]) -> io::Result<HashSet<Chess>> {
+fn known_positions(directory: &Path, games: &[Game]) -> io::Result<HashSet<ChessPosition>> {
     let cards = library::read(directory)?;
     let mut known = HashSet::new();
     if cards.is_empty() {
@@ -398,7 +398,7 @@ fn known_positions(directory: &Path, games: &[Game]) -> io::Result<HashSet<Chess
 }
 
 impl Board {
-    fn preview(game: Game, known: &HashSet<Chess>) -> (Self, BroadcastGame) {
+    fn preview(game: Game, known: &HashSet<ChessPosition>) -> (Self, BroadcastGame) {
         let tag = |name| game.tag(name).unwrap_or_default().to_owned();
         let mut white_clock = String::new();
         let mut black_clock = String::new();
@@ -409,7 +409,7 @@ impl Board {
             let before = step.position_before();
             let side = before.turn();
             last_move = match step.node().played() {
-                Move::Legal(played) => MoveSquares::from_move(played, side),
+                Move::Legal(played) => Some(MoveSquares::from_move(played)),
                 Move::Null => None,
             };
             let mut readings = MoveReadings::default();
@@ -440,7 +440,7 @@ impl Board {
             black_clock,
             turn: position.turn().into(),
             last_move,
-            fen: Fen::from_position(&position, EnPassantMode::Legal).to_string(),
+            fen: position.fen(),
             result: game.result().to_string(),
             opening: tag("Opening"),
             eco: tag("ECO"),

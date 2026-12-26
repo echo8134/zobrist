@@ -40,6 +40,14 @@ pub struct PieceMove {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnreadableMove;
 
+impl fmt::Display for UnreadableMove {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("not a move in any notation")
+    }
+}
+
+impl std::error::Error for UnreadableMove {}
+
 /// Why a written move names no legal move of a position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveMismatch {
@@ -48,6 +56,17 @@ pub enum MoveMismatch {
     /// More than one legal move fits.
     Ambiguous,
 }
+
+impl fmt::Display for MoveMismatch {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Illegal => "no legal move fits",
+            Self::Ambiguous => "more than one legal move fits",
+        })
+    }
+}
+
+impl std::error::Error for MoveMismatch {}
 
 impl WrittenMove {
     /// The shortest notation that tells this legal move from every other one in the position.

@@ -23,7 +23,8 @@ test("an account without results has nothing to delete", () => {
 
 test("saved results can be deleted also while saving is off, after a question", () => {
   const markup = page({ saving: false, bytes: 900 });
-  expect(markup).not.toContain("checked");
+  expect(markup).toContain('aria-checked="false"');
+  expect(markup).not.toContain('checked=""');
   expect(markup).toContain("Delete…</button>");
   const asking = page({ saving: false, bytes: 900 }, true);
   expect(asking).toContain("Delete results</button>");

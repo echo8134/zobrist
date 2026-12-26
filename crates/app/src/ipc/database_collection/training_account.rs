@@ -15,9 +15,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use shakmaty::fen::Epd;
 use ts_rs::TS;
 use zobrist_board::{PuzzleTry, TrainingEntry};
+use zobrist_core::rules::WrittenPosition;
 
 use super::puzzles::PuzzleResults;
 use super::training::{Progress, Recall, now};
@@ -107,7 +107,7 @@ impl Received {
     /// Nothing for an entry of a newer app, which stays in the account.
     fn read(self) -> Option<Entry> {
         let body = serde_json::from_value(self.body).ok()?;
-        let position = |text: &String| text.parse::<Epd>().is_ok();
+        let position = |text: &String| text.parse::<WrittenPosition>().is_ok();
         let readable = match &body {
             Saved::Shared(TrainingEntry::Puzzle(one)) => position(&one.position),
             Saved::Opening { version, opening } => {

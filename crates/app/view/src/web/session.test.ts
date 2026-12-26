@@ -131,7 +131,11 @@ function signIn(answers: Answers) {
 const ask = (request: DesktopRequest) => invoke("answer", { request });
 const restore = () => ask({ type: "RestoreBoards" });
 const checkpoint = (boards: number[], selected: number | null) =>
-  ask({ type: "CheckpointBoards", boards, selected });
+  ask({
+    type: "CheckpointBoards",
+    boards: boards.map((game) => ({ game })),
+    selected,
+  });
 
 class Field {
   blur = vi.fn();

@@ -8,8 +8,8 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
-use shakmaty::{Chess, Move, Position as _};
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::rules::{ChessMove, ChessPosition};
 use zobrist_fuzz::{Collection, random, scratch, seal_index, within_memory, write};
 use zobrist_store::{
     Database, DatabaseWriter, GameColumn, GameQuery, HeaderRanges, NameColumn, NameKind, NameQuery,
@@ -26,11 +26,11 @@ struct Sound {
     twin: Database,
     /// Sound indexes of the whole collection and of its first games.
     indexes: [Vec<u8>; 2],
-    targets: Vec<Chess>,
+    targets: Vec<ChessPosition>,
     /// White in the first game.
     player: String,
     /// The first legal move of each target.
-    moves: Vec<(Chess, Move)>,
+    moves: Vec<(ChessPosition, ChessMove)>,
 }
 
 thread_local! {
@@ -60,7 +60,7 @@ fn sound() -> Sound {
     let indexes = [collection.indexes.remove(0), first.indexes[0].clone()];
     let twin = scratch.join("twin.zobrist");
     write(&twin, &collection.file());
-    let mut targets = vec![Chess::new()];
+    let mut targets = vec![ChessPosition::default()];
     for number in [0, 17, games.len() - 1] {
         targets.extend(
             games[number]

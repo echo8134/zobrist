@@ -316,6 +316,35 @@ test("comparison years stay with their source when sources change order or switc
   expect(search.years("Two.zobrist")).toEqual({});
 });
 
+test("a restart keeps the local databases of a tile and never an online source", () => {
+  const { saveSelection, restoreSelection } = databases.beside;
+  const reopen = (face: object) => {
+    const text = JSON.stringify(saveSelection(face));
+    const next = {};
+    restoreSelection(next, JSON.parse(text));
+    return positionSearch(next);
+  };
+  const face = {};
+  const search = positionSearch(face);
+  search.select("Two.zobrist");
+  expect(reopen(face).selected()).toBe("Two.zobrist");
+  expect(reopen(face).comparing()).toBeUndefined();
+
+  search.compare(["One.zobrist", "lichess:Masters", "cloud:archive"]);
+  expect(reopen(face).comparing()).toEqual(["One.zobrist"]);
+  search.compare(["lichess:Masters"]);
+  expect(reopen(face).comparing()).toBeUndefined();
+  search.setExplorer("Masters");
+  expect(reopen(face).remote()).toBeUndefined();
+  expect(reopen(face).selected()).toBe("Two.zobrist");
+
+  const damaged = {};
+  for (const saved of [undefined, null, 5, { compared: [1], path: 2 }])
+    restoreSelection(damaged, saved);
+  expect(positionSearch(damaged).comparing()).toBeUndefined();
+  expect(positionSearch(damaged).selected()).toBeUndefined();
+});
+
 test("changing the comparison filter skips stale scans and sends the selected page to Rust", async () => {
   const view = positionSearch({});
   const show = vi.fn();
