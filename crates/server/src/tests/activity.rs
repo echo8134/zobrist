@@ -95,7 +95,7 @@ impl Preview {
         (status, wait, serde_json::from_slice(&body).unwrap())
     }
 
-    fn accounts(&self) -> PathBuf {
+    pub(super) fn accounts(&self) -> PathBuf {
         self.directory.path().join("config.json.analyses")
     }
 

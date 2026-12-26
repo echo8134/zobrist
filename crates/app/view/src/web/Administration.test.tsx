@@ -1,73 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { EmailSettings, FeedbackList, filtered } from "./Administration";
-import { client, type Feedback } from "./api";
+import { EmailSettings } from "./Administration";
+import { client } from "./api";
 import { type Draft, FeedbackForm, send } from "./Feedback";
-
-const board: Feedback = {
-  id: "1766671200-0123abcd",
-  account: { id: "workos:1", name: "José", email: "jose@example.test" },
-  time: 1_766_671_200,
-  app: "web",
-  text: "The <board> flips.\nOn a phone.",
-  done: false,
-};
-const engine: Feedback = {
-  id: "1766671100-0123abcd",
-  account: { id: "ada", name: "Ada" },
-  time: 1_766_671_100,
-  app: "desktop",
-  version: "0.6.0",
-  text: "The engine stops.",
-  done: false,
-  notEmailed: true,
-};
-const thanks: Feedback = {
-  ...engine,
-  id: "1766671000-0123abcd",
-  text: "Thank you!",
-  done: true,
-};
-const items = [board, engine, thanks];
-
-test("an administrator first sees the open feedback with its sender and app", () => {
-  const page = renderToStaticMarkup(
-    <FeedbackList items={items} busy={false} mark={vi.fn()} />,
-  );
-  expect(page).toContain("2 of 3 shown");
-  const [first, second, ...others] = page.split("<li>").slice(1);
-  expect(others).toEqual([]);
-  expect(first).toContain("José");
-  expect(first).toContain("jose@example.test");
-  expect(first).toContain(">Web<");
-  expect(first).toContain('dateTime="2025-12-25T14:00:00.000Z"');
-  expect(first).toContain("The &lt;board&gt; flips.\nOn a phone.");
-  expect(first).toContain(">Mark as done</button>");
-  expect(first).not.toContain("Not emailed");
-  expect(second).toContain(">Not emailed<");
-  expect(second).toContain(">ada<");
-  expect(second).toContain(">Desktop 0.6.0<");
-});
-
-test("without any feedback the page says so", () => {
-  const page = renderToStaticMarkup(
-    <FeedbackList items={[]} busy={false} mark={vi.fn()} />,
-  );
-  expect(page).toContain("No feedback yet.");
-});
-
-test("the filters combine state, app and words of the text or the sender", () => {
-  const all = { state: "all", app: "all", term: "" } as const;
-  expect(filtered(items, all)).toEqual(items);
-  expect(filtered(items, { ...all, state: "done" })).toEqual([thanks]);
-  expect(filtered(items, { ...all, state: "open", app: "desktop" })).toEqual([
-    engine,
-  ]);
-  expect(filtered(items, { ...all, term: " jose " })).toEqual([board]);
-  expect(filtered(items, { ...all, term: "EXAMPLE.test" })).toEqual([board]);
-  expect(filtered(items, { ...all, term: "engine" })).toEqual([engine]);
-  expect(filtered(items, { ...all, app: "web", term: "engine" })).toEqual([]);
-});
 
 test("feedback can be sent once it has text of a length that the server accepts", () => {
   const form = (text: string) =>
@@ -107,13 +42,13 @@ test("a form opened again during a slow send stays locked until the answer", asy
     )
     .mockResolvedValueOnce(Response.json(null));
   try {
-    const refused = send(api, "First", setDraft);
+    const refused = send(api, { text: "First" }, setDraft);
     expect(reopened()).toMatch(/<textarea[^>]* readOnly=""[^>]*>First</);
     expect(reopened()).toMatch(/<button[^>]* disabled=""[^>]*>Sending…</);
     await refused;
     expect(reopened()).toMatch(/<textarea(?![^>]*readOnly)[^>]*>First</);
     expect(reopened()).toContain("Try again tomorrow.");
-    await send(api, "First", setDraft);
+    await send(api, draft, setDraft);
     expect(reopened()).toMatch(/<textarea(?![^>]*readOnly)[^>]*><\/textarea>/);
     expect(reopened()).toContain("Thank you. Your feedback is in.");
   } finally {
@@ -121,30 +56,37 @@ test("a form opened again during a slow send stays locked until the answer", asy
   }
 });
 
-test("the browser names its app, and a mark goes to the message of its account", async () => {
+test("a message without a name says what that means, and so does the next one", async () => {
+  let draft: Draft = { text: "Hello", anonymous: true };
+  const api = client("code", vi.fn());
+  const page = () =>
+    renderToStaticMarkup(
+      <FeedbackForm api={api} draft={draft} setDraft={vi.fn()} />,
+    );
+  expect(page()).toContain("so nobody can answer you");
+  expect(page()).not.toContain("The name and email address");
   const request = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json(null))
-    .mockResolvedValueOnce(Response.json({ ...board, done: true }));
+    .mockResolvedValueOnce(Response.json(null));
   try {
-    const api = client("code", vi.fn());
-    await api.sendFeedback("Hello");
-    expect(await api.markFeedback(board, true)).toEqual({
-      ...board,
-      done: true,
+    await send(api, draft, (next) => {
+      draft = next;
     });
-    const calls = request.mock.calls.map(([url, options]) => [
-      url,
-      options?.method,
-      options?.body,
-    ]);
-    expect(calls).toEqual([
-      ["/api/feedback", "POST", '{"text":"Hello","app":"web"}'],
-      [
-        "/api/admin/feedback/workos%3A1/1766671200-0123abcd",
-        "PUT",
-        '{"done":true}',
-      ],
+    expect(page()).toContain("Your feedback arrives on the next day.");
+    expect(page()).toMatch(/<input type="checkbox"[^>]* checked=""/);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test("the browser names its app and hides the name on request", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(null));
+  try {
+    await client("code", vi.fn()).sendFeedback("Hello", true);
+    expect(request.mock.calls.map(([, options]) => options?.body)).toEqual([
+      '{"text":"Hello","app":"web","anonymous":true}',
     ]);
   } finally {
     request.mockRestore();

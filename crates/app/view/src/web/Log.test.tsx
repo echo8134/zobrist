@@ -15,6 +15,12 @@ const page: LogPage = {
     },
     { time, by: "falk", kind: "emailsOff" },
     { time, by: "falk", kind: "emailsOn", to: "team@example.test" },
+    {
+      time,
+      by: "falk",
+      kind: "deleted",
+      account: `workos:${"3f4a9c01".repeat(8)}`,
+    },
     { time, by: "falk", kind: "blocked", account: "workos:1" },
     {
       time,
@@ -79,6 +85,7 @@ test("each entry says who did what to whom", () => {
     "Falk | looked at what José used, to help | falk",
     "Falk | turned off emails | falk",
     "Falk | turned on emails to team@example.test | falk",
+    "Falk | deleted the account workos:3f4a9c01… | falk",
     "Falk | blocked José | falk",
     "Falk | changed the storage of José to 512 MB | falk",
     "Falk | gave José access with 1 GB | falk",
@@ -89,7 +96,7 @@ test("each entry says who did what to whom", () => {
     "gone | signed up | gone",
   ]);
   expect(html).toContain('dateTime="2025-12-25T14:00:00.000Z"');
-  expect(html).toContain("11 of 11 shown");
+  expect(html).toContain("12 of 12 shown");
 });
 
 test("changes of the engine time show hours and minutes", () => {
@@ -119,24 +126,63 @@ test("changes of the engine time show hours and minutes", () => {
 test("the log is filtered by kind and by the people an entry names", () => {
   const status = (filter: LogFilter) =>
     lines(filter).html.match(/role="status">([^<]*)</)?.[1];
-  expect(status({ kind: "Sign-ins", term: "" })).toBe("2 of 11 shown");
-  expect(status({ kind: "Accounts", term: "" })).toBe("6 of 11 shown");
+  expect(status({ kind: "Sign-ins", term: "" })).toBe("2 of 12 shown");
+  expect(status({ kind: "Accounts", term: "" })).toBe("7 of 12 shown");
   expect(status({ kind: "Looks into accounts", term: "" })).toBe(
-    "1 of 11 shown",
+    "1 of 12 shown",
   );
-  expect(status({ kind: "Email", term: "" })).toBe("2 of 11 shown");
-  expect(status({ kind: "All", term: " jose " })).toBe("6 of 11 shown");
-  expect(status({ kind: "All", term: "jose@example" })).toBe("6 of 11 shown");
-  expect(status({ kind: "Sign-ins", term: "falk" })).toBe("0 of 11 shown");
+  expect(status({ kind: "Email", term: "" })).toBe("2 of 12 shown");
+  expect(status({ kind: "All", term: " jose " })).toBe("6 of 12 shown");
+  expect(status({ kind: "All", term: "3f4a9c013f4a9c01" })).toBe(
+    "1 of 12 shown",
+  );
+  expect(status({ kind: "All", term: "jose@example" })).toBe("6 of 12 shown");
+  expect(status({ kind: "Sign-ins", term: "falk" })).toBe("0 of 12 shown");
+});
+
+test("an entry about an address names the account that has replaced it", () => {
+  const entry = { time, by: "falk", email: "workos:1" };
+  const entries: LogPage["entries"] = [
+    { ...entry, kind: "uninvited" },
+    { ...entry, kind: "invited", storageBytes: 1024 ** 3 },
+  ];
+  const filter: LogFilter = { kind: "All", term: "jose@example" };
+  const { texts } = lines(filter, { ...page, entries });
+  expect(texts.map((text) => text.replace(/ \| [^|]*$/, ""))).toEqual([
+    "Falk | removed the account for José before its first sign-in | falk",
+    "Falk | created an account for José with 1 GB | falk",
+  ]);
 });
 
 test("a long log says that older entries are missing", () => {
   expect(lines(undefined, { ...page, more: true }).html).toContain(
-    "11 of the newest 11 shown",
+    "12 of the newest 12 shown",
   );
   expect(lines(undefined, { ...page, entries: [] }).html).toContain(
     "No entries yet.",
   );
+});
+
+test("the log says how many deletions the server repeated after a restore", () => {
+  const repeated = {
+    time,
+    by: "The server",
+    kind: "deletionsRepeated",
+  } as const;
+  const { texts } = lines(
+    { kind: "Accounts", term: "" },
+    {
+      ...page,
+      entries: [
+        { ...repeated, accounts: 1, messages: 4, training: 2 },
+        { ...repeated, accounts: 1, messages: 0, training: 0 },
+      ],
+    },
+  );
+  expect(texts.map((text) => text.replace(/ \| [^|]*$/, ""))).toEqual([
+    "The server | repeated 7 deletions after a backup was restored | The server",
+    "The server | repeated 1 deletion after a backup was restored | The server",
+  ]);
 });
 
 test("the log says when the plans change and who follows them", () => {
@@ -168,4 +214,14 @@ test("the log says when the plans change and who follows them", () => {
     "Falk | changed the storage of José to the limit of the plan, 2 GB | falk",
     "Falk | changed the storage to 256 MB for Free, 2 GB for Plus and 10 GB for all accounts | falk",
   ]);
+});
+
+test("the log names the case of a deleted message", () => {
+  const entries: LogPage["entries"] = [
+    { time, by: "falk", kind: "feedbackDeleted", case: 12 },
+  ];
+  const { texts } = lines({ kind: "Feedback", term: "" }, { ...page, entries });
+  expect(texts[0]).toContain(
+    "Falk | deleted a message without a name from case 12 | falk",
+  );
 });

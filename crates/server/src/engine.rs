@@ -59,6 +59,7 @@ const NOT_ALLOWED: ApiError = ApiError(
 );
 const NO_TICKET: ApiError = ApiError(StatusCode::UNAUTHORIZED, "Invalid or used ticket.");
 const INVALID: &str = "Expected a number of seconds.";
+const NO_ACCOUNT: ApiError = ApiError(StatusCode::NOT_FOUND, "Account not found.");
 const CHANGED: ApiError = ApiError(
     StatusCode::CONFLICT,
     "The engine time has changed. Load it again.",
@@ -167,6 +168,10 @@ impl Remote {
     /// What an account has left, if it has the engine.
     pub(super) fn time_left(&self, account: &str) -> Option<TimeLeft> {
         self.0.hours.left(account)
+    }
+
+    pub(super) fn forget(&self, account: &str) -> Result<(), Reason> {
+        self.0.hours.forget(account)
     }
 
     fn issue(&self, account: String, sign_in: SignIn) -> Option<String> {
@@ -486,14 +491,14 @@ async fn credit(
     id: Result<RoutePath<String>, PathRejection>,
     credit: Result<Json<Credit>, JsonRejection>,
 ) -> Result<Json<Book>, ApiError> {
-    let account = id
-        .ok()
-        .and_then(|RoutePath(id)| storage.account(&id).map(|_| id))
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "Account not found."))?;
+    let RoutePath(id) = id.map_err(|_| NO_ACCOUNT)?;
     let Json(credit) = credit.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
         .change(move |hours| {
-            match hours.credit(&user.id, account, credit.revision, credit.seconds) {
+            // A deletion holds this until the account is gone, so no time stays behind without it.
+            let _writing = storage.writing();
+            storage.account(&id).ok_or(NO_ACCOUNT)?;
+            match hours.credit(&user.id, id, credit.revision, credit.seconds) {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(CHANGED),
                 Err(_) => Err(NO_BOOK),

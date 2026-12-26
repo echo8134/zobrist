@@ -50,7 +50,7 @@ def grant(name, code, collections):
 
 def profile(name, collections):
     return {"id": name, "name": name, "state": "active", "storageBytes": 1024**3,
-            "usedBytes": 0, "administrator": False, "collections": collections}
+            "usedBytes": 0, "administrator": False, "tier": "free", "collections": collections}
 
 
 def contents(directory):
@@ -97,6 +97,16 @@ class Preview(unittest.TestCase):
                                 capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0 if success else 1)
 
+    def repeat_deletions(self, state, restored):
+        server = [binary("zobrist-server"), "--config", restored / "preview.json"]
+        refused = subprocess.run([*server, "--port", "0"], capture_output=True, timeout=20)
+        self.assertIn(b"--repeat-deletions", refused.stderr)
+        newest = state / "preview.json.analyses/deletions.jsonl"
+        repeated = subprocess.run([*server, "--repeat-deletions", newest],
+                                  capture_output=True, timeout=20)
+        self.assertEqual((repeated.returncode, repeated.stdout),
+                         (0, b'{"accounts":0,"messages":0,"training":0}\n'))
+
     def test_move(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -140,6 +150,8 @@ class Preview(unittest.TestCase):
         self.snapshot("save", state, backup, success=False)
         self.snapshot("restore", backup, state, success=False)
         self.snapshot("restore", backup, restored)
+        self.assertFalse((restored / "preview.json.analyses/deletions.key").exists())
+        self.repeat_deletions(state, restored)
         state.rename(root / "offline")
         with serve(restored) as port:
             for code in (first, second):
@@ -233,6 +245,7 @@ class Preview(unittest.TestCase):
             check_access(port)
         self.snapshot("save", trial, root / "backup")
         self.snapshot("restore", root / "backup", root / "restored")
+        self.repeat_deletions(trial, root / "restored")
         trial.rename(root / "offline")
         with serve(root / "restored") as port:
             check_access(port)

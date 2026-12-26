@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, ErrorKind, Seek as _, SeekFrom, Write as _};
 use std::ops::{ControlFlow, Range};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
 
+use crate::deletions::{Deletion, Failure};
 use crate::storage::Storage;
 use crate::{ApiError, User};
 
@@ -36,6 +37,10 @@ const LIST_BYTES: u64 = 100 * 1024 * 1024;
 const FAILED: ApiError = ApiError(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Cannot access the training results.",
+);
+const TOO_MANY: ApiError = ApiError(
+    StatusCode::TOO_MANY_REQUESTS,
+    "This account deleted too often in the last weeks. Try again later.",
 );
 
 #[derive(Clone)]
@@ -216,7 +221,7 @@ impl Training {
     async fn with_list<T: Send + 'static>(
         self,
         user: User,
-        work: impl FnOnce(&mut List) -> io::Result<T> + Send + 'static,
+        work: impl FnOnce(&mut List) -> Result<T, Failure> + Send + 'static,
     ) -> Result<Json<T>, ApiError> {
         let turn = self
             .turns
@@ -228,11 +233,19 @@ impl Training {
         let turn = turn.lock_owned().await;
         spawn_blocking(move || {
             let _turn = turn;
-            work(&mut List::open(self.storage, user.id)?).map(Json)
+            let _saving = self.storage.saving();
+            // The account can be deleted while the request is still on its way.
+            if self.storage.person(&user.id).is_none() {
+                return Err(io::Error::from(ErrorKind::NotFound).into());
+            }
+            work(&mut List::open(self.storage.clone(), user.id)?).map(Json)
         })
         .await
         .map_err(|_| FAILED)?
-        .map_err(|_| FAILED)
+        .map_err(|failure| match failure {
+            Failure::TooMany => TOO_MANY,
+            Failure::Storage => FAILED,
+        })
     }
 }
 
@@ -245,6 +258,37 @@ struct Header {
 }
 
 impl Header {
+    /// The header of the file in this folder, and the length of the file or 0 without one.
+    fn read(folder: &Path) -> io::Result<(Self, u64)> {
+        match File::open(folder.join(FILE)) {
+            Ok(file) => {
+                let length = file.metadata()?.len();
+                let mut line = String::new();
+                BufReader::new(file).read_line(&mut line)?;
+                Ok((serde_json::from_str(&line)?, length))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let header = Self {
+                    round: 0,
+                    saving: true,
+                };
+                Ok((header, 0))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Puts a new file in the place of the old one, so that no part of the old one is left.
+    fn create(self, folder: &Path, lines: &str) -> io::Result<u64> {
+        fs::create_dir_all(folder)?;
+        let text = self.line() + lines;
+        let mut staged = NamedTempFile::new_in(folder)?;
+        staged.write_all(text.as_bytes())?;
+        staged.as_file().sync_all()?;
+        staged.persist(folder.join(FILE))?;
+        Ok(text.len() as u64)
+    }
+
     /// Always as long for one round, so that the switch can be changed in its place.
     fn line(self) -> String {
         let Self { round, saving } = self;
@@ -279,22 +323,7 @@ struct List {
 impl List {
     fn open(storage: Storage, owner: String) -> io::Result<Self> {
         let folder = storage.folder(&owner);
-        let (header, length) = match File::open(folder.join(FILE)) {
-            Ok(file) => {
-                let length = file.metadata()?.len();
-                let mut line = String::new();
-                BufReader::new(file).read_line(&mut line)?;
-                (serde_json::from_str(&line)?, length)
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                let header = Header {
-                    round: 0,
-                    saving: true,
-                };
-                (header, 0)
-            }
-            Err(error) => return Err(error),
-        };
+        let (header, length) = Header::read(&folder)?;
         Ok(Self {
             storage,
             owner,
@@ -330,9 +359,14 @@ impl List {
         file.sync_all()
     }
 
-    fn start_round(&mut self, round: u64) -> io::Result<()> {
+    fn start_round(&mut self, round: u64) -> Result<(), Failure> {
+        if self.length > self.start() {
+            self.storage
+                .deletions()
+                .add(&self.owner, Deletion::Training { round })?;
+        }
         self.header.round = round;
-        self.clear()
+        Ok(self.clear()?)
     }
 
     /// Leaves only the header.
@@ -343,15 +377,8 @@ impl List {
         Ok(())
     }
 
-    /// Puts a new file in the place of the old one, so that no part of the old one is left.
     fn create(&mut self, lines: &str) -> io::Result<()> {
-        fs::create_dir_all(&self.folder)?;
-        let text = self.header.line() + lines;
-        let mut staged = NamedTempFile::new_in(&self.folder)?;
-        staged.write_all(text.as_bytes())?;
-        staged.as_file().sync_all()?;
-        staged.persist(self.folder.join(FILE))?;
-        self.length = text.len() as u64;
+        self.length = self.header.create(&self.folder, lines)?;
         Ok(())
     }
 
@@ -435,7 +462,7 @@ impl List {
         (owner == tag(&self.owner)).then_some((round.parse().ok()?, seen))
     }
 
-    fn exchange(&mut self, News { marker, entries }: News) -> io::Result<Answer> {
+    fn exchange(&mut self, News { marker, entries }: News) -> Result<Answer, Failure> {
         let mut restart = Some(Restart::Merge);
         let mut last = None;
         let mut from = None;
@@ -555,6 +582,16 @@ impl List {
         }
         Ok(refused)
     }
+}
+
+/// Repeats a deletion in the folder of an account from a backup. The round counts without results
+/// too, because a device from before the deletion would send them again otherwise.
+pub(super) fn forget(folder: &Path, round: u64) -> io::Result<()> {
+    let (header, _) = Header::read(folder)?;
+    if header.round < round {
+        Header { round, ..header }.create(folder, "")?;
+    }
+    Ok(())
 }
 
 /// Marks to which account a marker belongs, so that a mix-up in an app can't delete anything.

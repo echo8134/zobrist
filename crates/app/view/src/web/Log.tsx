@@ -13,7 +13,10 @@ const kinds = {
     "storageChanged",
     "tierChanged",
     "limitsChanged",
+    "deleted",
+    "deletionsRepeated",
   ],
+  Feedback: ["feedbackDeleted"],
   "Looks into accounts": ["looked"],
   Email: ["emailsOn", "emailsOff"],
   Engine: ["engineTimeChanged", "engineLimitChanged"],
@@ -40,9 +43,9 @@ function described(entry: LogEntry, name: (id: string) => string) {
     case "signedIn":
       return "signed in";
     case "invited":
-      return `created an account for ${entry.email} with ${size(entry.storageBytes)}`;
+      return `created an account for ${name(entry.email)} with ${size(entry.storageBytes)}`;
     case "uninvited":
-      return `removed the account for ${entry.email} before its first sign-in`;
+      return `removed the account for ${name(entry.email)} before its first sign-in`;
     case "activated":
       return `gave ${name(entry.account)} access with ${size(entry.storageBytes)}`;
     case "blocked":
@@ -53,6 +56,14 @@ function described(entry: LogEntry, name: (id: string) => string) {
       return `changed the plan of ${name(entry.account)} to ${tiers[entry.tier]}`;
     case "limitsChanged":
       return `changed the storage to ${size(entry.freeBytes)} for ${tiers.free}, ${size(entry.plusBytes)} for ${tiers.plus} and ${size(entry.totalBytes)} for all accounts`;
+    case "deleted":
+      return `deleted the account ${name(entry.account)}`;
+    case "deletionsRepeated": {
+      const count = entry.accounts + entry.messages + entry.training;
+      return `repeated ${count} ${count === 1 ? "deletion" : "deletions"} after a backup was restored`;
+    }
+    case "feedbackDeleted":
+      return `deleted a message without a name from case ${entry.case}`;
     case "emailsOn":
       return `turned on emails to ${entry.to}`;
     case "emailsOff":
@@ -109,7 +120,9 @@ export function LogList({
 }) {
   const [{ kind, term }, setFilter] = useState(initial);
   const known = new Map(people.map((person) => [person.id, person]));
-  const name = (id: string) => known.get(id)?.name ?? id;
+  // The name goes with a deleted account. The first digits of its ID tell it from others.
+  const name = (id: string) =>
+    known.get(id)?.name ?? id.replace(/^(workos:.{8}).+/, "$1…");
   const contact = (id: string) => known.get(id)?.email ?? id;
   const wanted = searchText(term.trim());
   const lines = entries
@@ -122,6 +135,7 @@ export function LogList({
           `${name(entry.by)} ${text}`,
           contact(entry.by),
           "account" in entry ? contact(entry.account) : "",
+          "email" in entry ? contact(entry.email) : "",
         ].some((shown) => searchText(shown).includes(wanted)),
     );
   return (

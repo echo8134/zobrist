@@ -350,6 +350,50 @@ async fn an_invitation_follows_its_plan_after_a_stop_between_the_two_files() {
 }
 
 #[tokio::test]
+async fn the_list_of_those_that_follow_the_plan_does_not_grow_with_each_invitation() {
+    let preview = preview();
+    let invite = async |email: &str| {
+        let follows_the_plan = json!({"email":email});
+        preview
+            .change("POST", ACCOUNTS, &follows_the_plan, StatusCode::OK)
+            .await;
+        let stored = fs::read(preview.shared("invited-by-plan.json")).unwrap();
+        serde_json::from_slice::<Value>(&stored).unwrap()
+    };
+    invite("first@example.test").await;
+    assert_eq!(
+        invite("second@example.test").await,
+        json!([
+            {"email":"first@example.test","storageBytes":8192},
+            {"email":"second@example.test","storageBytes":8192}
+        ])
+    );
+    preview
+        .set_limits(&limits(4096, 4096, 65536), StatusCode::OK)
+        .await;
+    // The other file still holds the older limits until this invitation is in it.
+    assert_eq!(
+        invite("third@example.test").await,
+        json!([
+            {"email":"first@example.test","storageBytes":8192},
+            {"email":"second@example.test","storageBytes":8192},
+            {"email":"first@example.test","storageBytes":4096},
+            {"email":"second@example.test","storageBytes":4096},
+            {"email":"third@example.test","storageBytes":4096}
+        ])
+    );
+    assert_eq!(
+        invite("fourth@example.test").await,
+        json!([
+            {"email":"first@example.test","storageBytes":4096},
+            {"email":"second@example.test","storageBytes":4096},
+            {"email":"third@example.test","storageBytes":4096},
+            {"email":"fourth@example.test","storageBytes":4096}
+        ])
+    );
+}
+
+#[tokio::test]
 async fn who_waited_with_another_plan_gets_its_limit_with_the_first_access() {
     let mut preview = preview();
     preview

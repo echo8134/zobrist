@@ -29,6 +29,13 @@ def regular_entry(entry):
     return entry
 
 
+def portable_entry(entry):
+    # Whoever has the key could sign a wrong list of deletions.
+    if entry.name == "preview.json.analyses/deletions.key":
+        return None
+    return regular_entry(entry)
+
+
 def digest(archive):
     with archive.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -40,7 +47,7 @@ def save(state, backup):
     archive = backup / "preview.tar"
     with tarfile.open(archive, "x") as output:
         for name in ("preview.json", "references", "preview.json.analyses"):
-            output.add(state / name, arcname=name, filter=regular_entry)
+            output.add(state / name, arcname=name, filter=portable_entry)
     (backup / "sha256").write_text(digest(archive) + "\n", encoding="ascii")
 
 
@@ -53,6 +60,8 @@ def restore(backup, state):
         for entry in source:
             source.extract(regular_entry(entry), state, filter="data")
     check_layout(state)
+    # The server starts only after the deletions since the backup are repeated.
+    (state / "preview.json.analyses" / "restored").touch(mode=0o600)
 
 
 if __name__ == "__main__":

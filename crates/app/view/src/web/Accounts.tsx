@@ -83,6 +83,7 @@ export function StorageBar({ account }: { account: Decided }) {
 export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
   const [register, setRegister] = useState<Register>();
   const [error, setError] = useState("");
+  const [deleted, setDeleted] = useState<Account>();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const request = new AbortController();
@@ -98,10 +99,13 @@ export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
   async function change(answer: Promise<Register>) {
     setBusy(true);
     setError("");
+    setDeleted(undefined);
     try {
       setRegister(await answer);
+      return true;
     } catch (error) {
       setError(message(error));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -127,12 +131,24 @@ export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
     void change(api.decide(account.id, decision));
   }
 
+  async function remove(account: Account) {
+    if (
+      window.confirm(
+        `Delete ${account.name}? This removes the account with everything it stored, such as analyses and feedback, and there is no button to undo it. Older backups keep what they have. Whoever signs in again starts as a new sign-up.`,
+      )
+    )
+      if (await change(api.deleteAccount(account.id))) setDeleted(account);
+  }
+
   return (
     <>
       {error && (
         <p className="notice" role="alert">
           {error}
         </p>
+      )}
+      {deleted?.email && (
+        <LeftToDelete name={deleted.name} email={deleted.email} />
       )}
       {!register && !error && (
         <p className="notice" role="status">
@@ -160,10 +176,28 @@ export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
             busy={busy}
             save={(limits) => void change(api.setLimits(limits))}
           />
-          <AccountList register={register} busy={busy} decide={decide} />
+          <AccountList
+            register={register}
+            busy={busy}
+            decide={decide}
+            remove={(account) => void remove(account)}
+          />
         </>
       )}
     </>
+  );
+}
+
+/** What the server cannot delete itself. */
+export function LeftToDelete({ name, email }: { name: string; email: string }) {
+  return (
+    <p className="notice" role="status">
+      {name} is deleted here. Two steps are left for you: delete {email} in the{" "}
+      <a href="https://dashboard.workos.com" target="_blank" rel="noreferrer">
+        WorkOS dashboard
+      </a>
+      , and delete the feedback that arrived by email.
+    </p>
   );
 }
 
@@ -181,6 +215,7 @@ export function AccountList({
   register,
   busy,
   decide,
+  remove,
   initial = { state: "all", tier: "all", term: "" },
 }: {
   register: Register;
@@ -189,6 +224,7 @@ export function AccountList({
     account: Account,
     decision: AccountDecision | { tier: Tier },
   ) => void;
+  remove: (account: Account) => void;
   initial?: AccountFilter;
 }) {
   const [filter, setFilter] = useState(initial);
@@ -272,6 +308,7 @@ export function AccountList({
             plan={register[`${account.tier}Bytes`]}
             busy={busy}
             decide={(decision) => decide(account, decision)}
+            remove={() => remove(account)}
           />
         ))}
       </ul>
@@ -286,11 +323,13 @@ function AccountRow({
   plan,
   busy,
   decide,
+  remove,
 }: {
   account: Decided;
   plan: number;
   busy: boolean;
   decide: (decision: AccountDecision | { tier: Tier }) => void;
+  remove: () => void;
 }) {
   const own = account.byPlan ? undefined : account.storageBytes;
   return (
@@ -341,6 +380,16 @@ function AccountRow({
             }
           >
             {account.state === "blocked" ? "Unblock" : "Block"}
+          </button>
+        )}
+        {account.state === "blocked" && (
+          <button
+            type="button"
+            className="actionButton decision"
+            disabled={busy}
+            onClick={remove}
+          >
+            Delete
           </button>
         )}
       </form>
