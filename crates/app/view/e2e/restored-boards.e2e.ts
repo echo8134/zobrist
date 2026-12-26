@@ -45,9 +45,9 @@ const withComments = JSON.stringify({
   tree: {
     direction: "row",
     parts: [
-      { share: 0.46, tree: "Board" },
+      { share: 0.54, tree: "Board" },
       {
-        share: 0.54,
+        share: 0.46,
         tree: {
           direction: "column",
           parts: [
