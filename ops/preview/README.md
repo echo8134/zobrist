@@ -147,6 +147,16 @@ answer is the new list. A block takes effect at the next request and deletes
 nothing. Without `storageBytes` the account follows its plan. Changes need no
 restart.
 
+`DELETE /api/admin/accounts/ID` removes a blocked account with its analyses, its
+training results, its feedback, its engine hours and the entries of what it used. The
+log then names only its ID. If a step fails, for example because `engine.json` is
+damaged, the account stays and can be deleted again. Its files lie in
+`preview.json.analyses/deleted` until they are gone, and what is left there after a
+stop goes at the next start. Older backups keep what they have, until you put one
+back and [repeat the deletions](#deletions-after-a-restore). An account in `users`
+has to leave the configuration first, because the next start would give it access
+again. The person stays known to the sign-in service, so they can sign up anew.
+
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
 changes with `{"tier":"plus"}`. An administrator sets what the plans include, and
 the total for all accounts, on the page Accounts or with `PUT /api/admin/limits`:
@@ -169,9 +179,22 @@ it again.
 
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
-account and does not count towards the storage limit. An administrator reads all
-of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
-`PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
+account and does not count towards the storage limit.
+
+With `"anonymous":true` the message lies in `preview.json.analyses/anonymous` with a
+random name and its day, and nothing says which account sent it. It arrives on the next
+day, and each account can send five a day. It stays when the account is deleted.
+
+Each message starts a case with the next number. An administrator reads all cases with
+`GET /api/admin/cases` and sends `{"state":"done","notes":"Fixed in 0.6.1"}` to
+`PUT /api/admin/cases/1`. The state is `new`, `inProgress`, `waitingForPlayer` or
+`done`. `PUT /api/admin/cases/1/messages/ID` moves a message into that case, and
+`POST /api/admin/cases` with `{"message":"ID"}` gives it a new one. The status and the
+notes lie in `preview.json.analyses/cases`. When a case loses its last message, its
+notes move along, or go if the account was deleted. Notes in a case that others share
+stay, with a line that asks to remove what they say about the deleted player. While a
+message is damaged, all notes stay. `DELETE /api/admin/cases/1/messages/ID` deletes a
+message without a name, and the notes too if it was the last one of the case.
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
 about accounts, changes of the email settings and looks at
@@ -256,8 +279,8 @@ The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server
 deletes days older than 90 days, the oldest days while the folder exceeds 1 GiB,
 and the entries and answers of blocked accounts. Your backups keep them as long as
-you keep the backups. Before you turn the setting off for good, delete the folder,
-because then nothing deletes old days anymore.
+you keep the backups. It goes on deleting after you turn the setting off, so the
+last entries go within 90 days.
 
 ## Downloads for offline use
 
@@ -368,7 +391,8 @@ nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
 used before it, so check the balances after every restore. Read them again first
 and do not repeat a change from before it, because its `revision` could match
-again. A deleted account leaves the file with the next change or start.
+again. A deleted account leaves the file at once. One that left the
+configuration leaves it with the next change or start.
 
 ## Guest layout and startup
 
@@ -454,7 +478,7 @@ verified root certificate. Stop with Ctrl+C. Never bypass certificate verificati
 
 3. Check each exit status before continuing. The archive contains the full
    configuration, references and all owners and versions under
-   `preview.json.analyses/`. It is plaintext. SHA-256 detects accidental damage.
+   `preview.json.analyses/`, but not the key of the list of deletions. It is plaintext. SHA-256 detects accidental damage.
    Only restore trusted sets, since someone able to replace both files could
    also replace the checksum. Never use a partial destination. Retain multiple
    generations and an independently protected off-host copy. Start with daily
@@ -466,7 +490,7 @@ verified root certificate. Stop with Ctrl+C. Never bypass certificate verificati
    In a separate copy of the unit replace **every** occurrence of
    `/var/lib/zobrist` with `/srv/recovery/trial-001`. This updates
    `RequiresMountsFor`, `ExecStart` and `ReadWritePaths` together. Keep Sentry
-   unset. Verify and start only that test unit. Check allowed and denied reads,
+   unset. Repeat the deletions as below, then verify and start only that test unit. Check allowed and denied reads,
    older versions and a new synthetic save, then stop the test unit.
    Repeat periodically on separate media and measure recovery time.
 5. For a move, freeze writes and take a final backup. Restore a fresh copy at the
@@ -475,6 +499,46 @@ verified root certificate. Stop with Ctrl+C. Never bypass certificate verificati
    restarting the untouched source. After new writes, preserve the target state
    and reconcile it before switching back. Never run two writers. Reissue TLS
    material for a new host and review client trust separately.
+
+### Deletions after a restore
+
+A backup still has what players and administrators deleted later. The server keeps a
+list of these deletions in `preview.json.analyses/deletions.jsonl` for 35 days. Fetch
+it often, for example every 15 minutes, and keep the newest one apart from the
+backups. It names accounts only by the SHA-256 of their ID.
+
+`snapshot.py restore` puts an empty file `restored` into `preview.json.analyses/`. If
+you restore in another way, create it yourself before anything starts. The server
+refuses to start with it. While it is stopped, repeat the deletions as its account:
+
+```sh
+/opt/zobrist/zobrist-server --config /srv/recovery/trial-001/preview.json \
+  --repeat-deletions /mnt/backup/deletions.jsonl
+```
+
+The call prints how many accounts and training results it deleted, such as
+`{"accounts":1,"training":0}`, puts the list in place and removes `restored`. If it
+stops before that, run it again. For a move, use the list in the backup itself.
+
+A copy older than 35 days can lack deletions that the list does not have any more. The
+call then changes nothing and names their numbers. What they deleted stays in the copy
+if you go on with `--without FIRST-LAST`.
+
+The server signs the list after each deletion and once an hour. The first line has its
+public key, `next` for the number of the next entry and the time. To notice a list that
+somebody changed, write the key down once, compare it, and check the signature in the
+last line over everything before it:
+
+```sh
+head -n -1 deletions.jsonl > content
+tail -n 1 deletions.jsonl | cut -d '"' -f 4 | xxd -r -p > signature
+(printf '302a300506032b6570032100' && head -n 1 deletions.jsonl | cut -d '"' -f 6) \
+  | xxd -r -p > key
+openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey key -in content -sigfile signature
+```
+
+The private key lies in `deletions.key`. Leave it out of every backup. The server makes
+a new one after a restore, so its public key changes then.
 
 ## Before any remote access
 

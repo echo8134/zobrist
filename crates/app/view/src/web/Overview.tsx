@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { clock, size } from "./Accounts";
 import {
+  type CasePage,
   type Client,
   type ErrorCount,
   message,
@@ -9,7 +10,6 @@ import {
 } from "./api";
 import { freeSpace } from "./Server";
 
-export type FeedbackPage = Awaited<ReturnType<Client["feedback"]>>;
 type Part = "Sign-ups" | "Feedback" | "Accounts" | "Errors" | "Server";
 
 /** The first part of the administration. It says what needs a decision, and the other parts hold the lists. */
@@ -21,7 +21,7 @@ export function Overview({
   open: (part: Part) => void;
 }) {
   const [register, setRegister] = useState<Register>();
-  const [feedback, setFeedback] = useState<FeedbackPage>();
+  const [feedback, setFeedback] = useState<CasePage>();
   const [status, setStatus] = useState<ServerStatus>();
   const [failures, setFailures] = useState<ErrorCount[]>();
   const [errors, setErrors] = useState<string[]>([]);
@@ -32,7 +32,7 @@ export function Overview({
         setErrors((errors) => [...errors, message(error)]);
     };
     api.accounts(request.signal).then(setRegister).catch(failed);
-    api.feedback(request.signal).then(setFeedback).catch(failed);
+    api.cases(request.signal).then(setFeedback).catch(failed);
     api.serverStatus(request.signal).then(setStatus).catch(failed);
     api
       .errors(request.signal)
@@ -75,7 +75,7 @@ export function OverviewCards({
   open,
 }: {
   register: Register | undefined;
-  feedback: FeedbackPage | undefined;
+  feedback: CasePage | undefined;
   status: ServerStatus | undefined;
   failures: ErrorCount[] | undefined;
   open: (part: Part) => void;
@@ -140,13 +140,15 @@ function SignUpCard({
 }
 
 function FeedbackCard({
-  feedback: { items, warning },
+  feedback: { cases, warning },
   open,
 }: {
-  feedback: FeedbackPage;
+  feedback: CasePage;
   open: () => void;
 }) {
-  const times = items.filter(({ done }) => !done).map(({ time }) => time);
+  const times = cases
+    .filter(({ state }) => state !== "done")
+    .map(({ messages }) => Math.min(...messages.map(({ time }) => time)));
   return (
     <button
       type="button"
@@ -157,10 +159,10 @@ function FeedbackCard({
       <strong>Feedback</strong>
       <span>
         {times.length === 0
-          ? "No open messages"
+          ? "No open cases"
           : times.length === 1
-            ? "1 open message"
-            : `${times.length} open messages`}
+            ? "1 open case"
+            : `${times.length} open cases`}
       </span>
       {times.length > 0 && (
         <span>{`The oldest from ${day(Math.min(...times))}`}</span>

@@ -427,7 +427,7 @@ select {
   color: var(--muted);
 }
 
-.notice button {
+.notice :is(a, button) {
   color: var(--accent);
 }
 .analysisRow {
@@ -779,6 +779,9 @@ pre {
   align-items: center;
   gap: var(--gap);
 }
+.accounts form {
+  flex-wrap: wrap;
+}
 .limit {
   width: 9rem;
   color: var(--text-color);
@@ -799,9 +802,6 @@ pre {
   }
   .accounts li > span:empty {
     display: none;
-  }
-  .accounts form {
-    flex-wrap: wrap;
   }
   .storageByPlan strong {
     flex-basis: 100%;
@@ -918,6 +918,54 @@ pre {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.inbox .case {
+  gap: var(--inset);
+  padding-block: var(--inset);
+}
+.case > .sender {
+  align-items: center;
+}
+.case article {
+  display: grid;
+  justify-items: start;
+  gap: var(--gap);
+  width: 100%;
+  padding-inline-start: var(--inset);
+  border-inline-start: 2px solid var(--list-line-color);
+}
+.case .sender > button {
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.case details {
+  padding: 0;
+  border: 0;
+}
+.case .filters {
+  padding-inline: 0;
+}
+.case .filters input {
+  flex: none;
+  width: 6rem;
+}
+.notes {
+  display: grid;
+  justify-items: start;
+  gap: var(--gap);
+  width: 100%;
+  max-width: 70ch;
+}
+.notes label {
+  display: grid;
+  gap: var(--gap);
+  width: 100%;
+  color: var(--muted);
+}
+.notes textarea {
+  padding: var(--gap);
+}
 .feedback {
   display: grid;
   justify-items: start;
@@ -929,6 +977,15 @@ pre {
   display: grid;
   gap: var(--gap);
   width: 100%;
+}
+.feedback .choice {
+  display: flex;
+  align-items: center;
+}
+.feedback .choice input {
+  flex: none;
+  width: auto;
+  min-height: 0;
 }
 .feedback textarea {
   padding: var(--gap);
