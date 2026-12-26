@@ -12,6 +12,7 @@ mod evaluated;
 mod picture;
 mod position;
 mod puzzle;
+mod puzzle_package;
 mod stored;
 mod training;
 
@@ -30,5 +31,6 @@ pub use puzzle::{
     ExerciseMove, ExercisePosition, PackagePuzzle, PackageQuestion, PuzzleAnswer, PuzzleDownload,
     PuzzlePackage, PuzzlePackageRequest, PuzzleResult, PuzzleStart,
 };
+pub use puzzle_package::{PackagePuzzles, PackageReader};
 pub use stored::{DatabaseGame, Diagram, PreviewPosition};
 pub use training::{LichessPuzzle, PuzzleTry, TrainingEntry};

@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use zobrist_store::PendingWrite;
 
 use super::database_collection::{GameAnalysisTask, SelectionAction, check_analysis_destination};
-use super::{AccountRequest, DatabaseRequest, DesktopRequest, Response, SharedGames};
+use super::{
+    AccountRequest, DatabaseRequest, DesktopRequest, PuzzlePackageRequest, Response, SharedGames,
+};
 
 enum Task {
     Pgn(PathBuf),
@@ -18,6 +20,7 @@ enum Task {
     ChessComImport,
     EngineDownload,
     TablebaseDownload,
+    PuzzleDownload(String),
     /// A copy of this Zobrist Cloud collection. It goes on where it stopped, also after a restart.
     CloudCopy(String),
     GameAnalysis,
@@ -61,6 +64,9 @@ impl Task {
             DesktopRequest::Collection(super::CollectionRequest::TablebaseFiles {
                 action: super::TablebaseFilesAction::Download,
             }) => Self::TablebaseDownload,
+            DesktopRequest::PuzzlePackages(PuzzlePackageRequest::DownloadPuzzlePackage { id }) => {
+                Self::PuzzleDownload(id.clone())
+            }
             DesktopRequest::CloudCopies(super::CloudCopyRequest::DownloadCloudCopy {
                 collection,
                 ..
@@ -96,6 +102,9 @@ impl Task {
             (Self::TablebaseDownload, Self::TablebaseDownload) => {
                 Some("The tablebase files are already being downloaded.")
             }
+            (Self::PuzzleDownload(_), Self::PuzzleDownload(_)) => {
+                Some("Another package is on its way.")
+            }
             (Self::CloudCopy(_), Self::CloudCopy(_)) => {
                 Some("A database is already being downloaded. Wait for it or pause it first.")
             }
@@ -117,7 +126,8 @@ impl Task {
             | Self::LichessImport
             | Self::ChessComImport
             | Self::EngineDownload
-            | Self::TablebaseDownload => {
+            | Self::TablebaseDownload
+            | Self::PuzzleDownload(_) => {
                 "A download is still running. Zobrist closes when it finishes. Close again to stop it and quit."
             }
             Self::GameAnalysis => {
@@ -339,6 +349,22 @@ impl SharedGames {
                 .tablebase_download()
                 .is_some_and(|write| write.try_abandon()),
         }
+    }
+
+    /// The package on its way and the right to store it.
+    pub(super) fn puzzle_download(&self) -> Option<(String, Arc<PendingWrite>)> {
+        self.long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .running
+            .iter()
+            .find_map(|(task, write)| {
+                if let Task::PuzzleDownload(id) = task {
+                    Some((id.clone(), write.upgrade()?))
+                } else {
+                    None
+                }
+            })
     }
 
     pub(super) fn stop_cloud_copy(&self, collection: &str) {

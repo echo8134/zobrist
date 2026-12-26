@@ -58,6 +58,8 @@ export function offered(packages: readonly PuzzlePackage[], loading?: string) {
 type State = {
   /** The packages of ready-made puzzles. A device that cannot open any has no list. */
   packages: PuzzlePackage[] | null;
+  /** Whether the player has to sign in to see what there is. */
+  signIn: boolean;
   /** The package that is on its way. */
   loading?: string | undefined;
   /** Why the list did not come. */
@@ -70,7 +72,7 @@ type State = {
  * Every pane with this page shows the same packages, and a download goes on while the player looks
  * at another page.
  */
-let state: State = { packages: null };
+let state: State = { packages: null, signIn: false };
 const listeners = new Set<() => void>();
 function change(next: Partial<State>) {
   state = { ...state, ...next };
@@ -87,8 +89,8 @@ export const packageStore = {
   state: () => state,
   async read() {
     try {
-      const { packages } = await ask({ type: "ListPuzzlePackages" });
-      change({ packages, unread: undefined });
+      const { packages, signIn } = await ask({ type: "ListPuzzlePackages" });
+      change({ packages, signIn, unread: undefined });
     } catch (cause) {
       change({ unread: errorText(cause) });
     }
@@ -127,6 +129,26 @@ export function usePackages(active: boolean) {
     if (active) void packageStore.read();
   }, [active]);
   return useSyncExternalStore(subscribe, packageStore.state);
+}
+
+/** Training stays on this device. Only the downloads need the account. */
+export function SignInForPackages({ app }: { app: PageApp }) {
+  return (
+    <section className={packageList} aria-label="Ready-made puzzles">
+      <h2>Ready-made puzzles</h2>
+      <p>
+        With a free Zobrist account you can download puzzles from Lichess by
+        their rating. After the download you solve them without a connection.
+      </p>
+      <button
+        type="button"
+        className="actionButton"
+        onClick={() => app.tell("connectAccount", { service: "Zobrist" })}
+      >
+        Sign in…
+      </button>
+    </section>
+  );
 }
 
 export function PackageList({

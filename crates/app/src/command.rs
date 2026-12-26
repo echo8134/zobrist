@@ -7,8 +7,8 @@ use tauri::async_runtime::{block_on, spawn_blocking};
 use tauri::{Manager as _, State, Window};
 
 use crate::ipc::{
-    AssistantState, CloudState, DesktopRequest, Knowledge, Response, SessionRequest, SharedGames,
-    puzzle_packages,
+    AssistantState, CloudState, DesktopRequest, Knowledge, PuzzlePackageRequest, PuzzlePackages,
+    Response, RunningWrite, SessionRequest, SharedGames, ZobristAccount,
 };
 
 #[tauri::command]
@@ -78,7 +78,7 @@ pub(crate) async fn answer(
             spawn_blocking(move || request.answer(&data_directory(&window)?))
         }
         DesktopRequest::PuzzlePackages(request) => {
-            return puzzle_packages::answer(&request).map_err(|error| error.to_string());
+            spawn_blocking(move || puzzle_packages(request, &window, write.as_ref()))
         }
         DesktopRequest::Cloud(request) => spawn_blocking(move || {
             Ok(window
@@ -111,6 +111,20 @@ pub(crate) async fn answer(
     task.await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
+}
+
+fn puzzle_packages(
+    request: PuzzlePackageRequest,
+    window: &Window,
+    write: Option<&RunningWrite>,
+) -> io::Result<Response> {
+    window.state::<PuzzlePackages>().answer(
+        request,
+        &data_directory(window)?,
+        &window.state::<ZobristAccount>(),
+        &window.state::<SharedGames>(),
+        write,
+    )
 }
 
 fn data_directory(window: &Window) -> io::Result<PathBuf> {

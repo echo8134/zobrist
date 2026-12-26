@@ -139,6 +139,7 @@ test("a downloaded package is solved, and the browser keeps its first try", asyn
   expect(await ask({ type: "ListPuzzlePackages" })).toEqual({
     type: "ListPuzzlePackages",
     packages: [{ ...listed, downloaded: false }],
+    signIn: false,
   });
   expect(await ask({ type: "DownloadPuzzlePackage", id })).toEqual(downloaded);
   expect((await ask({ type: "ListPuzzlePackages" })).packages).toEqual([

@@ -164,6 +164,7 @@ export function puzzleAnswers(
             downloaded: names.includes(sha256),
           }),
         ),
+        signIn: false,
       };
     },
     DownloadPuzzlePackage: async ({ type, id }) => {

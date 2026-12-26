@@ -76,6 +76,7 @@ tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
 native-tls = { version = "0.2", features = ["vendored"] }
 
 [dev-dependencies]
+ruzstd = "0.9.1"
 tauri = { version = "2.12.7", features = ["test"] }
 
 [build-dependencies]

@@ -736,7 +736,7 @@ impl Results for Progress {
     }
 }
 
-pub(super) fn now() -> io::Result<u64> {
+pub(in crate::ipc) fn now() -> io::Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?

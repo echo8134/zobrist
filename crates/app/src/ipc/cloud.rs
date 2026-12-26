@@ -209,6 +209,27 @@ impl CloudAccess {
         read_answer(response, limit)
     }
 
+    /// Asks for a file, and gives the status and what the server sends.
+    pub(super) fn download(&self, path: &[&str]) -> Result<(u16, impl Read + use<>), CloudRefusal> {
+        let response = self
+            .agent
+            .get(self.address(path).as_str())
+            .header("Authorization", format!("Bearer {}", self.code))
+            .config()
+            // A slow line may take long, but it must not fall silent.
+            .timeout_global(None)
+            .timeout_connect(Some(REPLY_WAIT))
+            .timeout_recv_response(Some(REPLY_WAIT))
+            .timeout_per_read(Some(REPLY_WAIT))
+            .build()
+            .call()
+            .map_err(|_| CloudRefusal::Offline)?;
+        Ok((
+            response.status().as_u16(),
+            response.into_body().into_reader(),
+        ))
+    }
+
     fn patient<Content: AsSendBody>(&self, request: Request<Content>) -> Request<Content> {
         self.agent
             .configure_request(request)

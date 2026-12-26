@@ -107,7 +107,7 @@ fn read_results(directory: &Path) -> io::Result<PuzzleResults> {
 }
 
 /// Saves the first try of one visit.
-fn record(directory: &Path, first_try: PuzzleTry) -> io::Result<()> {
+pub(in crate::ipc) fn record(directory: &Path, first_try: PuzzleTry) -> io::Result<()> {
     let id = random_id()?;
     let _lock = lock_collection(directory, PuzzleResults::LOCK)?;
     let mut results = read_results(directory)?;
@@ -162,6 +162,24 @@ fn standing<'a>(tries: impl IntoIterator<Item = &'a Try>) -> Option<Standing> {
         at: one.at,
         solved: one.solved,
     }))
+}
+
+/// What the tries at puzzles of Lichess came to.
+pub(in crate::ipc) struct PuzzleStandings(PuzzleResults);
+
+impl PuzzleStandings {
+    pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Self> {
+        read_results(directory).map(Self)
+    }
+
+    pub(in crate::ipc) fn of(&self, position: &str, lichess: &LichessPuzzle) -> Option<Standing> {
+        let tries = self.0.get(position)?;
+        standing(
+            tries
+                .iter()
+                .filter(|one| one.saved(position).counts_for(position, &lichess.id)),
+        )
+    }
 }
 
 impl Results for PuzzleResults {

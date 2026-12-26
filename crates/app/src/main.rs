@@ -13,8 +13,8 @@ use tauri_plugin_deep_link::DeepLinkExt as _;
 use tauri_plugin_dialog::DialogExt as _;
 use zobrist_app::answer_requests;
 use zobrist_app::ipc::{
-    AccountConnection, AssistantState, CloudAccess, CloudState, SharedGames, ZobristAccount,
-    lock_profile, prepare_demo,
+    AccountConnection, AssistantState, CloudAccess, CloudState, PuzzlePackages, SharedGames,
+    ZobristAccount, lock_profile, prepare_demo,
 };
 
 /// Reads Zobrist Cloud preview access. Standard input is touched only when the origin variable
@@ -108,6 +108,16 @@ fn follow_links(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn tell_dropped_files(window: &tauri::Window, paths: &[std::path::PathBuf]) {
+    if let Some(view) = window.get_webview_window(window.label()) {
+        let paths: Vec<_> = paths.iter().map(|path| path.to_str()).collect();
+        let detail = serde_json::json!({ "paths": paths });
+        drop(view.eval(format!(
+            "window.dispatchEvent(new CustomEvent('zobrist-file-drop', {{detail: {detail}}}));"
+        )));
+    }
+}
+
 fn main() -> tauri::Result<ExitCode> {
     let context = tauri::generate_context!();
     let identifier = &context.config().identifier;
@@ -137,6 +147,7 @@ fn main() -> tauri::Result<ExitCode> {
         .manage(AccountConnection::default())
         .manage(account.clone())
         .manage(AssistantState::default())
+        .manage(PuzzlePackages::default())
         // Read here, before the WebView or an engine exists, so no child process can take it.
         .manage(CloudState::new(cloud_access(), account))
         .manage(SharedGames::with_history(Ok(directory)))
@@ -157,14 +168,8 @@ fn main() -> tauri::Result<ExitCode> {
                         .show(|_| {});
                 }
             }
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event
-                && let Some(view) = window.get_webview_window(window.label())
-            {
-                let paths: Vec<_> = paths.iter().map(|path| path.to_str()).collect();
-                let detail = serde_json::json!({ "paths": paths });
-                drop(view.eval(format!(
-                    "window.dispatchEvent(new CustomEvent('zobrist-file-drop', {{detail: {detail}}}));"
-                )));
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                tell_dropped_files(window, paths);
             }
         })
         .invoke_handler(answer_requests());

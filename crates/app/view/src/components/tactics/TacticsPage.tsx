@@ -31,6 +31,7 @@ import {
   PackageList,
   packageStore,
   ratings,
+  SignInForPackages,
   usePackages,
 } from "./Packages";
 import { openGame, Positions } from "./Positions";
@@ -95,7 +96,7 @@ export function TacticsPage({
   const [databases, setDatabases] = useState<
     { path: string; name: string }[] | string
   >();
-  const { packages, loading, unread, problem } = usePackages(active);
+  const { packages, signIn, loading, unread, problem } = usePackages(active);
   const [path, setPath] = useState("");
   const [packageId, setPackageId] = useState("");
   const [kind, setKind] = useState<Kind>();
@@ -227,11 +228,14 @@ export function TacticsPage({
             solve={choosePackage}
           />
         )}
+        {signIn && <SignInForPackages app={app} />}
         {packages?.length === 0 && !hasDatabases && (
           <p>There are no puzzles to download at the moment.</p>
         )}
         {databases?.length === 0 && (
-          <p>Open or create a database in Files first.</p>
+          <p>
+            For puzzles of your own, open or create a database in Files first.
+          </p>
         )}
         {listed.length > 0 && (
           <>
